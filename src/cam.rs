@@ -45,6 +45,8 @@ static FPS: AtomicU32 = AtomicU32::new(0);
 static RESTART: AtomicBool = AtomicBool::new(false);
 /// realmonitor.cgi didn't work on this NVR: use mjpg/video.cgi until the next boot.
 static USE_MJPG: AtomicBool = AtomicBool::new(false);
+/// Why realmonitor.cgi was given up (shown in /api/status).
+static DAV_WHY: Mutex<String> = Mutex::new(String::new());
 /// Time between the last two key frames (IDR) of the stream, ms; 0 = not measured yet.
 static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
 /// The cam task, woken by `restart()` while the camera is hidden.
@@ -425,8 +427,16 @@ pub fn source() -> &'static str {
     }
 }
 
+/// Why the fallback source is in use ("" while on realmonitor.cgi).
+pub fn source_why() -> String {
+    DAV_WHY.lock().map(|w| w.clone()).unwrap_or_default()
+}
+
 fn give_up_dav(why: &str) {
     log::warn!("realmonitor.cgi: {why}; falling back to mjpg/video.cgi until reboot");
+    if let Ok(mut w) = DAV_WHY.lock() {
+        *w = why.chars().take(160).collect();
+    }
     USE_MJPG.store(true, Ordering::Relaxed);
 }
 
@@ -474,7 +484,8 @@ fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) -> bool {
 
     set_state(CamState::Connecting, "Đang chờ khung hình…".into());
     if !mjpg {
-        return stream_dav(d, rx, &mut resp);
+        let ctype = resp.header("Content-Type").unwrap_or("-").to_string();
+        return stream_dav(d, rx, &mut resp, &ctype);
     }
     let mut have = 0usize;
     while !restarting() {
@@ -574,8 +585,9 @@ fn dav_packets(d: &mut Decoder, buf: &mut [u8]) -> Option<(usize, usize)> {
     }
 }
 
-fn stream_dav(d: &mut Decoder, rx: &mut [u8], resp: &mut http::Response) -> bool {
+fn stream_dav(d: &mut Decoder, rx: &mut [u8], resp: &mut http::Response, ctype: &str) -> bool {
     let (mut have, mut total, mut seen) = (0usize, 0usize, 0usize);
+    let mut head = String::new(); // first bytes, hex, for the fallback reason
     while !restarting() {
         if have + READ_CHUNK > RX_CAP {
             log::warn!("rx overflow, resync");
@@ -587,6 +599,10 @@ fn stream_dav(d: &mut Decoder, rx: &mut [u8], resp: &mut http::Response) -> bool
                 return false;
             }
             Ok(n) => {
+                if head.len() < 48 {
+                    let take = (24 - head.len() / 2).min(n);
+                    head.extend(rx[have..have + take].iter().map(|b| format!("{b:02x}")));
+                }
                 have += n;
                 total += n;
             }
@@ -599,7 +615,7 @@ fn stream_dav(d: &mut Decoder, rx: &mut [u8], resp: &mut http::Response) -> bool
         let Some((used, n)) = dav_packets(d, &mut rx[..have]) else { return false };
         seen += n;
         if seen == 0 && total > DHAV_PROBE {
-            give_up_dav("no DHAV packet in the first 256 KB");
+            give_up_dav(&format!("no DHAV in 256 KB, type {ctype}, data {head}"));
             return true;
         }
         if used > 0 {

@@ -143,6 +143,7 @@ fn status_json() -> String {
         "cam": msg,
         "cam_fps": fps,
         "cam_src": cam::source(),
+        "cam_src_why": cam::source_why(),
         "cpu0": m.cpu[0],
         "cpu1": m.cpu[1],
         "temp": if m.temp_c.is_nan() { -1.0 } else { m.temp_c },
