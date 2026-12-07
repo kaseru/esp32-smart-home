@@ -60,6 +60,9 @@ trong `/api/status`, áp dụng ngay và áp lại sau khi Wi-Fi khởi động.
 **Cách kiểm tra**: đổi mức qua `/api/tune`, log thiết bị in mức mới; ở 8 dBm camera vẫn đủ fps khi RSSI tốt hơn
 −65 dBm; so nhiệt độ sau 30 phút giữa 20 và 8 dBm.
 
+**Đã làm**: khoá cấu hình `wifi_txp` (20 / 14 / 8, mặc định 20) trong NVS, `/api/tune`, `/api/status`; áp dụng ngay,
+áp lại sau khi Wi-Fi chạy và mỗi lần AP cài đặt mở / đóng (AP luôn 20 dBm). Ô chọn trên web làm ở giai đoạn 7.
+
 ### Giai đoạn 3 — Xung CPU tự động
 
 **Việc làm**: thêm lựa chọn "Tự động" cạnh 240 / 160 MHz trong `src/tune.rs`: tối đa 240, hạ về 80 MHz khi cả hai
@@ -67,6 +70,9 @@ nhân rảnh. Mặc định vẫn 240.
 
 **Cách kiểm tra**: chọn "Tự động", camera giữ nguyên fps, đèn nền không nháy, console UART vẫn nhận lệnh `cfg`; so
 nhiệt độ sau 30 phút với 240 cố định.
+
+**Đã làm**: `cpu_mhz = 0` nghĩa là tự động (80–240 MHz, không light sleep); 240 / 160 giữ như cũ. Nút chọn trên web
+làm ở giai đoạn 7.
 
 ### Giai đoạn 4 — Đổi màu YUV → RGB bằng bảng tra
 

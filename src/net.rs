@@ -123,6 +123,7 @@ fn start_ap() {
         esp_wifi_set_config(wifi_interface_t_WIFI_IF_AP, &mut c);
     }
     AP_ACTIVE.store(true, Ordering::Relaxed);
+    crate::tune::apply_wifi(); // setup AP runs at full transmit power
     log::warn!("setup AP '{ssid}' (pass {AP_PASS}) at http://192.168.4.1");
 }
 
@@ -132,6 +133,7 @@ fn stop_ap() {
     }
     unsafe { esp_wifi_set_mode(wifi_mode_t_WIFI_MODE_STA) };
     AP_ACTIVE.store(false, Ordering::Relaxed);
+    crate::tune::apply_wifi(); // back to the configured transmit power
 }
 
 fn wifi_connect() {

@@ -105,7 +105,7 @@ fn main() -> anyhow::Result<()> {
     tuya::start();
     sysmon::start();
     battery::start();
-    tune::apply_wifi_ps();
+    tune::apply_wifi();
     let _sntp = EspSntp::new_default()?;
 
     let mut down = [false; BTN_COUNT];
