@@ -11,9 +11,14 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   Nút trái = Mở, giữa = Dừng, phải (bấm hoặc giữ) = Đóng.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
-- **Trang web**: cấu hình (`/`), `GET /api/status`, `GET|POST /api/config`, `POST /api/door`
-  (`open|stop|close`), `POST /api/reboot`, `POST /api/tune`, `GET|POST /api/nvr`, `POST /ota` (gửi thẳng file .bin). Basic auth khi đặt
-  `admin_pass`.
+- **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, điều khiển
+  cửa cuốn, tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro
+  nhúng trong firmware nên trang vẫn đúng font khi thiết bị đang phát Wi-Fi cài đặt (không có internet).
+- **Tài khoản quản trị**: tên đăng nhập (mặc định `admin`) + mật khẩu. Khi đã đặt mật khẩu, trang yêu cầu
+  đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
+  API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
+  `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
+  `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
 - **Tối ưu nhiệt độ** (trang web, áp dụng ngay không cần khởi động lại): độ sáng màn hình
@@ -22,6 +27,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   bitrate, H.264 Baseline; mặc định 352×288, 10 fps, 384 kbps). Không bao giờ ghi lên luồng chính.
 - **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `reboot`.
 - OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
+
+Cấu hình (kể cả mật khẩu Wi-Fi, đầu thu, local key Tuya, mật khẩu quản trị) chỉ lưu trong NVS trên flash của
+thiết bị, **không nằm trong repo**. API trả về các trường bí mật dưới dạng `***`. NVS chưa mã hoá: ai cầm được
+thiết bị và nối cáp USB vẫn đọc được flash.
 
 Cấu hình lưu trong NVS (`app`/`cfg`) **cùng định dạng JSON với bản C**, nên nạp đè bản Rust lên
 thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
@@ -37,7 +46,7 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
 | `src/config.rs` | cấu hình + NVS |
 | `src/net.rs` | Wi-Fi STA/AP, mDNS |
-| `src/web.rs`, `src/page.html` | HTTP server, OTA |
+| `src/web.rs`, `src/web/` | HTTP server, đăng nhập, OTA; trang quản trị `index.html` + font woff2 |
 | `src/http.rs` | HTTP client tối giản (Basic/Digest, chunked) |
 | `src/cam.rs` | luồng Dahua → H.264 → màn hình |
 | `src/tuya.rs` | Tuya LAN 3.3 |

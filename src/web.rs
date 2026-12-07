@@ -1,6 +1,7 @@
 //! HTTP server: config page, JSON API, door control and OTA upload.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Mutex;
 
 use base64::Engine;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
@@ -25,7 +26,12 @@ pub fn ota_progress() -> i32 {
     OTA_PROGRESS.load(Ordering::Relaxed)
 }
 
-const PAGE: &str = include_str!("page.html");
+const PAGE: &str = include_str!("web/index.html");
+const FONTS: [(&str, &[u8]); 3] = [
+    ("/f/400.woff2", include_bytes!("web/bvp-regular.woff2")),
+    ("/f/500.woff2", include_bytes!("web/bvp-medium.woff2")),
+    ("/f/600.woff2", include_bytes!("web/bvp-semibold.woff2")),
+];
 
 /// Keys accepted by /api/tune.
 const TUNE_KEYS: [&str; 7] = ["bl_level", "wifi_ps", "view_fps", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
@@ -33,24 +39,74 @@ const TUNE_KEYS: [&str; 7] = ["bl_level", "wifi_ps", "view_fps", "sub_w", "sub_h
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
 
-/// Basic auth (any user name, password = admin_pass). Sends the 401 itself when it fails.
-fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
-    let pass = config::get().admin_pass;
-    if pass.is_empty() {
-        return Ok(Some(req));
+// ---------------------------------------------------------------- auth
+//
+// Admin account = (admin_user, admin_pass). No password set -> the UI is open (the page warns).
+// Browsers log in through POST /api/login and get an HttpOnly session cookie (kept in RAM, so a
+// reboot logs everybody out); scripts can keep using Basic auth (tools/ota.sh).
+
+const MAX_SESSIONS: usize = 6;
+static SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn admin_user(c: &config::Config) -> &str {
+    if c.admin_user.is_empty() {
+        "admin"
+    } else {
+        &c.admin_user
     }
-    let ok = req
-        .header("Authorization")
+}
+
+/// Constant-time-ish comparison so the password can't be guessed byte by byte from timing.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn check_login(user: &str, pass: &str) -> bool {
+    let c = config::get();
+    !c.admin_pass.is_empty() && same(user, admin_user(&c)) && same(pass, &c.admin_pass)
+}
+
+fn new_session() -> String {
+    let tok: String = (0..4).map(|_| format!("{:08x}", unsafe { esp_random() })).collect();
+    let mut s = SESSIONS.lock().unwrap();
+    if s.len() >= MAX_SESSIONS {
+        s.remove(0);
+    }
+    s.push(tok.clone());
+    tok
+}
+
+fn session_cookie(req: &Req<'_, '_>) -> Option<String> {
+    req.header("Cookie")?
+        .split(';')
+        .filter_map(|kv| kv.trim().strip_prefix("sid="))
+        .map(str::to_string)
+        .next()
+}
+
+fn is_authed(req: &Req<'_, '_>) -> bool {
+    if config::get().admin_pass.is_empty() {
+        return true;
+    }
+    if let Some(sid) = session_cookie(req) {
+        if SESSIONS.lock().unwrap().iter().any(|t| same(t, &sid)) {
+            return true;
+        }
+    }
+    req.header("Authorization")
         .and_then(|h| h.strip_prefix("Basic "))
         .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
         .and_then(|d| String::from_utf8(d).ok())
-        .and_then(|s| s.split_once(':').map(|(_, p)| p == pass))
-        .unwrap_or(false);
-    if ok {
+        .and_then(|s| s.split_once(':').map(|(u, p)| check_login(u, p)))
+        .unwrap_or(false)
+}
+
+/// Passes the request through when logged in, otherwise answers 401 (JSON, no browser popup).
+fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
+    if is_authed(&req) {
         return Ok(Some(req));
     }
-    req.into_response(401, Some("Unauthorized"), &[("WWW-Authenticate", "Basic realm=\"nvr-panel\"")])?
-        .write_all(b"auth required")?;
+    send(req, 401, "application/json", br#"{"error":"login"}"#)?;
     Ok(None)
 }
 
@@ -94,6 +150,9 @@ fn status_json() -> String {
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
         "view_fps": c.view_fps,
         "tuya": tuya::connected(),
+        "tuya_cfg": tuya::configured(),
+        "ap": net::ap_active(),
+        "ota": ota_progress(),
         "motor": tuya::motor(),
         "door": tuya::door() as u8,
     })
@@ -159,17 +218,60 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 10240,
-        max_uri_handlers: 12,
+        max_uri_handlers: 20,
         ..Default::default()
     })?;
 
+    // The page itself is public; it shows the login form until /api/session says ok.
     s.fn_handler("/", Method::Get, |req| -> HResult {
-        let Some(req) = authorized(req)? else { return Ok(()) };
-        send(req, 200, "text/html; charset=utf-8", PAGE.as_bytes())
+        req.into_response(200, None, &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")])?
+            .write_all(PAGE.as_bytes())?;
+        Ok(())
     })?;
 
     s.fn_handler("/api/status", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
         send(req, 200, "application/json", status_json().as_bytes())
+    })?;
+
+    for (path, data) in FONTS {
+        s.fn_handler(path, Method::Get, move |req| -> HResult {
+            req.into_response(200, None, &[("Content-Type", "font/woff2"), ("Cache-Control", "public, max-age=31536000, immutable")])?
+                .write_all(data)?;
+            Ok(())
+        })?;
+    }
+
+    // Who am I: {"required": password set?, "ok": logged in?, "user": admin user name}
+    s.fn_handler("/api/session", Method::Get, |req| -> HResult {
+        let c = config::get();
+        let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c) });
+        send(req, 200, "application/json", body.to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/login", Method::Post, |mut req| -> HResult {
+        let Some(body) = read_body(&mut req, 512)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let user = j.get("user").and_then(|v| v.as_str()).unwrap_or("");
+        let pass = j.get("pass").and_then(|v| v.as_str()).unwrap_or("");
+        if !check_login(user.trim(), pass) {
+            std::thread::sleep(std::time::Duration::from_millis(800)); // slow down guessing
+            return send(req, 401, "text/plain; charset=utf-8", "Sai tên đăng nhập hoặc mật khẩu".as_bytes());
+        }
+        let cookie = format!("sid={}; Path=/; HttpOnly; SameSite=Strict", new_session());
+        req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
+            .write_all(b"{}")?;
+        Ok(())
+    })?;
+
+    s.fn_handler("/api/logout", Method::Post, |req| -> HResult {
+        if let Some(sid) = session_cookie(&req) {
+            SESSIONS.lock().unwrap().retain(|t| t != &sid);
+        }
+        req.into_response(200, None, &[("Set-Cookie", "sid=; Path=/; Max-Age=0")])?.write_all(b"{}")?;
+        Ok(())
     })?;
 
     s.fn_handler("/api/config", Method::Get, |req| -> HResult {

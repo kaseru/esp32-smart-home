@@ -10,7 +10,8 @@ use serde_json::{Map, Value};
 pub struct Config {
     pub wifi_ssid: String,
     pub wifi_pass: String,
-    /// Protects the web UI / OTA when set.
+    /// Admin account for the web UI / OTA (login required when admin_pass is set).
+    pub admin_user: String,
     pub admin_pass: String,
 
     pub nvr_host: String,
@@ -59,6 +60,7 @@ impl Default for Config {
         Config {
             wifi_ssid: String::new(),
             wifi_pass: String::new(),
+            admin_user: "admin".into(),
             admin_pass: String::new(),
             nvr_host: String::new(),
             nvr_port: 80,
@@ -96,11 +98,12 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 26] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 27] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
             ("wifi_pass", Str(&mut self.wifi_pass, 64, true)),
+            ("admin_user", Str(&mut self.admin_user, 32, false)),
             ("admin_pass", Str(&mut self.admin_pass, 32, true)),
             ("nvr_host", Str(&mut self.nvr_host, 63, false)),
             ("nvr_port", U16(&mut self.nvr_port)),
