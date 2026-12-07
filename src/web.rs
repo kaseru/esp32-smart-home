@@ -34,7 +34,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 10] = ["bl_level", "wifi_ps", "wifi_txp", "view_fps", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 11] = ["bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -152,6 +152,9 @@ fn status_json() -> String {
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
         "view_fps": c.view_fps,
         "cpu_mhz": c.cpu_mhz,
+        "view_mode": c.view_mode,
+        // seconds between key frames from the NVR (0 = unknown) = picture rate of the eco view mode
+        "key_int": (cam::key_interval() * 10.0).round() / 10.0,
         "wifi_txp": c.wifi_txp,
         "show_cam": c.show_cam != 0,
         "charging": m.charging,

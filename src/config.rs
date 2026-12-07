@@ -47,6 +47,8 @@ pub struct Config {
     pub wifi_ps: u8,
     /// Max frames per second drawn on screen (0 = every decoded frame).
     pub view_fps: u8,
+    /// View mode: 0 = smooth (decode every frame), 1 = eco (decode key frames only).
+    pub view_mode: u8,
     /// CPU clock: 160 or 240 MHz, 0 = automatic (80..240).
     pub cpu_mhz: u16,
     /// Max Wi-Fi transmit power in dBm: 20, 14 or 8.
@@ -87,6 +89,7 @@ impl Default for Config {
             bl_level: 60,
             wifi_ps: 1,
             view_fps: 12,
+            view_mode: 0,
             cpu_mhz: 240,
             wifi_txp: 20,
             show_cam: 1,
@@ -107,7 +110,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 30] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 31] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -133,6 +136,7 @@ impl Config {
             ("bl_level", U8(&mut self.bl_level)),
             ("wifi_ps", U8(&mut self.wifi_ps)),
             ("view_fps", U8(&mut self.view_fps)),
+            ("view_mode", U8(&mut self.view_mode)),
             ("cpu_mhz", U16(&mut self.cpu_mhz)),
             ("wifi_txp", U8(&mut self.wifi_txp)),
             ("show_cam", U8(&mut self.show_cam)),

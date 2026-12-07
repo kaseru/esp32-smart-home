@@ -14,10 +14,16 @@ static WIFI_PS: AtomicU8 = AtomicU8::new(1);
 /// Max Wi-Fi transmit power, dBm.
 static WIFI_TXP: AtomicU8 = AtomicU8::new(20);
 static SHOW_CAM: AtomicBool = AtomicBool::new(true);
+static ECO: AtomicBool = AtomicBool::new(false);
 
 /// Max frames per second pushed to the screen (0 = no limit).
 pub fn view_fps() -> u8 {
     VIEW_FPS.load(Ordering::Relaxed)
+}
+
+/// Eco view mode: the camera task decodes key frames only.
+pub fn eco() -> bool {
+    ECO.load(Ordering::Relaxed)
 }
 
 pub fn wifi_ps_label(v: u8) -> &'static str {
@@ -76,6 +82,7 @@ fn apply_cpu(mhz: u16) {
 /// Apply all tunables from the config. `wifi_up` = the Wi-Fi driver is running.
 pub fn apply(c: &Config, wifi_up: bool) {
     VIEW_FPS.store(c.view_fps, Ordering::Relaxed);
+    ECO.store(c.view_mode == 1, Ordering::Relaxed);
     WIFI_PS.store(c.wifi_ps.min(2), Ordering::Relaxed);
     WIFI_TXP.store(txp_step(c.wifi_txp), Ordering::Relaxed);
     lcd::backlight(c.bl_level.clamp(5, 100));

@@ -97,6 +97,10 @@ giai đoạn 0 ở cùng kênh camera.
 **Cách kiểm tra**: bật *Tiết kiệm*, hình vẫn cập nhật đều theo nhịp khung chính, không vỡ; CPU nhân 1 giảm rõ; tắt
 đi thì hình mượt lại trong vòng một nhịp khung chính, không có khung vỡ.
 
+**Đã làm**: khoá cấu hình `view_mode` (0 mượt, 1 tiết kiệm) trong NVS, `/api/tune`, `/api/status`; task camera bỏ khung
+phụ trước bộ giải mã, đổi chế độ không nối lại camera. `/api/status` có `key_int` (giây giữa hai khung chính). Ô chọn
+và dòng "Chẩn đoán" trên web làm ở giai đoạn 7.
+
 ### Giai đoạn 6 — Tự động theo nhiệt độ
 
 **Việc làm**

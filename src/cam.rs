@@ -40,6 +40,8 @@ static STATE: AtomicU8 = AtomicU8::new(CamState::Off as u8);
 static MSG: Mutex<String> = Mutex::new(String::new());
 static FPS: AtomicU32 = AtomicU32::new(0);
 static RESTART: AtomicBool = AtomicBool::new(false);
+/// Time between the last two key frames (IDR) of the stream, ms; 0 = not measured yet.
+static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
 /// The cam task, woken by `restart()` while the camera is hidden.
 static TASK: OnceLock<Thread> = OnceLock::new();
 
@@ -62,6 +64,11 @@ pub fn message() -> String {
 }
 pub fn fps() -> f32 {
     f32::from_bits(FPS.load(Ordering::Relaxed))
+}
+/// Seconds between key frames as sent by the NVR (0 = unknown): the picture rate of the
+/// "Tiết kiệm" view mode.
+pub fn key_interval() -> f32 {
+    KEY_INT_MS.load(Ordering::Relaxed) as f32 / 1000.0
 }
 fn set_fps(v: f32) {
     FPS.store(v.to_bits(), Ordering::Relaxed);
@@ -202,6 +209,9 @@ struct Decoder {
     fps_n: u32,
     /// Last time a frame was drawn (for the view-fps cap).
     last_show: Option<Instant>,
+    /// Dropping non-key frames: eco view mode, or waiting for a key frame after leaving it.
+    skip_p: bool,
+    last_key: Option<Instant>,
 }
 
 impl Decoder {
@@ -217,7 +227,7 @@ impl Decoder {
                 return None;
             }
         }
-        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None })
+        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, last_key: None })
     }
 
     fn resolution(&self) -> (i32, i32) {
@@ -258,6 +268,28 @@ impl Decoder {
             if !self.have_sps {
                 return true;
             }
+        }
+
+        // Eco view mode: only key frames (IDR) reach the decoder. A dropped P-frame breaks every
+        // frame after it, so once dropping starts it continues until the next key frame, also
+        // after the mode is switched back.
+        match first_slice(au) {
+            Some(5) => {
+                let now = Instant::now();
+                if let Some(t) = self.last_key.replace(now) {
+                    KEY_INT_MS.store((now - t).as_millis() as u32, Ordering::Relaxed);
+                }
+                self.skip_p = tune::eco();
+            }
+            Some(_) => {
+                if tune::eco() {
+                    self.skip_p = true;
+                }
+                if self.skip_p {
+                    return true;
+                }
+            }
+            None => {} // parameter sets / SEI only: cheap, the decoder needs them
         }
 
         let mut inp = esp_h264_dec_in_frame_t {
@@ -319,6 +351,23 @@ impl Drop for Decoder {
             esp_h264_dec_del(self.dec);
         }
     }
+}
+
+/// NAL type of the first slice in an access unit: 5 = key frame (IDR), 1..=4 = other picture.
+fn first_slice(au: &[u8]) -> Option<u8> {
+    let mut i = 0;
+    while i + 3 < au.len() {
+        if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 {
+            let t = au[i + 3] & 0x1f;
+            if (1..=5).contains(&t) {
+                return Some(t);
+            }
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    None
 }
 
 /// Dahua puts "00 00" + N x (FF FE len16 payload) + "00 01 ..." — splice the private segments
