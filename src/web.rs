@@ -178,6 +178,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
     let mut buf = vec![0u8; 4096];
     let mut remaining = total;
     let mut err: Option<String> = None;
+    let mut timeouts = 0;
     while remaining > 0 {
         let n = match req.read(&mut buf[..remaining.min(4096)]) {
             Ok(0) => {
@@ -185,11 +186,18 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
                 break;
             }
             Ok(n) => n,
+            // HTTPD_SOCK_ERR_TIMEOUT (-3): the client is just slow (Wi-Fi power save) - keep waiting,
+            // like the C firmware did, but give up after ~1 minute of silence.
+            Err(e) if e.0.code() == -3 && timeouts < 12 => {
+                timeouts += 1;
+                continue;
+            }
             Err(e) => {
                 err = Some(format!("recv: {e:?}"));
                 break;
             }
         };
+        timeouts = 0;
         if let Err(e) = upd.write(&buf[..n]) {
             err = Some(format!("write: {e}"));
             break;
@@ -224,7 +232,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
-        stack_size: 10240,
+        stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
         max_uri_handlers: 24,
         ..Default::default()
     })?;

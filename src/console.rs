@@ -59,5 +59,5 @@ fn task() {
 
 pub fn start() {
     unsafe { uart_driver_install(uart_port_t_UART_NUM_0 as _, 2048, 0, 0, core::ptr::null_mut(), 0) };
-    crate::spawn(c"console", 6144, 3, None, task);
+    crate::spawn(c"console", 4096, 3, None, task); // measured peak ~1.7 KB; writes NVS -> internal RAM
 }
