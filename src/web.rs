@@ -160,8 +160,7 @@ fn status_json() -> String {
         "tuya_cfg": tuya::configured(),
         "ap": net::ap_active(),
         "ota": ota_progress(),
-        "motor": tuya::motor(),
-        "door": tuya::door() as u8,
+        "widgets": widgets::status_json(),
     })
     .to_string()
 }
@@ -488,13 +487,31 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             return send(req, 400, "text/plain", b"body");
         }
         let a = match &b[..n] {
-            x if x.starts_with(b"open") => tuya::Action::Open,
-            x if x.starts_with(b"stop") => tuya::Action::Stop,
-            x if x.starts_with(b"close") => tuya::Action::Close,
+            x if x.starts_with(b"open") => widgets::Act::Open,
+            x if x.starts_with(b"stop") => widgets::Act::Stop,
+            x if x.starts_with(b"close") => widgets::Act::Close,
             _ => return send(req, 400, "text/plain", b"open|stop|close"),
         };
-        let msg: &[u8] = if tuya::send(a) { b"sent\n" } else { b"not connected\n" };
+        let ok = widgets::first_shutter().is_some_and(|i| widgets::run(i, a).is_ok());
+        let msg: &[u8] = if ok { b"sent\n" } else { b"not connected\n" };
         send(req, 200, "text/plain", msg)
+    })?;
+
+    // Press a widget from the web page.  body: {"i": index, "a": "open|stop|close|toggle|on|off"}
+    s.fn_handler("/api/widget", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let i = j.get("i").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+        let Some(a) = j.get("a").and_then(|v| v.as_str()).and_then(widgets::Act::parse) else {
+            return send(req, 400, "text/plain; charset=utf-8", "Lệnh không hợp lệ".as_bytes());
+        };
+        match widgets::run(i, a) {
+            Ok(()) => send(req, 200, "text/plain; charset=utf-8", "Đã gửi lệnh".as_bytes()),
+            Err(e) => send(req, 409, "text/plain; charset=utf-8", e.as_bytes()),
+        }
     })?;
 
     Ok(s)

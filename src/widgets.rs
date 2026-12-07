@@ -219,3 +219,142 @@ pub fn set(list: Vec<Widget>) -> Result<(), String> {
 pub fn to_json(list: &[Widget]) -> Value {
     serde_json::to_value(list).unwrap_or(Value::Array(Vec::new()))
 }
+
+// ---------------------------------------------------------------- live state / commands
+
+/// Raw value last reported for this widget's DP.
+pub fn raw(w: &Widget) -> Option<Value> {
+    crate::tuya::value(&w.cid, w.dp)
+}
+
+fn as_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => n.as_i64().map(|x| x != 0),
+        Value::String(s) => match s.as_str() {
+            "true" | "1" | "on" | "open" => Some(true),
+            "false" | "0" | "off" | "close" | "closed" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// On/off state of a switch or contact widget (None = not reported yet / other kinds).
+pub fn is_on(w: &Widget) -> Option<bool> {
+    match w.kind {
+        Kind::Switch | Kind::Contact => raw(w).as_ref().and_then(as_bool),
+        _ => None,
+    }
+}
+
+/// `raw / scale` with as many decimals as the scale has zeros, Vietnamese decimal comma.
+fn scaled(raw: f64, scale: u16) -> String {
+    let dec = match scale {
+        s if s >= 1000 => 3,
+        s if s >= 100 => 2,
+        s if s >= 10 => 1,
+        _ => 0,
+    };
+    format!("{:.*}", dec, raw / scale.max(1) as f64).replace('.', ",")
+}
+
+/// Short state text shown on the panel and the web page ("23,5°C", "Bật", "Cửa đóng", "–").
+pub fn text(w: &Widget) -> String {
+    let Some(v) = raw(w) else { return "–".into() };
+    match w.kind {
+        Kind::Shutter => match v.as_str() {
+            Some(s) if s == w.open => "Đang mở".into(),
+            Some(s) if s == w.close => "Đang đóng".into(),
+            Some(s) if s == w.stop => "Đã dừng".into(),
+            Some(s) => s.chars().take(11).collect(),
+            None => "–".into(),
+        },
+        Kind::Switch => match as_bool(&v) {
+            Some(true) => "Bật".into(),
+            Some(false) => "Tắt".into(),
+            None => "–".into(),
+        },
+        Kind::Contact => match as_bool(&v) {
+            Some(true) => w.on_text.clone(),
+            Some(false) => w.off_text.clone(),
+            None => "–".into(),
+        },
+        Kind::Sensor => {
+            let n = match &v {
+                Value::Number(n) => n.as_f64(),
+                Value::String(s) => s.trim().parse::<f64>().ok(),
+                _ => None,
+            };
+            let Some(n) = n else { return "–".into() };
+            let sep = if w.unit.is_empty() || w.unit.starts_with('°') || w.unit.starts_with('%') { "" } else { " " };
+            format!("{}{sep}{}", scaled(n, w.scale), w.unit)
+        }
+    }
+}
+
+/// What a shutter / switch widget can be told to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Open,
+    Stop,
+    Close,
+    Toggle,
+    On,
+    Off,
+}
+
+impl Act {
+    pub fn parse(s: &str) -> Option<Act> {
+        Some(match s {
+            "open" => Act::Open,
+            "stop" => Act::Stop,
+            "close" => Act::Close,
+            "toggle" => Act::Toggle,
+            "on" => Act::On,
+            "off" => Act::Off,
+            _ => return None,
+        })
+    }
+}
+
+/// Send `a` to widget `i`. Ok = queued; Err = Vietnamese reason.
+pub fn run(i: usize, a: Act) -> Result<(), &'static str> {
+    let list = get();
+    let w = list.get(i).ok_or("Không có widget này")?;
+    let val = match (w.kind, a) {
+        (Kind::Shutter, Act::Open) => Value::from(w.open.as_str()),
+        (Kind::Shutter, Act::Stop) => Value::from(w.stop.as_str()),
+        (Kind::Shutter, Act::Close) => Value::from(w.close.as_str()),
+        (Kind::Switch, Act::On) => Value::Bool(true),
+        (Kind::Switch, Act::Off) => Value::Bool(false),
+        (Kind::Switch, Act::Toggle) => Value::Bool(!is_on(w).unwrap_or(false)),
+        _ => return Err("Widget không hỗ trợ lệnh này"),
+    };
+    if !crate::tuya::configured() {
+        return Err("Chưa cài kết nối Tuya");
+    }
+    if !crate::tuya::send_dp(&w.cid, w.dp, val) {
+        return Err("Chưa kết nối Tuya");
+    }
+    Ok(())
+}
+
+/// Index of the first shutter (for the legacy /api/door).
+pub fn first_shutter() -> Option<usize> {
+    get().iter().position(|w| w.kind == Kind::Shutter)
+}
+
+/// State of every widget for /api/status.
+pub fn status_json() -> Value {
+    Value::Array(
+        get()
+            .iter()
+            .map(|w| {
+                serde_json::json!({
+                    "name": w.name, "kind": w.kind, "text": text(w), "on": is_on(w), "overlay": w.overlay,
+                })
+            })
+            .collect(),
+    )
+}

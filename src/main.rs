@@ -122,10 +122,10 @@ fn main() -> anyhow::Result<()> {
             }
             log::info!("button {:?} event {:?}", ev.id, ev.ev);
             match (ev.id, ev.ev) {
-                (Btn::Left, BtnEv::Click) => ui::do_action(tuya::Action::Open),
-                (Btn::Mid, BtnEv::Click) => ui::do_action(tuya::Action::Stop),
+                (Btn::Left, BtnEv::Click) => ui::do_action(widgets::Act::Open),
+                (Btn::Mid, BtnEv::Click) => ui::do_action(widgets::Act::Stop),
                 (Btn::Mid, BtnEv::Long) => ui::toggle_stats(),
-                (Btn::Right, BtnEv::Click | BtnEv::Long) => ui::do_action(tuya::Action::Close),
+                (Btn::Right, BtnEv::Click | BtnEv::Long) => ui::do_action(widgets::Act::Close),
                 _ => {}
             }
             dirty = true;

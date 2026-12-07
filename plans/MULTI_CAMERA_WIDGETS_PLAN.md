@@ -109,6 +109,11 @@ dựng từ cấu hình cửa cuốn + cảm biến cửa cũ, không ghi đè N
   bấm qua `POST /api/widget` → đèn bật/tắt thật; số nhiệt độ khớp app Tuya.
 - Log không có lỗi giải mã khung; mất kết nối gateway thì mọi widget hiện "mất kết nối".
 
+**Đã làm**: `src/tuya.rs` nhớ mọi DP theo (cid, DP) (tối đa 64), hỏi mỗi cid có trong widget một lần mỗi 5 s và ngay
+khi danh sách widget đổi; lệnh chung "đặt DP" (JSON dựng bằng serde, không ghép chuỗi). `widgets::text/is_on/run`
+(định dạng "23,5°C", bật/tắt, lệnh rèm/công tắc); `/api/status.widgets`, `POST /api/widget`, `/api/door` chuyển
+vào widget rèm đầu tiên. Màn hình thiết bị tạm nối nút cũ vào widget rèm đầu tiên (giai đoạn 5 làm lại).
+
 ### Giai đoạn 5 — Màn hình thiết bị: thanh widget + chữ nổi
 
 **Việc làm** (`src/ui.rs`, `src/main.rs`)

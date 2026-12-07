@@ -9,7 +9,8 @@ use crate::buttons::BTN_COUNT;
 use crate::cam::{self, CamState, CAM_VIEW_H};
 use crate::font::{FONT_16, FONT_22};
 use crate::gfx::*;
-use crate::tuya::{self, Door};
+use crate::tuya;
+use crate::widgets::{self, Kind};
 use crate::{battery, config, lcd, net, sysmon, web};
 
 struct Toast {
@@ -131,10 +132,12 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     if video && tuya::configured() {
         if !tuya::connected() {
             c.pill(&FONT_16, 6, 6, "Cửa: mất kết nối", RED, WHITE);
-        } else if tuya::door() == Door::Open {
-            c.pill(&FONT_16, 6, 6, "Cửa đang mở", AMBER, BLACK);
-        } else if tuya::door() == Door::Closed {
-            c.pill(&FONT_16, 6, 6, "Cửa đóng", PANEL, WHITE);
+        } else if let Some(w) = widgets::get().iter().find(|w| w.kind == Kind::Contact && w.overlay) {
+            match widgets::is_on(w) {
+                Some(true) => c.pill(&FONT_16, 6, 6, &widgets::text(w), AMBER, BLACK),
+                Some(false) => c.pill(&FONT_16, 6, 6, &widgets::text(w), PANEL, WHITE),
+                None => {}
+            }
         }
     }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
@@ -144,19 +147,19 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     }
 }
 
-pub fn do_action(a: tuya::Action) {
+pub fn do_action(a: widgets::Act) {
     let (msg, col) = match a {
-        tuya::Action::Open => ("Đang mở cửa…", GREEN),
-        tuya::Action::Stop => ("Dừng", AMBER),
-        tuya::Action::Close => ("Đang đóng cửa…", RED),
+        widgets::Act::Open => ("Đang mở cửa…", GREEN),
+        widgets::Act::Close => ("Đang đóng cửa…", RED),
+        _ => ("Dừng", AMBER),
     };
-    if !tuya::configured() {
+    let Some(i) = widgets::first_shutter() else {
         return toast("Chưa cài công tắc cửa", RED, 2500);
+    };
+    match widgets::run(i, a) {
+        Ok(()) => toast(msg, col, 3000),
+        Err(e) => toast(e, RED, 2500),
     }
-    if !tuya::send(a) {
-        return toast("Chưa kết nối công tắc", RED, 2500);
-    }
-    toast(msg, col, 3000);
 }
 
 fn draw_button(c: &mut Canvas, i: usize, label: &str, accent: u16, on: bool) {
@@ -249,11 +252,7 @@ pub fn draw_info() {
             let d = if !tuya::connected() {
                 "Cửa: chưa kết nối"
             } else {
-                match tuya::door() {
-                    Door::Open => "Cửa: đang mở",
-                    Door::Closed => "Cửa: đóng",
-                    Door::Unknown => "Cửa: đã kết nối",
-                }
+                "Cửa: đã kết nối"
             };
             line(&mut c, &mut y, d, if tuya::connected() { WHITE } else { AMBER }, 22);
         }

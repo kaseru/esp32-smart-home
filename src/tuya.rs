@@ -1,19 +1,20 @@
 //! Tuya LAN protocol 3.3 client. Talks to a Wi-Fi device directly, or to a Zigbee gateway and
-//! addresses the shutter switch by its node id (config `tuya_cid`).
+//! addresses its sub-devices by node id (`cid`). Every DP reported for a device is kept, so the
+//! widgets (see widgets.rs) can read any of them.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
 use aes::Aes128;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::config::{self, Config};
-use crate::net;
+use crate::{net, widgets};
 
 const PREFIX: u32 = 0x0000_55AA;
 const SUFFIX: u32 = 0x0000_AA55;
@@ -23,26 +24,23 @@ const CMD_STATUS: u32 = 8;
 const CMD_HEARTBEAT: u32 = 9;
 const CMD_DP_QUERY: u32 = 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Open,
-    Stop,
-    Close,
+/// "Set DP `dp` of device `cid` to `val`".
+struct Cmd {
+    cid: String,
+    dp: u8,
+    val: Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Door {
-    Unknown = 0,
-    Open = 1,
-    Closed = 2,
-}
+/// Cap on remembered (cid, dp) values; a gateway can report many devices we don't show.
+const MAX_DPS: usize = 64;
 
 static CONNECTED: AtomicBool = AtomicBool::new(false);
-static DOOR: AtomicU8 = AtomicU8::new(Door::Unknown as u8);
-static MOTOR: Mutex<String> = Mutex::new(String::new());
+/// Last reported value per (cid, dp); cid "" = the Wi-Fi device itself.
+static DPS: Mutex<Vec<(String, String, Value)>> = Mutex::new(Vec::new());
+/// Bumped whenever a reported value changes (the panel redraws on change).
+static VALUES_GEN: AtomicU32 = AtomicU32::new(0);
 static SEQ: AtomicU32 = AtomicU32::new(1);
-static TX: OnceLock<SyncSender<Action>> = OnceLock::new();
+static TX: OnceLock<SyncSender<Cmd>> = OnceLock::new();
 
 fn is_configured(c: &Config) -> bool {
     !c.tuya_ip.is_empty() && !c.tuya_id.is_empty() && c.tuya_key.len() == 16
@@ -53,23 +51,42 @@ pub fn configured() -> bool {
 pub fn connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
 }
-pub fn door() -> Door {
-    match DOOR.load(Ordering::Relaxed) {
-        1 => Door::Open,
-        2 => Door::Closed,
-        _ => Door::Unknown,
-    }
+/// Last reported value of DP `dp` of device `cid`.
+pub fn value(cid: &str, dp: u8) -> Option<Value> {
+    let dp = dp.to_string();
+    DPS.lock().unwrap().iter().find(|(c, d, _)| c == cid && *d == dp).map(|(_, _, v)| v.clone())
 }
-/// Last reported control DP value ("open"/"stop"/"close") or "".
-pub fn motor() -> String {
-    MOTOR.lock().unwrap().clone()
+pub fn values_gen() -> u32 {
+    VALUES_GEN.load(Ordering::Relaxed)
 }
 
-/// Queue a command; returns false if not configured/connected.
-pub fn send(a: Action) -> bool {
+/// Queue "set DP"; returns false if not configured/connected.
+pub fn send_dp(cid: &str, dp: u8, val: Value) -> bool {
     match TX.get() {
-        Some(tx) if configured() && connected() => tx.try_send(a).is_ok(),
+        Some(tx) if configured() && connected() => tx.try_send(Cmd { cid: cid.into(), dp, val }).is_ok(),
         _ => false,
+    }
+}
+
+fn store(cid: &str, dps: &Map<String, Value>) {
+    let mut all = DPS.lock().unwrap();
+    let mut changed = false;
+    for (dp, v) in dps {
+        match all.iter_mut().find(|(c, d, _)| c == cid && d == dp) {
+            Some(e) if e.2 != *v => {
+                e.2 = v.clone();
+                changed = true;
+            }
+            Some(_) => {}
+            None if all.len() < MAX_DPS => {
+                all.push((cid.to_string(), dp.clone(), v.clone()));
+                changed = true;
+            }
+            None => {}
+        }
+    }
+    if changed {
+        VALUES_GEN.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -138,18 +155,7 @@ impl Session {
         };
         let cid = src.get("cid").or_else(|| j.get("cid")).and_then(Value::as_str).unwrap_or("");
         let Some(dps) = src.get("dps").and_then(Value::as_object) else { return };
-        let c = &self.cfg;
-        let is_switch = if c.tuya_cid.is_empty() { cid.is_empty() } else { cid == c.tuya_cid };
-        if is_switch {
-            if let Some(v) = dps.get(&c.tuya_dp.to_string()).and_then(Value::as_str) {
-                let mut m = MOTOR.lock().unwrap();
-                *m = v.chars().take(11).collect();
-            }
-        } else if !c.tuya_door_cid.is_empty() && cid == c.tuya_door_cid {
-            if let Some(v) = dps.get("1").and_then(Value::as_bool) {
-                DOOR.store(if v { Door::Open } else { Door::Closed } as u8, Ordering::Relaxed);
-            }
-        }
+        store(cid, dps);
     }
 
     /// Parse every complete frame in `buf`; returns bytes consumed.
@@ -206,36 +212,43 @@ impl Session {
         self.send_frame(CMD_DP_QUERY, &js)
     }
 
+    /// Ask every device used by a widget for its DPs (each cid once).
     fn query_all(&mut self) -> std::io::Result<()> {
-        let (sw, door) = (self.cfg.tuya_cid.clone(), self.cfg.tuya_door_cid.clone());
-        self.query(&sw)?;
-        if !door.is_empty() {
-            self.query(&door)?;
+        let mut cids: Vec<String> = Vec::new();
+        for w in widgets::get() {
+            if !cids.contains(&w.cid) {
+                cids.push(w.cid);
+            }
+        }
+        for cid in &cids {
+            self.query(cid)?;
         }
         Ok(())
     }
 
-    fn send_action(&mut self, a: Action) -> std::io::Result<()> {
-        let c = &self.cfg;
-        let v = match a {
-            Action::Open => &c.tuya_open,
-            Action::Stop => &c.tuya_stop,
-            Action::Close => &c.tuya_close,
-        };
-        let (t, dp, id) = (now_secs(), c.tuya_dp, &c.tuya_id);
-        let js = if !c.tuya_cid.is_empty() {
-            format!(r#"{{"t":{t},"cid":"{}","dps":{{"{dp}":"{v}"}}}}"#, c.tuya_cid)
+    fn send_cmd(&mut self, c: &Cmd) -> std::io::Result<()> {
+        let mut dps = Map::new();
+        dps.insert(c.dp.to_string(), c.val.clone());
+        let (t, id) = (now_secs(), &self.cfg.tuya_id);
+        let mut m = Map::new();
+        if !c.cid.is_empty() {
+            m.insert("t".into(), t.into());
+            m.insert("cid".into(), c.cid.clone().into());
         } else {
-            format!(r#"{{"devId":"{id}","uid":"{id}","t":"{t}","dps":{{"{dp}":"{v}"}}}}"#)
-        };
-        log::warn!("COMMAND {v}");
+            m.insert("devId".into(), id.clone().into());
+            m.insert("uid".into(), id.clone().into());
+            m.insert("t".into(), t.to_string().into());
+        }
+        m.insert("dps".into(), Value::Object(dps));
+        let js = Value::Object(m).to_string();
+        log::warn!("COMMAND {} dp{}={}", c.cid, c.dp, c.val);
         self.send_frame(CMD_CONTROL, &js)
     }
 }
 
 // ---------------------------------------------------------------- task
 
-fn run_session(cfg: Config, rx: &Receiver<Action>) -> std::io::Result<()> {
+fn run_session(cfg: Config, rx: &Receiver<Cmd>) -> std::io::Result<()> {
     let ip: Ipv4Addr = cfg.tuya_ip.parse().map_err(|_| std::io::Error::from(ErrorKind::InvalidInput))?;
     let sock = TcpStream::connect_timeout(&SocketAddr::from((ip, 6668)), Duration::from_secs(5))?;
     sock.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -251,9 +264,10 @@ fn run_session(cfg: Config, rx: &Receiver<Action>) -> std::io::Result<()> {
     let mut rxbuf = vec![0u8; 4096];
     let mut have = 0;
     let (mut last_rx, mut last_hb, mut last_q) = (Instant::now(), Instant::now(), Instant::now());
+    let mut gen = widgets::gen();
     loop {
-        if let Ok(a) = rx.try_recv() {
-            s.send_action(a)?;
+        if let Ok(c) = rx.try_recv() {
+            s.send_cmd(&c)?;
         }
         match s.sock.read(&mut rxbuf[have..]) {
             Ok(0) => {
@@ -282,7 +296,9 @@ fn run_session(cfg: Config, rx: &Receiver<Action>) -> std::io::Result<()> {
             last_hb = now;
         }
         // Gateways don't always push sub-device updates: poll every 5 s.
-        if now - last_q > Duration::from_secs(5) {
+        // ...and right away when the widget list changed.
+        if now - last_q > Duration::from_secs(5) || gen != widgets::gen() {
+            gen = widgets::gen();
             s.query_all()?;
             last_q = now;
         }
@@ -293,7 +309,7 @@ fn run_session(cfg: Config, rx: &Receiver<Action>) -> std::io::Result<()> {
     }
 }
 
-fn task(rx: Receiver<Action>) {
+fn task(rx: Receiver<Cmd>) {
     loop {
         CONNECTED.store(false, Ordering::Relaxed);
         let cfg = config::get();

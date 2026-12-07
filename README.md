@@ -20,7 +20,8 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
   `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ đầu thu, 1 lượt
   một lúc, bận thì 429), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
-  áp dụng ngay),
+  áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}`; `/api/door` gửi cho widget
+  cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`),
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
