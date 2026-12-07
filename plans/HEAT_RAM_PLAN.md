@@ -82,6 +82,9 @@ flash hoặc PSRAM, không tốn RAM trong). Hình ảnh ra giống hệt hiện
 **Cách kiểm tra**: hình không lệch màu so với trước (chụp `tools/capture.py` hoặc nhìn mắt); CPU nhân 1 giảm so với
 giai đoạn 0 ở cùng kênh camera.
 
+**Đã làm**: 8 bảng hằng trong flash (~11 KB): nhân hệ số, kẹp 0..255 và đóng gói RGB565 đều tra bảng; kết quả từng
+điểm ảnh giống hệt công thức cũ. Mức giảm CPU chưa đo.
+
 ### Giai đoạn 5 — Giảm tải giải mã ngay trên thiết bị
 
 **Việc làm**

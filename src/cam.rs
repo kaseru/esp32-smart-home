@@ -87,9 +87,55 @@ fn set_state(st: CamState, msg: String) {
 
 // ---------------------------------------------------------------- display
 
-#[inline]
-fn clamp8(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
+// BT.601 limited-range YUV -> RGB565 through lookup tables: the same integer maths as
+// `(298*(y-16) + 409*(v-128) + 128) >> 8` etc., but the multiplies, the clamp to 0..255 and the
+// RGB565 packing are precomputed. The tables are constants in flash (no internal RAM).
+
+/// `(i - off) * mul + add` for every byte value.
+const fn lin_tab(off: i32, mul: i32, add: i32) -> [i32; 256] {
+    let mut t = [0i32; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (i as i32 - off) * mul + add;
+        i += 1;
+    }
+    t
+}
+
+/// Index offset of the pack tables: the sums above, shifted by 8, stay within -277..=534.
+const PACK_OFF: i32 = 320;
+const PACK_LEN: usize = 1024;
+
+/// Clamp `i - PACK_OFF` to 0..255 and place it in one RGB565 channel (0 = R, 1 = G, 2 = B).
+const fn pack_tab(ch: u8) -> [u16; PACK_LEN] {
+    let mut t = [0u16; PACK_LEN];
+    let mut i = 0;
+    while i < PACK_LEN {
+        let v = i as i32 - PACK_OFF;
+        let v = (if v < 0 { 0 } else if v > 255 { 255 } else { v }) as u8;
+        t[i] = match ch {
+            0 => rgb(v, 0, 0),
+            1 => rgb(0, v, 0),
+            _ => rgb(0, 0, v),
+        };
+        i += 1;
+    }
+    t
+}
+
+static Y_T: [i32; 256] = lin_tab(16, 298, 128);
+static RV_T: [i32; 256] = lin_tab(128, 409, 0);
+static GU_T: [i32; 256] = lin_tab(128, -100, 0);
+static GV_T: [i32; 256] = lin_tab(128, -208, 0);
+static BU_T: [i32; 256] = lin_tab(128, 516, 0);
+static R_T: [u16; PACK_LEN] = pack_tab(0);
+static G_T: [u16; PACK_LEN] = pack_tab(1);
+static B_T: [u16; PACK_LEN] = pack_tab(2);
+
+/// Pack-table index of a fixed-point channel value (masked so the bounds check disappears).
+#[inline(always)]
+fn pk(v: i32) -> usize {
+    (((v >> 8) + PACK_OFF) as usize) & (PACK_LEN - 1)
 }
 
 /// Scale an I420 picture to fit LCD_W x CAM_VIEW_H (keeping aspect) and push it.
@@ -125,13 +171,10 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
             let dst = &mut fb[row..row + dw as usize];
             for (x, d) in dst.iter_mut().enumerate() {
                 let sx = xs[x] as usize;
-                let c = (yr[sx] as i32 - 16) * 298;
-                let du = ur[sx >> 1] as i32 - 128;
-                let ev = vr[sx >> 1] as i32 - 128;
-                let r = clamp8((c + 409 * ev + 128) >> 8);
-                let g = clamp8((c - 100 * du - 208 * ev + 128) >> 8);
-                let b = clamp8((c + 516 * du + 128) >> 8);
-                *d = rgb(r, g, b);
+                let c = Y_T[yr[sx] as usize];
+                let (u, v) = (ur[sx >> 1] as usize, vr[sx >> 1] as usize);
+                // the byte swap in rgb() is bitwise, so the three channels can simply be OR-ed
+                *d = R_T[pk(c + RV_T[v])] | G_T[pk(c + GU_T[u] + GV_T[v])] | B_T[pk(c + BU_T[u])];
             }
         }
         if dh < CAM_VIEW_H || dw < LCD_W {
