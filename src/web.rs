@@ -34,7 +34,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 7] = ["bl_level", "wifi_ps", "view_fps", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 8] = ["bl_level", "wifi_ps", "view_fps", "cpu_mhz", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -151,6 +151,9 @@ fn status_json() -> String {
         "wifi_ps": c.wifi_ps,
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
         "view_fps": c.view_fps,
+        "cpu_mhz": c.cpu_mhz,
+        "charging": m.charging,
+        "heap_int_largest": m.ram_largest,
         // null when no battery is fitted; mv = -1 if the ADC calibration is unavailable
         "battery": bat,
         "tuya": tuya::connected(),
@@ -222,7 +225,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 10240,
-        max_uri_handlers: 20,
+        max_uri_handlers: 24,
         ..Default::default()
     })?;
 
@@ -247,6 +250,22 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     }
 
     // Who am I: {"required": password set?, "ok": logged in?, "user": admin user name}
+    // Diagnostics: per-task CPU / stack and the 2-hour history.
+    s.fn_handler("/api/diag", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let tasks: Vec<_> = sysmon::tasks()
+            .iter()
+            .map(|t| json!({ "name": t.name, "cpu": (t.cpu * 10.0).round() / 10.0, "prio": t.prio,
+                             "stack_free": t.stack_free, "psram": t.stack_psram }))
+            .collect();
+        let hist: Vec<_> = sysmon::history()
+            .iter()
+            .map(|h| json!([h.t, if h.temp.is_nan() { -1.0 } else { (h.temp * 10.0).round() / 10.0 }, h.cpu[0], h.cpu[1], h.ram_min_kb]))
+            .collect();
+        let body = json!({ "tasks": tasks, "history": hist }).to_string();
+        send(req, 200, "application/json", body.as_bytes())
+    })?;
+
     s.fn_handler("/api/session", Method::Get, |req| -> HResult {
         let c = config::get();
         let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c) });

@@ -1,6 +1,8 @@
 //! System monitor: CPU load per core (idle-task run time), heap and chip temperature,
-//! refreshed every second.
+//! refreshed every second; per-task CPU / stack every 5 s; a 2-hour history (1 sample/min).
 
+use std::collections::VecDeque;
+use std::ffi::CStr;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -18,6 +20,65 @@ pub struct SysMon {
     pub psram_total: usize,
     /// Chip temperature (NaN if unavailable).
     pub temp_c: f32,
+    /// Largest contiguous free internal block (what a big allocation can actually get).
+    pub ram_largest: usize,
+    /// Charging input active (board on USB and battery charging).
+    pub charging: bool,
+}
+
+/// One task as seen by FreeRTOS over the last ~5 s.
+#[derive(Clone, Debug)]
+pub struct TaskInfo {
+    pub name: String,
+    /// % of one core.
+    pub cpu: f32,
+    pub prio: u32,
+    /// Minimum free stack ever seen, bytes.
+    pub stack_free: u32,
+    /// Stack lives in PSRAM (false = internal RAM).
+    pub stack_psram: bool,
+}
+
+/// One history point (once per minute).
+#[derive(Clone, Copy, Debug)]
+pub struct Sample {
+    /// Seconds since boot.
+    pub t: u32,
+    pub temp: f32,
+    pub cpu: [u8; 2],
+    pub ram_min_kb: u16,
+}
+
+const HISTORY: usize = 120;
+static TASKS: Mutex<Vec<TaskInfo>> = Mutex::new(Vec::new());
+static HIST: Mutex<VecDeque<Sample>> = Mutex::new(VecDeque::new());
+
+pub fn tasks() -> Vec<TaskInfo> {
+    TASKS.lock().unwrap().clone()
+}
+pub fn history() -> Vec<Sample> {
+    HIST.lock().unwrap().iter().copied().collect()
+}
+
+/// Internal DRAM of the ESP32-S3 (data bus); anything else a stack can live in is PSRAM.
+fn is_internal(p: usize) -> bool {
+    (0x3FC8_8000..0x3FD0_0000).contains(&p)
+}
+
+/// Snapshot of all tasks: (name, run-time counter, prio, stack free, stack in PSRAM).
+fn task_snapshot() -> (Vec<(String, u32, u32, u32, bool)>, u32) {
+    let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
+    let mut v: Vec<TaskStatus_t> = vec![Default::default(); n];
+    let mut total = 0u32;
+    let got = unsafe { uxTaskGetSystemState(v.as_mut_ptr(), n as _, &mut total) } as usize;
+    let out = v[..got]
+        .iter()
+        .map(|t| {
+            let name = unsafe { CStr::from_ptr(t.pcTaskName) }.to_string_lossy().into_owned();
+            (name, t.ulRunTimeCounter, t.uxCurrentPriority as u32, t.usStackHighWaterMark, !is_internal(t.pxStackBase as usize))
+        })
+        .collect();
+    (out, total)
 }
 
 static MON: Mutex<SysMon> = Mutex::new(SysMon {
@@ -28,6 +89,8 @@ static MON: Mutex<SysMon> = Mutex::new(SysMon {
     psram_free: 0,
     psram_total: 0,
     temp_c: f32::NAN,
+    ram_largest: 0,
+    charging: false,
 });
 
 pub fn get() -> SysMon {
@@ -55,6 +118,8 @@ fn task() {
     }
 
     let mut prev_idle = [idle(0), idle(1)];
+    let (mut prev_tasks, mut prev_tt) = task_snapshot();
+    let mut tick = 0u32;
     let mut prev_t = unsafe { esp_timer_get_time() };
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -75,12 +140,50 @@ fn task() {
             m.ram_min = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
             m.psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             m.psram_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+            m.ram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            m.charging = gpio_get_level(crate::board::PIN_CHARGING) != 0;
             let mut t = 0f32;
             if !ts.is_null() && temperature_sensor_get_celsius(ts, &mut t) == ESP_OK {
                 m.temp_c = t;
             }
         }
         *MON.lock().unwrap() = m;
+
+        tick += 1;
+        if tick % 5 == 0 {
+            // Per-task CPU over the last 5 s (run-time counter is in us; 2 cores).
+            let (cur, tt) = task_snapshot();
+            let span = tt.wrapping_sub(prev_tt).max(1) as f32;
+            let mut list: Vec<TaskInfo> = cur
+                .iter()
+                .map(|(name, rt, prio, free, psram)| {
+                    let before = prev_tasks.iter().find(|p| &p.0 == name).map(|p| p.1).unwrap_or(*rt);
+                    TaskInfo {
+                        name: name.clone(),
+                        cpu: rt.wrapping_sub(before) as f32 * 100.0 / span,
+                        prio: *prio,
+                        stack_free: *free,
+                        stack_psram: *psram,
+                    }
+                })
+                .collect();
+            list.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+            *TASKS.lock().unwrap() = list;
+            prev_tasks = cur;
+            prev_tt = tt;
+        }
+        if tick % 60 == 0 {
+            let mut h = HIST.lock().unwrap();
+            if h.len() == HISTORY {
+                h.pop_front();
+            }
+            h.push_back(Sample {
+                t: (now / 1_000_000) as u32,
+                temp: m.temp_c,
+                cpu: [m.cpu[0] as u8, m.cpu[1] as u8],
+                ram_min_kb: (m.ram_min / 1024) as u16,
+            });
+        }
     }
 }
 

@@ -47,6 +47,8 @@ pub struct Config {
     pub wifi_ps: u8,
     /// Max frames per second drawn on screen (0 = every decoded frame).
     pub view_fps: u8,
+    /// CPU clock, 160 or 240 MHz.
+    pub cpu_mhz: u16,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -81,6 +83,7 @@ impl Default for Config {
             bl_level: 60,
             wifi_ps: 1,
             view_fps: 12,
+            cpu_mhz: 240,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -98,7 +101,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 27] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 28] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -124,6 +127,7 @@ impl Config {
             ("bl_level", U8(&mut self.bl_level)),
             ("wifi_ps", U8(&mut self.wifi_ps)),
             ("view_fps", U8(&mut self.view_fps)),
+            ("cpu_mhz", U16(&mut self.cpu_mhz)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),

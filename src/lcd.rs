@@ -12,7 +12,8 @@ use esp_idf_svc::sys::*;
 use crate::board::*;
 use crate::gfx::Canvas;
 
-const STRIP_ROWS: i32 = 24;
+/// Rows per DMA strip; 2 strips live in internal RAM (2 x 240 x 16 x 2 = 15 KB).
+const STRIP_ROWS: i32 = 16;
 const NBUF: usize = 2;
 const STRIP_BYTES: usize = (LCD_W * STRIP_ROWS * 2) as usize;
 

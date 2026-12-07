@@ -156,7 +156,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
         ..Default::default()
     });
 
-    crate::spawn(c"ap_timer", 3072, 3, None, ap_timer_task);
+    crate::spawn_psram(c"ap_timer", 3072, 3, None, ap_timer_task);
 
     let wifi_sub = sysloop.subscribe::<WifiEvent, _>(move |ev| match ev {
         WifiEvent::StaStarted => {

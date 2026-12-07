@@ -34,16 +34,28 @@ pub fn apply_wifi_ps() {
     unsafe { esp_wifi_set_ps(ps) };
 }
 
+/// CPU clock: 160 or 240 MHz (anything else -> 240). Fixed min = max, no light sleep.
+fn apply_cpu(mhz: u16) {
+    let mhz = if mhz == 160 { 160 } else { 240 };
+    let pm = esp_pm_config_t { max_freq_mhz: mhz, min_freq_mhz: mhz, light_sleep_enable: false };
+    let r = unsafe { esp_pm_configure(&pm as *const _ as *const core::ffi::c_void) };
+    if r != ESP_OK {
+        log::warn!("esp_pm_configure({mhz} MHz) failed: {r}");
+    }
+}
+
 /// Apply all tunables from the config. `wifi_up` = the Wi-Fi driver is running.
 pub fn apply(c: &Config, wifi_up: bool) {
     VIEW_FPS.store(c.view_fps, Ordering::Relaxed);
     WIFI_PS.store(c.wifi_ps.min(2), Ordering::Relaxed);
     lcd::backlight(c.bl_level.clamp(5, 100));
+    apply_cpu(c.cpu_mhz);
     if wifi_up {
         apply_wifi_ps();
     }
     log::info!(
-        "tune: backlight {}%, wifi ps {}, view fps {}",
+        "tune: cpu {} MHz, backlight {}%, wifi ps {}, view fps {}",
+        c.cpu_mhz,
         c.bl_level,
         c.wifi_ps,
         c.view_fps

@@ -84,6 +84,6 @@ pub fn start() -> Receiver<BtnEvent> {
     };
     unsafe { gpio_config(&io) };
     let (tx, rx) = sync_channel(16);
-    crate::spawn(c"buttons", 3072, 6, None, move || task(tx));
+    crate::spawn_psram(c"buttons", 3072, 6, None, move || task(tx));
     rx
 }

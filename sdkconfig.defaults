@@ -52,3 +52,7 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # keep internal RAM headroom: decoder runs from flash cache
 CONFIG_ESP_H264_DECODER_IRAM=n
+
+# Power management: lets the web UI change the CPU clock at runtime (esp_pm_configure).
+# No light sleep - the panel streams video continuously.
+CONFIG_PM_ENABLE=y
