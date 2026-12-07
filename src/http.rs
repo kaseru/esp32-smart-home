@@ -22,6 +22,25 @@ impl Response {
     }
 }
 
+impl Response {
+    /// Read the whole body (bounded by Content-Length, chunked end, EOF or `max` bytes).
+    pub fn read_to_string(&mut self, max: usize) -> io::Result<String> {
+        let cl = self.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok());
+        let mut out = Vec::new();
+        let mut buf = [0u8; 1024];
+        while out.len() < max && cl.map_or(true, |c| out.len() < c) {
+            let want = cl.map_or(buf.len(), |c| c - out.len()).min(buf.len());
+            match self.read(&mut buf[..want]) {
+                Ok(0) => break,
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+                Err(e) if !out.is_empty() && matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
 impl Read for Response {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.body.read(buf)
@@ -173,7 +192,7 @@ fn authorization(challenges: &[&str], cred: &Credentials, path: &str) -> Option<
     None
 }
 
-fn get_once(host: &str, port: u16, path: &str, auth: Option<&str>, timeout: Duration) -> Result<Response, Error> {
+fn get_once(host: &str, port: u16, path: &str, auth: Option<&str>, timeout: Duration, close: bool) -> Result<Response, Error> {
     let addr = (host, port)
         .to_socket_addrs()
         .map_err(Error::Connect)?
@@ -183,7 +202,8 @@ fn get_once(host: &str, port: u16, path: &str, auth: Option<&str>, timeout: Dura
     sock.set_read_timeout(Some(timeout))?;
     sock.set_write_timeout(Some(timeout))?;
     let host_hdr = if port == 80 { host.to_string() } else { format!("{host}:{port}") };
-    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: nvr-panel\r\nAccept: */*\r\nConnection: keep-alive\r\n");
+    let mut req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: nvr-panel\r\nAccept: */*\r\nConnection: {}\r\n", if close { "close" } else { "keep-alive" });
     if let Some(a) = auth {
         req += &format!("Authorization: {a}\r\n");
     }
@@ -225,8 +245,9 @@ fn get_once(host: &str, port: u16, path: &str, auth: Option<&str>, timeout: Dura
 }
 
 /// GET `path`, answering one 401 challenge with the credentials (auth learned from the server).
-pub fn get(host: &str, port: u16, path: &str, cred: &Credentials, timeout: Duration) -> Result<Response, Error> {
-    let r = get_once(host, port, path, None, timeout)?;
+/// `close` = one-shot request (Connection: close) instead of a long-lived stream.
+pub fn get(host: &str, port: u16, path: &str, cred: &Credentials, timeout: Duration, close: bool) -> Result<Response, Error> {
+    let r = get_once(host, port, path, None, timeout, close)?;
     if r.status != 401 {
         return Ok(r);
     }
@@ -234,5 +255,5 @@ pub fn get(host: &str, port: u16, path: &str, cred: &Credentials, timeout: Durat
     let Some(auth) = authorization(&challenges, cred, path) else { return Ok(r) };
     drop(challenges);
     drop(r);
-    get_once(host, port, path, Some(&auth), timeout)
+    get_once(host, port, path, Some(&auth), timeout, close)
 }

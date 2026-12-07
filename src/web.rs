@@ -11,7 +11,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{cam, config, net, tuya};
+use crate::{cam, config, net, nvr, sysmon, tune, tuya};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -26,6 +26,9 @@ pub fn ota_progress() -> i32 {
 }
 
 const PAGE: &str = include_str!("page.html");
+
+/// Keys accepted by /api/tune.
+const TUNE_KEYS: [&str; 7] = ["bl_level", "wifi_ps", "view_fps", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -68,6 +71,8 @@ fn read_body(req: &mut Req<'_, '_>, max: usize) -> anyhow::Result<Option<Vec<u8>
 
 fn status_json() -> String {
     let (st, msg, fps) = (cam::state(), cam::message(), cam::fps());
+    let m = sysmon::get();
+    let c = config::get();
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "ip": net::ip(),
@@ -78,6 +83,16 @@ fn status_json() -> String {
         "cam_state": st as u8,
         "cam": msg,
         "cam_fps": fps,
+        "cpu0": m.cpu[0],
+        "cpu1": m.cpu[1],
+        "temp": if m.temp_c.is_nan() { -1.0 } else { m.temp_c },
+        "heap_int_min": m.ram_min,
+        "heap_int_total": m.ram_total,
+        "heap_psram_total": m.psram_total,
+        "bl_level": c.bl_level,
+        "wifi_ps": c.wifi_ps,
+        "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
+        "view_fps": c.view_fps,
         "tuya": tuya::connected(),
         "motor": tuya::motor(),
         "door": tuya::door() as u8,
@@ -144,7 +159,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 10240,
-        max_uri_handlers: 8,
+        max_uri_handlers: 12,
         ..Default::default()
     })?;
 
@@ -179,6 +194,42 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             request_reboot();
         }
         Ok(())
+    })?;
+
+    // Live tuning (backlight, Wi-Fi power save, view fps, sub-stream values): saved, no reboot.
+    s.fn_handler("/api/tune", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 1024)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let Ok(serde_json::Value::Object(mut j)) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            return send(req, 400, "text/plain", b"bad json");
+        };
+        j.retain(|k, _| TUNE_KEYS.contains(&k.as_str()));
+        let (n, ok) = config::apply_and_save(&serde_json::Value::Object(j));
+        tune::apply(&config::get(), true);
+        let msg = if ok { format!("Đã áp dụng {n} mục") } else { "Lỗi lưu NVS".into() };
+        send(req, if ok { 200 } else { 500 }, "text/plain; charset=utf-8", msg.as_bytes())
+    })?;
+
+    // Sub-stream encoding on the NVR: GET = read current values, POST = write sub_* values.
+    s.fn_handler("/api/nvr", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match nvr::read(&config::get()) {
+            Ok(t) => send(req, 200, "text/plain; charset=utf-8", t.as_bytes()),
+            Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    s.fn_handler("/api/nvr", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match nvr::apply(&config::get()) {
+            Ok(t) => {
+                cam::restart(); // reconnect to pick up the new stream parameters
+                send(req, 200, "text/plain; charset=utf-8", t.as_bytes())
+            }
+            Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        }
     })?;
 
     s.fn_handler("/ota", Method::Post, |req| -> HResult {

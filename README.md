@@ -12,8 +12,14 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang web**: cấu hình (`/`), `GET /api/status`, `GET|POST /api/config`, `POST /api/door`
-  (`open|stop|close`), `POST /api/reboot`, `POST /ota` (gửi thẳng file .bin). Basic auth khi đặt
+  (`open|stop|close`), `POST /api/reboot`, `POST /api/tune`, `GET|POST /api/nvr`, `POST /ota` (gửi thẳng file .bin). Basic auth khi đặt
   `admin_pass`.
+- **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
+  bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
+- **Tối ưu nhiệt độ** (trang web, áp dụng ngay không cần khởi động lại): độ sáng màn hình
+  (mặc định 60%), tiết kiệm điện Wi-Fi (mặc định *nhẹ*), giới hạn fps hiển thị (mặc định 12),
+  và đọc/ghi cấu hình **luồng phụ** trên đầu thu Dahua (`configManager.cgi`: độ phân giải, fps,
+  bitrate, H.264 Baseline; mặc định 352×288, 10 fps, 384 kbps). Không bao giờ ghi lên luồng chính.
 - **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `reboot`.
 - OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
 
@@ -36,6 +42,9 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/cam.rs` | luồng Dahua → H.264 → màn hình |
 | `src/tuya.rs` | Tuya LAN 3.3 |
 | `src/console.rs` | console UART |
+| `src/sysmon.rs` | CPU / RAM / nhiệt độ |
+| `src/tune.rs` | độ sáng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
+| `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu |
 
 ## Build
 

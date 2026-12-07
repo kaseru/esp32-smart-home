@@ -197,7 +197,6 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
         }
         w.start()?;
     }
-    unsafe { esp_wifi_set_ps(wifi_ps_type_t_WIFI_PS_NONE) }; // lowest latency for video
 
     let mdns = match EspMdns::take() {
         Ok(mut m) => {

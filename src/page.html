@@ -1,13 +1,48 @@
 <!doctype html><html lang=vi><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
 <title>NVR Panel</title><style>
 body{font-family:system-ui,sans-serif;background:#0e1116;color:#e6e9ef;margin:0;padding:16px;max-width:560px}
-h1{font-size:20px}h2{font-size:15px;color:#8c94a0;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.04em}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;color:#8c94a0;margin:24px 0 8px;text-transform:uppercase;letter-spacing:.04em}
 label{display:block;font-size:13px;color:#aab;margin:10px 0 4px}
-input{width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #2a313c;background:#161b22;color:#e6e9ef;font-size:15px}
+input,select{width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #2a313c;background:#161b22;color:#e6e9ef;font-size:15px}
+input[type=range]{padding:0;accent-color:#3898ff}
 .row{display:flex;gap:10px}.row>div{flex:1}
-button{margin-top:18px;padding:11px 16px;border:0;border-radius:8px;background:#3898ff;color:#fff;font-size:15px;font-weight:600}
-#st{font-size:13px;color:#8c94a0;white-space:pre-wrap}</style>
-<h1>NVR Panel</h1><div id=st></div><form id=f>
+button{margin-top:14px;padding:11px 16px;border:0;border-radius:8px;background:#3898ff;color:#fff;font-size:15px;font-weight:600}
+button.sec{background:#1e232c;color:#e6e9ef}
+.sub{font-size:13px;color:#8c94a0}.hint{font-size:12px;color:#8c94a0;margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.card{background:#161b22;border:1px solid #2a313c;border-radius:10px;padding:8px 10px}
+.card b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.card span{font-size:12px;color:#8c94a0}
+.ok{color:#34c759}.warn{color:#ffb020}.bad{color:#ff453a}
+pre{background:#161b22;border:1px solid #2a313c;border-radius:8px;padding:8px;font-size:12px;white-space:pre-wrap;min-height:1em}
+@media(max-width:420px){.grid{grid-template-columns:repeat(2,1fr)}}</style>
+<h1>NVR Panel</h1><div class=sub id=st>…</div>
+<div class=grid>
+<div class=card><span>CPU nhân 0</span><b id=c0>–</b></div>
+<div class=card><span>CPU nhân 1</span><b id=c1>–</b></div>
+<div class=card><span>Nhiệt độ</span><b id=tp>–</b></div>
+<div class=card><span>Video</span><b id=fp>–</b></div>
+<div class=card><span>RAM trống</span><b id=rm>–</b></div>
+<div class=card><span>PSRAM trống</span><b id=ps>–</b></div>
+<div class=card><span>Wi-Fi</span><b id=rs>–</b></div>
+<div class=card><span>Đã chạy</span><b id=up>–</b></div>
+</div>
+
+<h2>Tối ưu nhiệt độ</h2><form id=t>
+<label>Độ sáng màn hình: <span id=blv></span>%</label><input name=bl_level type=range min=5 max=100 step=5>
+<div class=row><div><label>Tiết kiệm điện Wi-Fi</label><select name=wifi_ps>
+<option value=0>Tắt (trễ thấp nhất, nóng nhất)</option><option value=1>Nhẹ (khuyên dùng)</option><option value=2>Tối đa (mát nhất, có thể giật)</option></select></div>
+<div><label>Giới hạn khung hình hiển thị</label><input name=view_fps type=number min=0 max=30><div class=hint>fps, 0 = không giới hạn</div></div></div>
+<button>Áp dụng ngay</button>
+<h2>Luồng phụ trên đầu thu</h2>
+<div class=hint>Màn hình chỉ 240×180 nên luồng nhỏ, ít khung hình là đủ, và giảm mạnh tải giải mã. Chỉ ghi lên <b>luồng phụ</b> của kênh đang xem; luồng chính (ghi hình) không bị đổi.</div>
+<div class=row><div><label>Độ phân giải</label><select name=sub_res>
+<option value=320x240>320×240 (QVGA)</option><option value=352x288>352×288 (CIF)</option><option value=640x480>640×480 (VGA)</option><option value=704x576>704×576 (D1)</option></select></div>
+<div><label>Khung hình/giây</label><input name=sub_fps type=number min=1 max=30></div>
+<div><label>Bitrate (kbps)</label><input name=sub_kbps type=number min=64 max=4096></div></div>
+<div class=row><div><button type=button class=sec id=rd>Đọc từ đầu thu</button></div><div><button type=button id=wr>Lưu &amp; ghi lên đầu thu</button></div></div>
+<pre id=nv></pre></form>
+
+<form id=f>
 <h2>Wi-Fi</h2><label>Tên mạng (SSID)</label><input name=wifi_ssid><label>Mật khẩu</label><input name=wifi_pass type=password>
 <h2>Đầu thu Dahua</h2><div class=row><div><label>IP đầu thu</label><input name=nvr_host></div><div><label>Cổng HTTP</label><input name=nvr_port type=number></div></div>
 <div class=row><div><label>Tài khoản</label><input name=nvr_user></div><div><label>Mật khẩu</label><input name=nvr_pass type=password></div></div>
@@ -18,9 +53,28 @@ button{margin-top:18px;padding:11px 16px;border:0;border-radius:8px;background:#
 <h2>Bảo mật</h2><label>Mật khẩu trang này (để trống = không khoá)</label><input name=admin_pass type=password>
 <button>Lưu &amp; khởi động lại</button></form>
 <script>
-const f=document.getElementById('f'),st=document.getElementById('st');
-fetch('/api/config').then(r=>r.json()).then(c=>{for(const k in c)if(f[k])f[k].value=c[k]});
-const ss=()=>fetch('/api/status').then(r=>r.json()).then(s=>st.textContent=`Firmware ${s.version} · IP ${s.ip||'-'} · RSSI ${s.rssi} dBm · RAM trống ${s.heap_int>>10}K / PSRAM ${s.heap_psram>>10}K · chạy ${s.uptime}s · Camera: ${s.cam} ${s.cam_fps?s.cam_fps.toFixed(1)+' fps':''}`);ss();setInterval(ss,5000);
+const $=id=>document.getElementById(id),f=$('f'),t=$('t'),nv=$('nv');
+const set=(id,txt,cls)=>{const e=$(id);e.textContent=txt;e.className=cls||''};
+const pct=v=>v>90?'bad':v>70?'warn':'ok';
+const dur=s=>s>=86400?Math.floor(s/86400)+'n '+Math.floor(s%86400/3600)+'g':s>=3600?Math.floor(s/3600)+'g '+Math.floor(s%3600/60)+'p':Math.floor(s/60)+'p';
+fetch('/api/config').then(r=>r.json()).then(c=>{
+ for(const k in c){if(f[k])f[k].value=c[k];if(t[k])t[k].value=c[k]}
+ t.sub_res.value=c.sub_w+'x'+c.sub_h;$('blv').textContent=c.bl_level});
+t.bl_level.oninput=()=>$('blv').textContent=t.bl_level.value;
+const ss=()=>fetch('/api/status').then(r=>r.json()).then(s=>{
+ $('st').textContent=`Firmware ${s.version} · IP ${s.ip||'-'} · Camera: ${s.cam}`;
+ set('c0',s.cpu0+'%',pct(s.cpu0));set('c1',s.cpu1+'%',pct(s.cpu1));
+ set('tp',s.temp>0?s.temp.toFixed(0)+'°C':'–',s.temp>70?'bad':s.temp>55?'warn':'ok');
+ set('fp',s.cam_fps?s.cam_fps.toFixed(1)+' fps':'–');
+ set('rm',(s.heap_int>>10)+'K',s.heap_int<20480?'bad':'');set('ps',(s.heap_psram/1048576).toFixed(1)+'M');
+ set('rs',s.rssi?s.rssi+' dBm':'–',s.rssi<-75?'warn':'');set('up',dur(s.uptime))});
+ss();setInterval(ss,2000);
+const tune=()=>{const [w,h]=t.sub_res.value.split('x');
+ return {bl_level:+t.bl_level.value,wifi_ps:+t.wifi_ps.value,view_fps:+t.view_fps.value,sub_w:+w,sub_h:+h,sub_fps:+t.sub_fps.value,sub_kbps:+t.sub_kbps.value}};
+const post=(u,b)=>fetch(u,{method:'POST',body:b}).then(r=>r.text());
+t.onsubmit=e=>{e.preventDefault();post('/api/tune',JSON.stringify(tune())).then(x=>nv.textContent=x)};
+$('rd').onclick=()=>{nv.textContent='Đang đọc…';fetch('/api/nvr').then(r=>r.text()).then(x=>nv.textContent=x)};
+$('wr').onclick=()=>{nv.textContent='Đang ghi…';post('/api/tune',JSON.stringify(tune())).then(()=>post('/api/nvr','')).then(x=>nv.textContent=x)};
 f.onsubmit=e=>{e.preventDefault();const o={};for(const el of f.elements)if(el.name)o[el.name]=el.type=='number'?+el.value:el.value;
 fetch('/api/config',{method:'POST',body:JSON.stringify(o)}).then(r=>r.text()).then(t=>alert(t))};
 </script></html>

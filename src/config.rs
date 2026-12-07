@@ -38,6 +38,20 @@ pub struct Config {
     pub tuya_cid: String,
     /// Optional door contact sensor node id (DP1 true = open).
     pub tuya_door_cid: String,
+
+    // ---- power / heat tuning (applied live, see tune.rs)
+    /// Backlight %, 5..100.
+    pub bl_level: u8,
+    /// Wi-Fi power save: 0 off, 1 min modem, 2 max modem.
+    pub wifi_ps: u8,
+    /// Max frames per second drawn on screen (0 = every decoded frame).
+    pub view_fps: u8,
+
+    // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
+    pub sub_w: u16,
+    pub sub_h: u16,
+    pub sub_fps: u8,
+    pub sub_kbps: u16,
 }
 
 impl Default for Config {
@@ -62,6 +76,13 @@ impl Default for Config {
             tuya_close: "close".into(),
             tuya_cid: String::new(),
             tuya_door_cid: String::new(),
+            bl_level: 60,
+            wifi_ps: 1,
+            view_fps: 12,
+            sub_w: 352,
+            sub_h: 288,
+            sub_fps: 10,
+            sub_kbps: 384,
         }
     }
 }
@@ -75,7 +96,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 19] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 26] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -97,6 +118,13 @@ impl Config {
             ("tuya_close", Str(&mut self.tuya_close, 11, false)),
             ("tuya_cid", Str(&mut self.tuya_cid, 23, false)),
             ("tuya_door_cid", Str(&mut self.tuya_door_cid, 23, false)),
+            ("bl_level", U8(&mut self.bl_level)),
+            ("wifi_ps", U8(&mut self.wifi_ps)),
+            ("view_fps", U8(&mut self.view_fps)),
+            ("sub_w", U16(&mut self.sub_w)),
+            ("sub_h", U16(&mut self.sub_h)),
+            ("sub_fps", U8(&mut self.sub_fps)),
+            ("sub_kbps", U16(&mut self.sub_kbps)),
         ]
     }
 

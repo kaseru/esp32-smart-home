@@ -1,0 +1,77 @@
+//! Read / write the encoding of the NVR channel's sub-stream through Dahua's
+//! `configManager.cgi`, so the panel only receives (and decodes) what the small screen needs.
+
+use std::time::Duration;
+
+use crate::config::Config;
+use crate::http;
+
+/// `Encode[ch].ExtraFormat[n]` for the configured channel/stream, or None for the main stream.
+fn stream_key(c: &Config) -> Option<String> {
+    if c.nvr_subtype == 0 {
+        return None;
+    }
+    Some(format!(
+        "Encode[{}].ExtraFormat[{}]",
+        c.nvr_channel.max(1) - 1,
+        c.nvr_subtype - 1
+    ))
+}
+
+fn get(c: &Config, path: &str) -> Result<String, String> {
+    if c.nvr_host.is_empty() {
+        return Err("Chưa cấu hình đầu thu".into());
+    }
+    let port = if c.nvr_port != 0 { c.nvr_port } else { 80 };
+    let cred = http::Credentials { user: &c.nvr_user, pass: &c.nvr_pass };
+    let mut r = http::get(&c.nvr_host, port, path, &cred, Duration::from_secs(6), true)
+        .map_err(|e| format!("Không kết nối được đầu thu ({e:?})"))?;
+    let body = r.read_to_string(64 * 1024).map_err(|e| format!("Lỗi đọc: {e}"))?;
+    match r.status {
+        200 => Ok(body),
+        401 => Err("Sai tài khoản/mật khẩu đầu thu".into()),
+        s => Err(format!("Đầu thu trả lỗi HTTP {s}: {}", body.trim())),
+    }
+}
+
+/// Current `Video.*` settings of the configured stream, one `key=value` per line.
+pub fn read(c: &Config) -> Result<String, String> {
+    let body = get(c, "/cgi-bin/configManager.cgi?action=getConfig&name=Encode")?;
+    let key = match stream_key(c) {
+        Some(k) => k,
+        None => format!("Encode[{}].MainFormat[0]", c.nvr_channel.max(1) - 1),
+    };
+    let prefix = format!("table.{key}.Video.");
+    let lines: Vec<&str> = body
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(&prefix))
+        .collect();
+    if lines.is_empty() {
+        return Err(format!("Không thấy {key} trong cấu hình đầu thu"));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Write the sub-stream settings from the config (size, fps, bitrate, H.264 Baseline).
+pub fn apply(c: &Config) -> Result<String, String> {
+    let Some(key) = stream_key(c) else {
+        return Err("Đang xem luồng chính: chỉ ghi được cho luồng phụ (để không làm giảm chất lượng ghi hình)".into());
+    };
+    if c.sub_w < 160 || c.sub_h < 120 || c.sub_fps == 0 || c.sub_kbps < 32 {
+        return Err("Thông số luồng phụ không hợp lệ".into());
+    }
+    let v = format!("{key}.Video");
+    let path = format!(
+        "/cgi-bin/configManager.cgi?action=setConfig\
+         &{v}.Compression=H.264&{v}.Profile=Baseline\
+         &{v}.Width={}&{v}.Height={}&{v}.FPS={}&{v}.BitRate={}",
+        c.sub_w, c.sub_h, c.sub_fps, c.sub_kbps
+    );
+    log::info!("NVR setConfig {path}");
+    let body = get(c, &path)?;
+    if body.trim() == "OK" {
+        Ok(format!("Đã ghi {}x{} {} fps {} kbps H.264B", c.sub_w, c.sub_h, c.sub_fps, c.sub_kbps))
+    } else {
+        Err(format!("Đầu thu trả: {}", body.trim()))
+    }
+}

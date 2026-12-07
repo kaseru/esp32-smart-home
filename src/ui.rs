@@ -1,5 +1,6 @@
 //! On-screen UI: status screen (no video), button bar, toast + door overlay.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use crate::cam::{self, CamState, CAM_VIEW_H};
 use crate::font::{FONT_16, FONT_22};
 use crate::gfx::*;
 use crate::tuya::{self, Door};
-use crate::{config, lcd, net, web};
+use crate::{config, lcd, net, sysmon, web};
 
 struct Toast {
     msg: String,
@@ -20,6 +21,36 @@ struct Toast {
 }
 
 static TOAST: Mutex<Option<Toast>> = Mutex::new(None);
+static SHOW_STATS: AtomicBool = AtomicBool::new(false);
+
+/// Long press on the middle button: show / hide the CPU / RAM / temperature panel.
+pub fn toggle_stats() {
+    SHOW_STATS.fetch_xor(true, Ordering::Relaxed);
+}
+
+fn draw_stats(c: &mut Canvas) {
+    let m = sysmon::get();
+    let lines = [
+        format!("CPU {}% · {}%", m.cpu[0], m.cpu[1]),
+        format!("RAM {}K/{}K", m.ram_free >> 10, m.ram_total >> 10),
+        format!("PSRAM {:.1}M trống", m.psram_free as f32 / 1_048_576.0),
+        if m.temp_c.is_nan() { "Nhiệt độ –".to_string() } else { format!("Nhiệt độ {:.0}°C", m.temp_c) },
+        format!("Wi-Fi {} dBm", net::rssi()),
+        format!("Video {:.1} fps", cam::fps()),
+    ];
+    let w = lines.iter().map(|l| FONT_16.text_width(l)).max().unwrap_or(0) + 16;
+    let (x, y, h) = (LCD_W - w - 6, 6, 6 * 19 + 10);
+    c.round_rect(x, y, w, h, 8, BG);
+    for (i, l) in lines.iter().enumerate() {
+        let col = match i {
+            0 if m.cpu[0] > 90 || m.cpu[1] > 90 => AMBER,
+            1 if m.ram_free < 20 * 1024 => RED,
+            3 if !m.temp_c.is_nan() && m.temp_c > 70.0 => RED,
+            _ => WHITE,
+        };
+        c.text(&FONT_16, x + 8, y + 5 + i as i32 * 19, l, col);
+    }
+}
 
 pub fn toast(msg: &str, col: u16, ms: u64) {
     *TOAST.lock().unwrap() = Some(Toast {
@@ -31,6 +62,9 @@ pub fn toast(msg: &str, col: u16, ms: u64) {
 
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
+    if SHOW_STATS.load(Ordering::Relaxed) {
+        draw_stats(c);
+    }
     if video && tuya::configured() {
         if !tuya::connected() {
             c.pill(&FONT_16, 6, 6, "Cửa: mất kết nối", RED, WHITE);

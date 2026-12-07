@@ -16,7 +16,7 @@ use crate::board::LCD_W;
 use crate::config::{self, Config};
 use crate::gfx::{rgb, BLACK};
 use crate::http;
-use crate::{lcd, net, ui, web};
+use crate::{lcd, net, tune, ui, web};
 
 /// Rows 0..CAM_VIEW_H-1 of the screen belong to the video.
 pub const CAM_VIEW_H: i32 = 180;
@@ -151,6 +151,8 @@ struct Decoder {
     frames: u32,
     fps_t0: Instant,
     fps_n: u32,
+    /// Last time a frame was drawn (for the view-fps cap).
+    last_show: Option<Instant>,
 }
 
 impl Decoder {
@@ -166,7 +168,7 @@ impl Decoder {
                 return None;
             }
         }
-        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0 })
+        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None })
     }
 
     fn resolution(&self) -> (i32, i32) {
@@ -231,8 +233,17 @@ impl Decoder {
             if out.out_size > 0 {
                 let (w, h) = self.resolution();
                 if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
-                    let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
-                    show_i420(pic, w, h);
+                    // Every frame must be decoded (P-frames depend on it), but converting and
+                    // pushing it to the panel can be skipped to save CPU / SPI time.
+                    let cap = tune::view_fps();
+                    let due = cap == 0
+                        || self.frames == 0
+                        || self.last_show.map_or(true, |t| t.elapsed() >= Duration::from_micros((1_000_000 / cap as u64).saturating_sub(5_000)));
+                    if due {
+                        let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                        show_i420(pic, w, h);
+                        self.last_show = Some(Instant::now());
+                    }
                     self.frames += 1;
                     self.fps_n += 1;
                     if self.frames == 1 {
@@ -306,7 +317,7 @@ fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) {
     let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
     let path = format!("/cgi-bin/mjpg/video.cgi?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
     let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
-    let mut resp = match http::get(&cfg.nvr_host, port, &path, &cred, Duration::from_secs(6)) {
+    let mut resp = match http::get(&cfg.nvr_host, port, &path, &cred, Duration::from_secs(6), false) {
         Ok(r) => r,
         Err(http::Error::Connect(e)) => {
             log::warn!("connect: {e}");
@@ -422,5 +433,5 @@ fn task() {
 
 pub fn start() {
     // Decoder is CPU heavy: core 1, below Wi-Fi/lwIP (which live on core 0).
-    crate::spawn(c"cam", 12 * 1024, 5, Some(1), task);
+    crate::spawn_psram(c"cam", 12 * 1024, 5, Some(1), task);
 }

@@ -317,5 +317,5 @@ fn task(rx: Receiver<Action>) {
 pub fn start() {
     let (tx, rx) = sync_channel(4);
     let _ = TX.set(tx);
-    crate::spawn(c"tuya", 8192, 6, Some(0), move || task(rx));
+    crate::spawn_psram(c"tuya", 8192, 6, Some(0), move || task(rx));
 }

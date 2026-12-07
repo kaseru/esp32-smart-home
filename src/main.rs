@@ -11,6 +11,9 @@ mod gfx;
 mod http;
 mod lcd;
 mod net;
+mod nvr;
+mod sysmon;
+mod tune;
 mod tuya;
 mod ui;
 mod web;
@@ -21,7 +24,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::peripherals::Peripherals;
-use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
+use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::*;
@@ -29,16 +32,29 @@ use esp_idf_svc::sys::*;
 use buttons::{Btn, BtnEv, BTN_COUNT};
 
 /// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
+/// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
 pub fn spawn(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, f: impl FnOnce() + Send + 'static) {
-    ThreadSpawnConfiguration {
+    spawn_with(name, stack, prio, core, false, f)
+}
+
+/// Like `spawn`, but the stack lives in PSRAM to keep internal RAM free. Only for threads that
+/// never run with the flash cache disabled (no NVS / OTA writes).
+pub fn spawn_psram(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, f: impl FnOnce() + Send + 'static) {
+    spawn_with(name, stack, prio, core, true, f)
+}
+
+fn spawn_with(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, psram: bool, f: impl FnOnce() + Send + 'static) {
+    let mut conf = ThreadSpawnConfiguration {
         name: Some(name),
         stack_size: stack,
         priority: prio,
         pin_to_core: core.map(|c| if c == 0 { Core::Core0 } else { Core::Core1 }),
         ..Default::default()
+    };
+    if psram {
+        conf.stack_alloc_caps = MallocCap::Spiram | MallocCap::Cap8bit;
     }
-    .set()
-    .unwrap();
+    conf.set().unwrap();
     std::thread::Builder::new().stack_size(stack).spawn(f).unwrap();
     ThreadSpawnConfiguration::default().set().unwrap();
 }
@@ -76,6 +92,7 @@ fn main() -> anyhow::Result<()> {
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
     config::load(nvs);
+    tune::apply(&config::get(), false);
 
     let bq = buttons::start();
     console::start();
@@ -83,6 +100,8 @@ fn main() -> anyhow::Result<()> {
     let _web = web::start()?;
     cam::start();
     tuya::start();
+    sysmon::start();
+    tune::apply_wifi_ps();
     let _sntp = EspSntp::new_default()?;
 
     let mut down = [false; BTN_COUNT];
@@ -101,6 +120,7 @@ fn main() -> anyhow::Result<()> {
             match (ev.id, ev.ev) {
                 (Btn::Left, BtnEv::Click) => ui::do_action(tuya::Action::Open),
                 (Btn::Mid, BtnEv::Click) => ui::do_action(tuya::Action::Stop),
+                (Btn::Mid, BtnEv::Long) => ui::toggle_stats(),
                 (Btn::Right, BtnEv::Click | BtnEv::Long) => ui::do_action(tuya::Action::Close),
                 _ => {}
             }
