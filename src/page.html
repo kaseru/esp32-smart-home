@@ -1,0 +1,26 @@
+<!doctype html><html lang=vi><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>NVR Panel</title><style>
+body{font-family:system-ui,sans-serif;background:#0e1116;color:#e6e9ef;margin:0;padding:16px;max-width:560px}
+h1{font-size:20px}h2{font-size:15px;color:#8c94a0;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.04em}
+label{display:block;font-size:13px;color:#aab;margin:10px 0 4px}
+input{width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #2a313c;background:#161b22;color:#e6e9ef;font-size:15px}
+.row{display:flex;gap:10px}.row>div{flex:1}
+button{margin-top:18px;padding:11px 16px;border:0;border-radius:8px;background:#3898ff;color:#fff;font-size:15px;font-weight:600}
+#st{font-size:13px;color:#8c94a0;white-space:pre-wrap}</style>
+<h1>NVR Panel</h1><div id=st></div><form id=f>
+<h2>Wi-Fi</h2><label>Tên mạng (SSID)</label><input name=wifi_ssid><label>Mật khẩu</label><input name=wifi_pass type=password>
+<h2>Đầu thu Dahua</h2><div class=row><div><label>IP đầu thu</label><input name=nvr_host></div><div><label>Cổng HTTP</label><input name=nvr_port type=number></div></div>
+<div class=row><div><label>Tài khoản</label><input name=nvr_user></div><div><label>Mật khẩu</label><input name=nvr_pass type=password></div></div>
+<div class=row><div><label>Kênh</label><input name=nvr_channel type=number></div><div><label>Luồng (0 chính, 1 phụ)</label><input name=nvr_subtype type=number></div></div>
+<h2>Cửa cuốn (Tuya LAN)</h2><div class=row><div><label>IP gateway/công tắc</label><input name=tuya_ip></div><div><label>Phiên bản</label><input name=tuya_ver></div></div>
+<label>Device ID (gateway)</label><input name=tuya_id><div class=row><div><label>Zigbee cid công tắc</label><input name=tuya_cid></div><div><label>Zigbee cid cảm biến cửa</label><input name=tuya_door_cid></div></div><label>Local key</label><input name=tuya_key type=password>
+<div class=row><div><label>DP điều khiển</label><input name=tuya_dp type=number></div><div><label>Mở</label><input name=tuya_open></div><div><label>Dừng</label><input name=tuya_stop></div><div><label>Đóng</label><input name=tuya_close></div></div>
+<h2>Bảo mật</h2><label>Mật khẩu trang này (để trống = không khoá)</label><input name=admin_pass type=password>
+<button>Lưu &amp; khởi động lại</button></form>
+<script>
+const f=document.getElementById('f'),st=document.getElementById('st');
+fetch('/api/config').then(r=>r.json()).then(c=>{for(const k in c)if(f[k])f[k].value=c[k]});
+const ss=()=>fetch('/api/status').then(r=>r.json()).then(s=>st.textContent=`Firmware ${s.version} · IP ${s.ip||'-'} · RSSI ${s.rssi} dBm · RAM trống ${s.heap_int>>10}K / PSRAM ${s.heap_psram>>10}K · chạy ${s.uptime}s · Camera: ${s.cam} ${s.cam_fps?s.cam_fps.toFixed(1)+' fps':''}`);ss();setInterval(ss,5000);
+f.onsubmit=e=>{e.preventDefault();const o={};for(const el of f.elements)if(el.name)o[el.name]=el.type=='number'?+el.value:el.value;
+fetch('/api/config',{method:'POST',body:JSON.stringify(o)}).then(r=>r.text()).then(t=>alert(t))};
+</script></html>

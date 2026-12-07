@@ -1,0 +1,136 @@
+//! Drawing primitives on the RGB565 framebuffer.
+
+use crate::board::{LCD_H, LCD_W};
+use crate::font::Font;
+
+/// RGB565, byte-swapped (big endian) so the framebuffer can be sent to the panel as-is.
+pub const fn rgb(r: u8, g: u8, b: u8) -> u16 {
+    let v = (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3);
+    v.swap_bytes()
+}
+
+pub const BLACK: u16 = rgb(0, 0, 0);
+pub const WHITE: u16 = rgb(255, 255, 255);
+pub const BG: u16 = rgb(14, 17, 22);
+pub const PANEL: u16 = rgb(30, 35, 44);
+pub const MUTED: u16 = rgb(140, 148, 160);
+pub const ACCENT: u16 = rgb(56, 152, 255);
+pub const GREEN: u16 = rgb(52, 199, 89);
+pub const AMBER: u16 = rgb(255, 176, 32);
+pub const RED: u16 = rgb(255, 69, 58);
+
+/// A full-screen (LCD_W x LCD_H) RGB565 surface.
+pub struct Canvas<'a> {
+    pub px: &'a mut [u16],
+}
+
+#[inline]
+fn blend(dst_be: u16, src_be: u16, a: i32 /* 0..15 */) -> u16 {
+    let d = dst_be.swap_bytes() as i32;
+    let s = src_be.swap_bytes() as i32;
+    let (mut dr, mut dg, mut db) = (d >> 11, (d >> 5) & 63, d & 31);
+    let (sr, sg, sb) = (s >> 11, (s >> 5) & 63, s & 31);
+    dr += (sr - dr) * a / 15;
+    dg += (sg - dg) * a / 15;
+    db += (sb - db) * a / 15;
+    (((dr << 11) | (dg << 5) | db) as u16).swap_bytes()
+}
+
+impl Canvas<'_> {
+    pub fn fill(&mut self, mut x: i32, mut y: i32, mut w: i32, mut h: i32, c: u16) {
+        if x < 0 {
+            w += x;
+            x = 0;
+        }
+        if y < 0 {
+            h += y;
+            y = 0;
+        }
+        w = w.min(LCD_W - x);
+        h = h.min(LCD_H - y);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        for j in y..y + h {
+            let row = (j * LCD_W + x) as usize;
+            self.px[row..row + w as usize].fill(c);
+        }
+    }
+
+    pub fn round_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16) {
+        for j in 0..h {
+            let dy = if j < r {
+                r - j
+            } else if j >= h - r {
+                j - (h - r - 1)
+            } else {
+                0
+            };
+            let mut inset = 0;
+            if dy != 0 {
+                while inset < r && (r - inset) * (r - inset) + dy * dy > r * r {
+                    inset += 1;
+                }
+            }
+            self.fill(x + inset, y + j, w - 2 * inset, 1, c);
+        }
+    }
+
+    /// `y` is the top of the text line. Returns the advance width.
+    pub fn text(&mut self, f: &Font, x: i32, y: i32, s: &str, c: u16) -> i32 {
+        let x0 = x;
+        let mut x = x;
+        for ch in s.chars() {
+            let Some(g) = f.glyph(ch) else { continue };
+            let bm = &f.bitmap[g.off as usize..];
+            let (gx, gy) = (x + g.x0 as i32, y + g.y0 as i32);
+            let gw = g.w as usize;
+            for j in 0..g.h as usize {
+                let py = gy + j as i32;
+                if !(0..LCD_H).contains(&py) {
+                    continue;
+                }
+                for i in 0..gw {
+                    let idx = j * gw + i;
+                    let b = bm[idx >> 1];
+                    let a = if idx & 1 == 1 { b & 15 } else { b >> 4 } as i32;
+                    if a == 0 {
+                        continue;
+                    }
+                    let px = gx + i as i32;
+                    if !(0..LCD_W).contains(&px) {
+                        continue;
+                    }
+                    let d = &mut self.px[(py * LCD_W + px) as usize];
+                    *d = if a == 15 { c } else { blend(*d, c, a) };
+                }
+            }
+            x += g.adv as i32;
+        }
+        x - x0
+    }
+
+    pub fn text_center(&mut self, f: &Font, cx: i32, y: i32, s: &str, c: u16) {
+        self.text(f, cx - f.text_width(s) / 2, y, s, c);
+    }
+
+    pub fn triangle_up(&mut self, cx: i32, cy: i32, s: i32, c: u16) {
+        for j in 0..s {
+            self.fill(cx - j, cy - s / 2 + j, 2 * j + 1, 1, c);
+        }
+    }
+
+    pub fn triangle_down(&mut self, cx: i32, cy: i32, s: i32, c: u16) {
+        for j in 0..s {
+            self.fill(cx - (s - 1 - j), cy - s / 2 + j, 2 * (s - 1 - j) + 1, 1, c);
+        }
+    }
+
+    /// Rounded "pill" label; `x < 0` centres it horizontally.
+    pub fn pill(&mut self, f: &Font, x: i32, y: i32, txt: &str, bg: u16, fg: u16) {
+        let w = f.text_width(txt) + 16;
+        let x = if x < 0 { (LCD_W - w) / 2 } else { x };
+        self.round_rect(x, y, w, 24, 12, bg);
+        self.text(f, x + 8, y + 3, txt, fg);
+    }
+}

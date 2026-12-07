@@ -1,0 +1,57 @@
+# NVR Panel (Rust)
+
+Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, LCD ST7789 240×240,
+3 nút bấm). Bản Rust (esp-idf-svc, `std`) của dự án C `esp32-nvr-panel`, giữ nguyên chức năng:
+
+- **Xem camera**: kéo luồng `cgi-bin/mjpg/video.cgi` của đầu thu Dahua (digest auth), tách các
+  part multipart chứa H.264, bỏ segment riêng `FF FE` của Dahua, giải mã bằng `esp_h264`
+  (chỉ Baseline / H.264B), co giãn I420 → RGB565 và hiển thị ở 180 dòng trên của màn hình.
+- **Cửa cuốn qua Tuya LAN 3.3**: kết nối TCP 6668 tới công tắc hoặc gateway Zigbee (theo `cid`),
+  mã hoá AES-128-ECB, heartbeat 10 s, hỏi trạng thái 5 s/lần; đọc cảm biến cửa (DP1).
+  Nút trái = Mở, giữa = Dừng, phải (bấm hoặc giữ) = Đóng.
+- **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
+  `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
+- **Trang web**: cấu hình (`/`), `GET /api/status`, `GET|POST /api/config`, `POST /api/door`
+  (`open|stop|close`), `POST /api/reboot`, `POST /ota` (gửi thẳng file .bin). Basic auth khi đặt
+  `admin_pass`.
+- **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `reboot`.
+- OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
+
+Cấu hình lưu trong NVS (`app`/`cfg`) **cùng định dạng JSON với bản C**, nên nạp đè bản Rust lên
+thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
+
+## Cấu trúc
+
+| File | Nội dung |
+|---|---|
+| `src/main.rs` | khởi động, vòng lặp chính (nút bấm, vẽ màn hình, khởi động lại) |
+| `src/board.rs` | sơ đồ chân |
+| `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 qua `esp_lcd`, vẽ hình/chữ, font 4bpp tiếng Việt |
+| `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
+| `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
+| `src/config.rs` | cấu hình + NVS |
+| `src/net.rs` | Wi-Fi STA/AP, mDNS |
+| `src/web.rs`, `src/page.html` | HTTP server, OTA |
+| `src/http.rs` | HTTP client tối giản (Basic/Digest, chunked) |
+| `src/cam.rs` | luồng Dahua → H.264 → màn hình |
+| `src/tuya.rs` | Tuya LAN 3.3 |
+| `src/console.rs` | console UART |
+
+## Build
+
+Cần toolchain Xtensa Rust (`espup install --targets esp32s3 --std`; trên macOS Intel bản cuối có
+sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) và ESP-IDF 5.5
+(mặc định `/Volumes/MDATA/esp/esp-idf`, đổi bằng `IDF_PATH`).
+
+```sh
+tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,nvr-panel}.bin
+tools/flash_serial.sh          # nạp qua CH340 (bật nguồn ở chế độ download, giữ BOOT)
+tools/ota.sh [host]            # nạp qua Wi-Fi; OTA_AUTH=<admin_pass> nếu có đặt mật khẩu
+python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial
+```
+
+Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 4 MB) được ghi lúc nạp; esp-idf-sys không
+dùng `CONFIG_PARTITION_TABLE_CUSTOM`.
+
+Font sinh lại bằng `tools/genfont.py <font.ttf> <px> font_16 src/fonts/font_16.rs`
+(Be Vietnam Pro, SIL OFL 1.1).

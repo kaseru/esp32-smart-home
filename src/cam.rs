@@ -1,0 +1,426 @@
+//! Live view of one Dahua NVR channel.
+//!
+//! Source: `http://<nvr>/cgi-bin/mjpg/video.cgi?channel=N&subtype=S` (digest auth). On this NVR
+//! that endpoint returns multipart parts that actually carry H.264 access units (with private
+//! FF FE segments spliced into the first start code), which are decoded with esp_h264
+//! (Baseline only).
+
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use esp_idf_svc::sys::h264::*;
+
+use crate::board::LCD_W;
+use crate::config::{self, Config};
+use crate::gfx::{rgb, BLACK};
+use crate::http;
+use crate::{lcd, net, ui, web};
+
+/// Rows 0..CAM_VIEW_H-1 of the screen belong to the video.
+pub const CAM_VIEW_H: i32 = 180;
+
+/// Multipart reassembly buffer (PSRAM).
+const RX_CAP: usize = 512 * 1024;
+const READ_CHUNK: usize = 8192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CamState {
+    /// Not configured / waiting for Wi-Fi.
+    Off = 0,
+    Connecting = 1,
+    Playing = 2,
+    Error = 3,
+}
+
+static STATE: AtomicU8 = AtomicU8::new(CamState::Off as u8);
+static MSG: Mutex<String> = Mutex::new(String::new());
+static FPS: AtomicU32 = AtomicU32::new(0);
+static RESTART: AtomicBool = AtomicBool::new(false);
+
+pub fn state() -> CamState {
+    match STATE.load(Ordering::Relaxed) {
+        1 => CamState::Connecting,
+        2 => CamState::Playing,
+        3 => CamState::Error,
+        _ => CamState::Off,
+    }
+}
+/// Human readable status / error (Vietnamese).
+pub fn message() -> String {
+    let m = MSG.lock().unwrap();
+    if m.is_empty() {
+        "Chưa cấu hình đầu thu".into()
+    } else {
+        m.clone()
+    }
+}
+pub fn fps() -> f32 {
+    f32::from_bits(FPS.load(Ordering::Relaxed))
+}
+fn set_fps(v: f32) {
+    FPS.store(v.to_bits(), Ordering::Relaxed);
+}
+/// Reconnect (e.g. after a config change).
+pub fn restart() {
+    RESTART.store(true, Ordering::Relaxed);
+}
+fn restarting() -> bool {
+    RESTART.load(Ordering::Relaxed)
+}
+
+fn set_state(st: CamState, msg: String) {
+    if st != state() || st == CamState::Error {
+        log::info!("state {:?}: {msg}", st);
+    }
+    *MSG.lock().unwrap() = msg;
+    STATE.store(st as u8, Ordering::Relaxed);
+}
+
+// ---------------------------------------------------------------- display
+
+#[inline]
+fn clamp8(v: i32) -> u8 {
+    v.clamp(0, 255) as u8
+}
+
+/// Scale an I420 picture to fit LCD_W x CAM_VIEW_H (keeping aspect) and push it.
+fn show_i420(buf: &[u8], sw: i32, sh: i32) {
+    if web::ota_progress() >= 0 {
+        return; // OTA screen owns the display
+    }
+    let (mut dw, mut dh) = (LCD_W, sh * LCD_W / sw);
+    if dh > CAM_VIEW_H {
+        dh = CAM_VIEW_H;
+        dw = sw * CAM_VIEW_H / sh;
+    }
+    let (ox, oy) = ((LCD_W - dw) / 2, (CAM_VIEW_H - dh) / 2);
+    let (swu, shu) = (sw as usize, sh as usize);
+    let (y_pl, rest) = buf.split_at(swu * shu);
+    let (u_pl, v_pl) = rest.split_at((swu / 2) * (shu / 2));
+    let sx_step = ((sw as u32) << 16) / dw as u32;
+    let sy_step = ((sh as u32) << 16) / dh as u32;
+
+    let mut xs = [0u16; LCD_W as usize];
+    for (x, v) in xs.iter_mut().enumerate().take(dw as usize) {
+        *v = ((x as u32 * sx_step + sx_step / 2) >> 16) as u16;
+    }
+
+    lcd::with(|s| {
+        let fb = s.fb();
+        for y in 0..dh {
+            let sy = ((y as u32 * sy_step + sy_step / 2) >> 16) as usize;
+            let yr = &y_pl[sy * swu..];
+            let ur = &u_pl[(sy >> 1) * (swu / 2)..];
+            let vr = &v_pl[(sy >> 1) * (swu / 2)..];
+            let row = ((oy + y) * LCD_W + ox) as usize;
+            let dst = &mut fb[row..row + dw as usize];
+            for (x, d) in dst.iter_mut().enumerate() {
+                let sx = xs[x] as usize;
+                let c = (yr[sx] as i32 - 16) * 298;
+                let du = ur[sx >> 1] as i32 - 128;
+                let ev = vr[sx >> 1] as i32 - 128;
+                let r = clamp8((c + 409 * ev + 128) >> 8);
+                let g = clamp8((c - 100 * du - 208 * ev + 128) >> 8);
+                let b = clamp8((c + 516 * du + 128) >> 8);
+                *d = rgb(r, g, b);
+            }
+        }
+        if dh < CAM_VIEW_H || dw < LCD_W {
+            // letterbox bars (only needed when the stream is not 4:3)
+            for y in 0..CAM_VIEW_H {
+                for x in 0..LCD_W {
+                    if y < oy || y >= oy + dh || x < ox || x >= ox + dw {
+                        fb[(y * LCD_W + x) as usize] = BLACK;
+                    }
+                }
+            }
+        }
+        ui::overlay(&mut s.canvas(), true);
+        s.flush(0, 0, LCD_W, CAM_VIEW_H);
+    });
+}
+
+// ---------------------------------------------------------------- H.264
+
+struct Decoder {
+    dec: esp_h264_dec_handle_t,
+    have_sps: bool,
+    frames: u32,
+    fps_t0: Instant,
+    fps_n: u32,
+}
+
+impl Decoder {
+    fn open() -> Option<Self> {
+        let cfg = esp_h264_dec_cfg_sw_t { pic_type: esp_h264_raw_format_t_ESP_H264_RAW_FMT_I420 };
+        let mut dec: esp_h264_dec_handle_t = core::ptr::null_mut();
+        unsafe {
+            if esp_h264_dec_sw_new(&cfg, &mut dec) != esp_h264_err_t_ESP_H264_ERR_OK {
+                return None;
+            }
+            if esp_h264_dec_open(dec) != esp_h264_err_t_ESP_H264_ERR_OK {
+                esp_h264_dec_del(dec);
+                return None;
+            }
+        }
+        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0 })
+    }
+
+    fn resolution(&self) -> (i32, i32) {
+        let mut ph: esp_h264_dec_param_sw_handle_t = core::ptr::null_mut();
+        let mut res = esp_h264_resolution_t { width: 0, height: 0 };
+        unsafe {
+            if esp_h264_dec_sw_get_param_hd(self.dec, &mut ph) == esp_h264_err_t_ESP_H264_ERR_OK {
+                esp_h264_dec_get_resolution(ph, &mut res);
+            }
+        }
+        (res.width as i32, res.height as i32)
+    }
+
+    /// Returns false on a fatal stream problem (message already set).
+    fn feed(&mut self, au: &mut [u8]) -> bool {
+        // Find the first NAL; wait for an SPS before feeding anything.
+        if !self.have_sps {
+            let len = au.len();
+            for i in 0..len.saturating_sub(4) {
+                if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 && au[i + 3] & 0x1f == 7 {
+                    let profile = au[i + 4];
+                    let cflags = if i + 5 < len { au[i + 5] } else { 0 };
+                    // tinyH264 only does (constrained) Baseline: profile 66, or any profile
+                    // flagged with constraint_set0/1 (= decodable by a Baseline decoder).
+                    if profile != 66 && cflags & 0xC0 == 0 {
+                        let p = match profile {
+                            77 => "Main",
+                            100 => "High",
+                            _ => "?",
+                        };
+                        set_state(CamState::Error, format!("Luồng là H.264 {p}, cần đổi sang H.264B"));
+                        return false;
+                    }
+                    self.have_sps = true;
+                    break;
+                }
+            }
+            if !self.have_sps {
+                return true;
+            }
+        }
+
+        let mut inp = esp_h264_dec_in_frame_t {
+            raw_data: esp_h264_pkt_t { buffer: au.as_mut_ptr(), len: au.len() as u32 },
+            consume: 0,
+            dts: 0,
+            pts: 0,
+        };
+        while inp.raw_data.len > 0 {
+            let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
+            let r = unsafe { esp_h264_dec_process(self.dec, &mut inp, &mut out) };
+            if r != esp_h264_err_t_ESP_H264_ERR_OK {
+                log::warn!("decode err {r}");
+                self.have_sps = false; // resync on next IDR
+                return true;
+            }
+            if inp.consume == 0 {
+                break;
+            }
+            unsafe { inp.raw_data.buffer = inp.raw_data.buffer.add(inp.consume as usize) };
+            inp.raw_data.len -= inp.consume;
+            if out.out_size > 0 {
+                let (w, h) = self.resolution();
+                if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
+                    let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                    show_i420(pic, w, h);
+                    self.frames += 1;
+                    self.fps_n += 1;
+                    if self.frames == 1 {
+                        set_state(CamState::Playing, format!("{w}x{h}"));
+                        log::info!("first frame {w}x{h}");
+                    }
+                }
+            }
+        }
+        let el = self.fps_t0.elapsed();
+        if el >= Duration::from_secs(2) {
+            set_fps(self.fps_n as f32 / el.as_secs_f32());
+            self.fps_n = 0;
+            self.fps_t0 = Instant::now();
+        }
+        true
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        unsafe {
+            esp_h264_dec_close(self.dec);
+            esp_h264_dec_del(self.dec);
+        }
+    }
+}
+
+/// Dahua puts "00 00" + N x (FF FE len16 payload) + "00 01 ..." — splice the private segments
+/// out so the part becomes a normal Annex-B access unit. Returns the new length.
+fn strip_private(b: &mut [u8]) -> usize {
+    let len = b.len();
+    if len < 6 || b[0] != 0 || b[1] != 0 || b[2] != 0xFF || b[3] != 0xFE {
+        return len;
+    }
+    let mut p = 2;
+    while p + 4 <= len && b[p] == 0xFF && b[p + 1] == 0xFE {
+        p += 2 + (((b[p + 2] as usize) << 8) | b[p + 3] as usize);
+    }
+    if p > len {
+        return 0;
+    }
+    b.copy_within(p..len, 2);
+    len - (p - 2)
+}
+
+// ---------------------------------------------------------------- multipart
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+fn find_content_length(hdr: &[u8]) -> Option<usize> {
+    const K: &[u8] = b"content-length:";
+    (0..hdr.len().saturating_sub(K.len())).find_map(|i| {
+        if !hdr[i..i + K.len()].eq_ignore_ascii_case(K) {
+            return None;
+        }
+        let v = &hdr[i + K.len()..];
+        let s: String = v
+            .iter()
+            .skip_while(|c| c.is_ascii_whitespace())
+            .take_while(|c| c.is_ascii_digit())
+            .map(|&c| c as char)
+            .collect();
+        Some(s.parse().unwrap_or(0))
+    })
+}
+
+fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) {
+    let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
+    let path = format!("/cgi-bin/mjpg/video.cgi?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
+    let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
+    let mut resp = match http::get(&cfg.nvr_host, port, &path, &cred, Duration::from_secs(6)) {
+        Ok(r) => r,
+        Err(http::Error::Connect(e)) => {
+            log::warn!("connect: {e}");
+            return set_state(CamState::Error, format!("Không kết nối được {}", cfg.nvr_host));
+        }
+        Err(e) => {
+            log::warn!("http: {e:?}");
+            return set_state(CamState::Error, format!("Không kết nối được {}", cfg.nvr_host));
+        }
+    };
+    match resp.status {
+        200 => {}
+        401 => return set_state(CamState::Error, "Sai tài khoản/mật khẩu đầu thu".into()),
+        s => return set_state(CamState::Error, format!("Đầu thu trả lỗi HTTP {s}")),
+    }
+    log::debug!("content-type {:?}", resp.header("Content-Type"));
+
+    set_state(CamState::Connecting, "Đang chờ khung hình…".into());
+    let mut have = 0usize;
+    while !restarting() {
+        if have + READ_CHUNK > RX_CAP {
+            log::warn!("rx overflow, resync");
+            have = 0;
+        }
+        match resp.read(&mut rx[have..have + READ_CHUNK]) {
+            Ok(0) => return set_state(CamState::Error, "Mất luồng (0)".into()),
+            Ok(n) => have += n,
+            Err(e) => {
+                log::warn!("read: {e}");
+                return set_state(CamState::Error, "Mất luồng (-1)".into());
+            }
+        }
+        // consume complete parts: headers ... \r\n\r\n <Content-Length bytes>
+        let mut pos = 0;
+        while let Some(hlen) = find(&rx[pos..have], b"\r\n\r\n") {
+            let clen = find_content_length(&rx[pos..pos + hlen]);
+            let body = pos + hlen + 4;
+            let Some(clen) = clen else {
+                pos = body; // e.g. the leading blank line
+                continue;
+            };
+            if clen > RX_CAP / 2 {
+                return set_state(CamState::Error, format!("Khung hình quá lớn ({clen})"));
+            }
+            if body + clen > have {
+                break;
+            }
+            let l = strip_private(&mut rx[body..body + clen]);
+            if l > 0 && !d.feed(&mut rx[body..body + l]) {
+                return;
+            }
+            pos = body + clen;
+        }
+        if pos > 0 {
+            rx.copy_within(pos..have, 0);
+            have -= pos;
+        }
+    }
+}
+
+fn sleep_ms(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
+
+fn task() {
+    let mut rx = vec![0u8; RX_CAP]; // > SPIRAM_MALLOC_ALWAYSINTERNAL -> PSRAM
+    let mut backoff: u64 = 1000;
+    loop {
+        RESTART.store(false, Ordering::Relaxed);
+        let cfg = config::get();
+        if cfg.nvr_host.is_empty() {
+            set_state(CamState::Off, "Chưa cấu hình đầu thu".into());
+            sleep_ms(1000);
+            continue;
+        }
+        if net::sta_state() != net::StaState::Connected {
+            set_state(CamState::Off, "Chờ Wi-Fi…".into());
+            sleep_ms(500);
+            continue;
+        }
+        set_state(CamState::Connecting, "Đang kết nối camera…".into());
+        let Some(mut d) = Decoder::open() else {
+            set_state(CamState::Error, "Không mở được bộ giải mã".into());
+            sleep_ms(5000);
+            continue;
+        };
+        let t0 = Instant::now();
+        stream_once(&mut d, &mut rx, &cfg);
+        drop(d);
+        set_fps(0.0);
+        if restarting() {
+            backoff = 1000;
+            continue;
+        }
+        if matches!(state(), CamState::Playing | CamState::Connecting) {
+            set_state(CamState::Error, "Mất kết nối, thử lại…".into());
+        }
+        // Back off on repeated failures, reset after a long successful session.
+        if t0.elapsed() > Duration::from_secs(60) {
+            backoff = 1000;
+        }
+        for _ in 0..backoff / 100 {
+            if restarting() {
+                break;
+            }
+            sleep_ms(100);
+        }
+        if backoff < 15000 {
+            backoff *= 2;
+        }
+    }
+}
+
+pub fn start() {
+    // Decoder is CPU heavy: core 1, below Wi-Fi/lwIP (which live on core 0).
+    crate::spawn(c"cam", 12 * 1024, 5, Some(1), task);
+}

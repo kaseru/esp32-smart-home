@@ -1,0 +1,245 @@
+//! Persistent configuration, stored as one JSON string in NVS ("app"/"cfg").
+//! The format is identical to the C firmware, so existing settings survive the migration.
+
+use std::sync::{Mutex, OnceLock};
+
+use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub wifi_ssid: String,
+    pub wifi_pass: String,
+    /// Protects the web UI / OTA when set.
+    pub admin_pass: String,
+
+    pub nvr_host: String,
+    /// HTTP port, default 80.
+    pub nvr_port: u16,
+    pub nvr_user: String,
+    pub nvr_pass: String,
+    /// 1-based.
+    pub nvr_channel: u8,
+    /// 0 main, 1 sub.
+    pub nvr_subtype: u8,
+
+    pub tuya_ip: String,
+    pub tuya_id: String,
+    pub tuya_key: String,
+    /// "3.3"
+    pub tuya_ver: String,
+    /// Control DP, usually 1.
+    pub tuya_dp: u8,
+    /// DP values, usually open/stop/close.
+    pub tuya_open: String,
+    pub tuya_stop: String,
+    pub tuya_close: String,
+    /// Zigbee node id of the switch when behind a gateway (tuya_id/key = gateway).
+    pub tuya_cid: String,
+    /// Optional door contact sensor node id (DP1 true = open).
+    pub tuya_door_cid: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            wifi_ssid: String::new(),
+            wifi_pass: String::new(),
+            admin_pass: String::new(),
+            nvr_host: String::new(),
+            nvr_port: 80,
+            nvr_user: String::new(),
+            nvr_pass: String::new(),
+            nvr_channel: 1,
+            nvr_subtype: 1,
+            tuya_ip: String::new(),
+            tuya_id: String::new(),
+            tuya_key: String::new(),
+            tuya_ver: "3.3".into(),
+            tuya_dp: 1,
+            tuya_open: "open".into(),
+            tuya_stop: "stop".into(),
+            tuya_close: "close".into(),
+            tuya_cid: String::new(),
+            tuya_door_cid: String::new(),
+        }
+    }
+}
+
+enum Field<'a> {
+    /// (value, max bytes, secret)
+    Str(&'a mut String, usize, bool),
+    U8(&'a mut u8),
+    U16(&'a mut u16),
+}
+
+impl Config {
+    /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 19] {
+        use Field::*;
+        [
+            ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
+            ("wifi_pass", Str(&mut self.wifi_pass, 64, true)),
+            ("admin_pass", Str(&mut self.admin_pass, 32, true)),
+            ("nvr_host", Str(&mut self.nvr_host, 63, false)),
+            ("nvr_port", U16(&mut self.nvr_port)),
+            ("nvr_user", Str(&mut self.nvr_user, 32, false)),
+            ("nvr_pass", Str(&mut self.nvr_pass, 64, true)),
+            ("nvr_channel", U8(&mut self.nvr_channel)),
+            ("nvr_subtype", U8(&mut self.nvr_subtype)),
+            ("tuya_ip", Str(&mut self.tuya_ip, 15, false)),
+            ("tuya_id", Str(&mut self.tuya_id, 31, false)),
+            ("tuya_key", Str(&mut self.tuya_key, 16, true)),
+            ("tuya_ver", Str(&mut self.tuya_ver, 3, false)),
+            ("tuya_dp", U8(&mut self.tuya_dp)),
+            ("tuya_open", Str(&mut self.tuya_open, 11, false)),
+            ("tuya_stop", Str(&mut self.tuya_stop, 11, false)),
+            ("tuya_close", Str(&mut self.tuya_close, 11, false)),
+            ("tuya_cid", Str(&mut self.tuya_cid, 23, false)),
+            ("tuya_door_cid", Str(&mut self.tuya_door_cid, 23, false)),
+        ]
+    }
+
+    /// Merge keys from a JSON object (unknown keys ignored). Returns the number of keys applied.
+    pub fn apply_json(&mut self, j: &Value) -> usize {
+        let Some(obj) = j.as_object() else { return 0 };
+        let mut n = 0;
+        for (key, field) in self.fields() {
+            let Some(v) = obj.get(key) else { continue };
+            match (field, v) {
+                (Field::Str(s, max, secret), Value::String(v)) => {
+                    if secret && v == "***" {
+                        continue; // unchanged placeholder
+                    }
+                    *s = truncate(v, max).to_string();
+                    n += 1;
+                }
+                (Field::U8(p), Value::Number(x)) => {
+                    *p = x.as_f64().unwrap_or(0.0) as i64 as u8;
+                    n += 1;
+                }
+                (Field::U16(p), Value::Number(x)) => {
+                    *p = x.as_f64().unwrap_or(0.0) as i64 as u16;
+                    n += 1;
+                }
+                (Field::U8(p), Value::String(s)) => {
+                    *p = atoi(s) as u8;
+                    n += 1;
+                }
+                (Field::U16(p), Value::String(s)) => {
+                    *p = atoi(s) as u16;
+                    n += 1;
+                }
+                _ => {}
+            }
+        }
+        n
+    }
+
+    /// Serialise; secrets are replaced by "***" (or "" when unset) if `mask` is true.
+    pub fn to_json(&self, mask: bool) -> Value {
+        let mut copy = self.clone();
+        let mut m = Map::new();
+        for (key, field) in copy.fields() {
+            let v = match field {
+                Field::Str(s, _, secret) if mask && secret => {
+                    Value::from(if s.is_empty() { "" } else { "***" })
+                }
+                Field::Str(s, _, _) => Value::from(s.as_str()),
+                Field::U8(p) => Value::from(*p),
+                Field::U16(p) => Value::from(*p),
+            };
+            m.insert(key.into(), v);
+        }
+        Value::Object(m)
+    }
+}
+
+/// C `atoi`: optional sign + leading digits, 0 if none.
+fn atoi(s: &str) -> i64 {
+    let s = s.trim_start();
+    let (neg, digits) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let v = digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i64, |a, d| a.wrapping_mul(10).wrapping_add((d - b'0') as i64));
+    if neg {
+        -v
+    } else {
+        v
+    }
+}
+
+/// Truncate to at most `max` bytes on a char boundary (like strlcpy into a fixed buffer).
+fn truncate(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+static CFG: Mutex<Option<Config>> = Mutex::new(None);
+static NVS: OnceLock<EspDefaultNvsPartition> = OnceLock::new();
+
+/// Snapshot of the current configuration.
+pub fn get() -> Config {
+    CFG.lock().unwrap().clone().unwrap_or_default()
+}
+
+/// Modify the live configuration in place.
+pub fn update<R>(f: impl FnOnce(&mut Config) -> R) -> R {
+    let mut g = CFG.lock().unwrap();
+    f(g.get_or_insert_with(Config::default))
+}
+
+fn open(nvs: &EspDefaultNvsPartition, rw: bool) -> anyhow::Result<EspNvs<NvsDefault>> {
+    Ok(EspNvs::new(nvs.clone(), "app", rw)?)
+}
+
+pub fn load(nvs: EspDefaultNvsPartition) {
+    let mut cfg = Config::default();
+    if let Ok(h) = open(&nvs, false) {
+        if let Ok(Some(len)) = h.str_len("cfg") {
+            let mut buf = vec![0u8; len + 1];
+            if let Ok(Some(s)) = h.get_str("cfg", &mut buf) {
+                if let Ok(j) = serde_json::from_str::<Value>(s) {
+                    cfg.apply_json(&j);
+                }
+            }
+        }
+    }
+    log::info!(
+        "loaded (wifi '{}', nvr '{}' ch{})",
+        cfg.wifi_ssid,
+        cfg.nvr_host,
+        cfg.nvr_channel
+    );
+    *CFG.lock().unwrap() = Some(cfg);
+    let _ = NVS.set(nvs);
+}
+
+pub fn save() -> bool {
+    let Some(nvs) = NVS.get() else { return false };
+    let s = get().to_json(false).to_string();
+    match open(nvs, true).and_then(|h| Ok(h.set_str("cfg", &s)?)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("save failed: {e}");
+            false
+        }
+    }
+}
+
+/// Apply a JSON object to the live config and persist it. Returns (keys applied, saved ok).
+pub fn apply_and_save(j: &Value) -> (usize, bool) {
+    let n = update(|c| c.apply_json(j));
+    (n, save())
+}
