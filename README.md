@@ -3,10 +3,10 @@
 Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, LCD ST7789 240×240,
 3 nút bấm). Bản Rust (esp-idf-svc, `std`) của dự án C `esp32-nvr-panel`, giữ nguyên chức năng:
 
-- **Xem camera**: kéo luồng `cgi-bin/realmonitor.cgi?action=getStream` của đầu thu Dahua (digest
-  auth), tách gói DHAV lấy H.264 gốc (không làm đầu thu đổi cấu hình luồng phụ). Đầu thu không hỗ
-  trợ thì tự chuyển sang `cgi-bin/mjpg/video.cgi` (part multipart chứa H.264) tới lần khởi động sau;
-  `/api/status` có `cam_src` = `dav` / `mjpg`. Bỏ segment riêng `FF FE` của Dahua, giải mã bằng `esp_h264`
+- **Xem camera**: RTSP đi ngầm trong HTTP qua chính cổng web của đầu thu Dahua (`/cam/realmonitor`,
+  1 kết nối GET nhận + 1 kết nối POST gửi lệnh, digest auth), lấy H.264 gốc qua RTP (không làm đầu
+  thu đổi cấu hình luồng phụ). Không được thì tự chuyển sang `cgi-bin/mjpg/video.cgi` (part multipart
+  chứa H.264) tới lần khởi động sau; `/api/status` có `cam_src` = `rtsp` / `mjpg` và lý do ở `cam_src_why`. Bỏ segment riêng `FF FE` của Dahua, giải mã bằng `esp_h264`
   (chỉ Baseline / H.264B), co giãn I420 → RGB565 và hiển thị ở 180 dòng trên của màn hình.
 - **Cửa cuốn qua Tuya LAN 3.3**: kết nối TCP 6668 tới công tắc hoặc gateway Zigbee (theo `cid`),
   mã hoá AES-128-ECB, heartbeat 10 s, hỏi trạng thái 5 s/lần; đọc cảm biến cửa (DP1).
@@ -70,6 +70,7 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/net.rs` | Wi-Fi STA/AP, mDNS |
 | `src/web.rs`, `src/web/` | HTTP server, đăng nhập, OTA; trang quản trị `index.html` + font woff2 |
 | `src/http.rs` | HTTP client tối giản (Basic/Digest, chunked) |
+| `src/rtsp.rs` | RTSP đi ngầm trong HTTP (GET + POST cùng `x-sessioncookie`), tách RTP H.264 (FU-A, STAP-A) |
 | `src/cam.rs` | luồng Dahua → H.264 → màn hình |
 | `src/tuya.rs` | Tuya LAN 3.3 |
 | `src/console.rs` | console UART |

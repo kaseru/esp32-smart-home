@@ -158,8 +158,8 @@ fn auth_params(s: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Build an Authorization header value from a 401 challenge.
-fn authorization(challenges: &[&str], cred: &Credentials, path: &str) -> Option<String> {
+/// Build an Authorization header value from a 401 challenge (also used for RTSP).
+pub fn authorization(challenges: &[&str], cred: &Credentials, method: &str, path: &str) -> Option<String> {
     use base64::Engine;
     if let Some(d) = challenges.iter().find_map(|c| c.strip_prefix("Digest ").or_else(|| c.strip_prefix("digest "))) {
         let p = auth_params(d);
@@ -167,7 +167,7 @@ fn authorization(challenges: &[&str], cred: &Credentials, path: &str) -> Option<
         let realm = get("realm").unwrap_or("");
         let nonce = get("nonce").unwrap_or("");
         let ha1 = md5_hex(&format!("{}:{realm}:{}", cred.user, cred.pass));
-        let ha2 = md5_hex(&format!("GET:{path}"));
+        let ha2 = md5_hex(&format!("{method}:{path}"));
         let qop_auth = get("qop").map(|q| q.split(',').any(|x| x.trim() == "auth")).unwrap_or(false);
         let mut h = format!(r#"Digest username="{}", realm="{realm}", nonce="{nonce}", uri="{path}", algorithm=MD5"#, cred.user);
         if qop_auth {
@@ -252,7 +252,7 @@ pub fn get(host: &str, port: u16, path: &str, cred: &Credentials, timeout: Durat
         return Ok(r);
     }
     let challenges: Vec<&str> = r.headers_named("WWW-Authenticate").collect();
-    let Some(auth) = authorization(&challenges, cred, path) else { return Ok(r) };
+    let Some(auth) = authorization(&challenges, cred, "GET", path) else { return Ok(r) };
     drop(challenges);
     drop(r);
     get_once(host, port, path, Some(&auth), timeout, close)

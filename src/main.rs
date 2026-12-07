@@ -16,6 +16,7 @@ mod http;
 mod lcd;
 mod net;
 mod nvr;
+mod rtsp;
 mod sysmon;
 mod tune;
 mod tuya;

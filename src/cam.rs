@@ -1,12 +1,12 @@
 //! Live view of one Dahua NVR channel, decoded with esp_h264 (Baseline only).
 //!
 //! Source (digest auth), in order of preference:
-//! 1. `/cgi-bin/realmonitor.cgi?action=getStream&channel=N&subtype=S`: the encoder's own H.264
-//!    in Dahua "DHAV" packets. Leaves the stream configuration alone.
+//! 1. RTSP tunnelled through HTTP on the web port (`/cam/realmonitor?channel=N&subtype=S`, see
+//!    `rtsp.rs`): the encoder's own H.264 over RTP. Leaves the stream configuration alone.
 //! 2. `/cgi-bin/mjpg/video.cgi?channel=N&subtype=S`: multipart parts that on this NVR carry H.264
 //!    access units (with private FF FE segments spliced into the first start code). Asking for it
 //!    makes the NVR rewrite the sub-stream to MJPG ("default Config.Save", reverted by the NVR
-//!    every 30 min), so it is only used when the NVR doesn't serve (1).
+//!    every 30 min), so it is only used when (1) doesn't work.
 
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
@@ -19,7 +19,7 @@ use esp_idf_svc::sys::h264::*;
 use crate::board::LCD_W;
 use crate::config::{self, Config};
 use crate::gfx::{rgb, BLACK};
-use crate::http;
+use crate::{http, rtsp};
 use crate::{lcd, net, tune, ui, web};
 
 /// Rows 0..CAM_VIEW_H-1 of the screen belong to the video.
@@ -43,10 +43,14 @@ static STATE: AtomicU8 = AtomicU8::new(CamState::Off as u8);
 static MSG: Mutex<String> = Mutex::new(String::new());
 static FPS: AtomicU32 = AtomicU32::new(0);
 static RESTART: AtomicBool = AtomicBool::new(false);
-/// realmonitor.cgi didn't work on this NVR: use mjpg/video.cgi until the next boot.
+/// RTSP didn't work on this NVR: use mjpg/video.cgi until the next boot.
 static USE_MJPG: AtomicBool = AtomicBool::new(false);
-/// Why realmonitor.cgi was given up (shown in /api/status).
-static DAV_WHY: Mutex<String> = Mutex::new(String::new());
+/// Why RTSP was given up (shown in /api/status).
+static FALLBACK_WHY: Mutex<String> = Mutex::new(String::new());
+/// RTSP attempts in a row that timed out / dropped before showing a picture.
+static RTSP_FAILS: AtomicU8 = AtomicU8::new(0);
+/// Read buffer of the RTSP tunnel (front of the rx buffer; must hold a 64 KB packet).
+const RTSP_RB: usize = 80 * 1024;
 /// Time between the last two key frames (IDR) of the stream, ms; 0 = not measured yet.
 static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
 /// The cam task, woken by `restart()` while the camera is hidden.
@@ -418,38 +422,100 @@ fn find_content_length(hdr: &[u8]) -> Option<usize> {
     })
 }
 
-/// Which endpoint the stream comes from ("dav" or "mjpg"), for /api/status.
+/// Which endpoint the stream comes from ("rtsp" or "mjpg"), for /api/status.
 pub fn source() -> &'static str {
     if USE_MJPG.load(Ordering::Relaxed) {
         "mjpg"
     } else {
-        "dav"
+        "rtsp"
     }
 }
 
-/// Why the fallback source is in use ("" while on realmonitor.cgi).
+/// Why the fallback source is in use ("" while on RTSP).
 pub fn source_why() -> String {
-    DAV_WHY.lock().map(|w| w.clone()).unwrap_or_default()
+    FALLBACK_WHY.lock().map(|w| w.clone()).unwrap_or_default()
 }
 
-fn give_up_dav(why: &str) {
-    log::warn!("realmonitor.cgi: {why}; falling back to mjpg/video.cgi until reboot");
-    if let Ok(mut w) = DAV_WHY.lock() {
+fn give_up_rtsp(why: &str) {
+    log::warn!("rtsp: {why}; falling back to mjpg/video.cgi until reboot");
+    if let Ok(mut w) = FALLBACK_WHY.lock() {
         *w = why.chars().take(160).collect();
     }
     USE_MJPG.store(true, Ordering::Relaxed);
 }
 
+/// A timeout / drop before any picture: give RTSP up after 3 in a row.
+fn rtsp_flaky(e: &rtsp::Error) -> bool {
+    let n = RTSP_FAILS.fetch_add(1, Ordering::Relaxed) + 1;
+    log::warn!("rtsp: {e:?} ({n}/3)");
+    if n >= 3 {
+        give_up_rtsp(&format!("{e:?}"));
+        return true;
+    }
+    set_state(CamState::Error, "Mất luồng RTSP, thử lại…".into());
+    false
+}
+
+/// Returns true when the caller should reconnect right away (switched to the fallback source).
+fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool {
+    let path = format!("/cam/realmonitor?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
+    let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
+    let (rb, au) = rx.split_at_mut(RTSP_RB);
+    let mut sess = match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)) {
+        Ok(s) => s,
+        Err(rtsp::Error::Connect(e)) => {
+            log::warn!("connect: {e}");
+            set_state(CamState::Error, format!("Không kết nối được {}", cfg.nvr_host));
+            return false;
+        }
+        Err(rtsp::Error::Rtsp(_, 401)) | Err(rtsp::Error::Http(401)) => {
+            set_state(CamState::Error, "Sai tài khoản/mật khẩu đầu thu".into());
+            return false;
+        }
+        Err(e @ rtsp::Error::Io(_)) => return rtsp_flaky(&e),
+        Err(e) => {
+            give_up_rtsp(&format!("{e:?}"));
+            return true;
+        }
+    };
+    set_state(CamState::Connecting, "Đang chờ khung hình…".into());
+    let mut dep = rtsp::Depack::new();
+    let mut shown = false;
+    while !restarting() {
+        let (at, len) = match sess.next_rtp() {
+            Ok(p) => p,
+            Err(e) => {
+                if !shown {
+                    return rtsp_flaky(&e);
+                }
+                log::warn!("rtsp: {e:?}");
+                set_state(CamState::Error, "Mất luồng RTSP".into());
+                return false;
+            }
+        };
+        if !dep.push(sess.packet(at, len), au, sess.pt, &sess.sps_pps) {
+            continue;
+        }
+        if !d.feed(&mut au[..dep.len]) {
+            sess.close();
+            return false;
+        }
+        if !shown && state() == CamState::Playing {
+            shown = true;
+            RTSP_FAILS.store(0, Ordering::Relaxed);
+        }
+    }
+    sess.close();
+    false
+}
+
 /// Returns true when the caller should reconnect right away (switched to the fallback source).
 fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) -> bool {
     let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
-    let mjpg = USE_MJPG.load(Ordering::Relaxed);
-    let (ch, sub) = (cfg.nvr_channel, cfg.nvr_subtype);
-    let path = if mjpg {
-        format!("/cgi-bin/mjpg/video.cgi?channel={ch}&subtype={sub}")
-    } else {
-        format!("/cgi-bin/realmonitor.cgi?action=getStream&channel={ch}&subtype={sub}")
-    };
+    if !USE_MJPG.load(Ordering::Relaxed) {
+        return stream_rtsp(d, rx, cfg, port);
+    }
+    let path = format!("/cgi-bin/mjpg/video.cgi?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
     let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
     let mut resp = match http::get(&cfg.nvr_host, port, &path, &cred, Duration::from_secs(6), false) {
         Ok(r) => r,
@@ -470,23 +536,14 @@ fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) -> bool {
             set_state(CamState::Error, "Sai tài khoản/mật khẩu đầu thu".into());
             return false;
         }
-        // older firmware without realmonitor.cgi
-        400 | 403 | 404 | 405 | 501 if !mjpg => {
-            give_up_dav(&format!("HTTP {}", resp.status));
-            return true;
-        }
         s => {
             set_state(CamState::Error, format!("Đầu thu trả lỗi HTTP {s}"));
             return false;
         }
     }
-    log::info!("{path}: content-type {:?}", resp.header("Content-Type"));
+    log::debug!("content-type {:?}", resp.header("Content-Type"));
 
     set_state(CamState::Connecting, "Đang chờ khung hình…".into());
-    if !mjpg {
-        let ctype = resp.header("Content-Type").unwrap_or("-").to_string();
-        return stream_dav(d, rx, &mut resp, &ctype);
-    }
     let mut have = 0usize;
     while !restarting() {
         if have + READ_CHUNK > RX_CAP {
@@ -530,97 +587,6 @@ fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) -> bool {
         if pos > 0 {
             rx.copy_within(pos..have, 0);
             have -= pos;
-        }
-    }
-    false
-}
-
-// ---------------------------------------------------------------- DHAV (realmonitor.cgi)
-//
-// Packet: "DHAV" type(1) subtype(1) channel(1) subnumber(1) number(u32 LE) length(u32 LE, whole
-// packet) date(u32) timestamp(u16) ext_len(1) checksum(1) | ext_len bytes | payload |
-// "dhav" length(u32 LE). Video types: 0xFD key frame, 0xFC / 0xFB other frames; payload is
-// Annex-B H.264. Anything between packets (multipart headers on some firmware) is skipped.
-
-const DHAV_HDR: usize = 24;
-const DHAV_TRAILER: usize = 8;
-/// No valid packet in this many bytes: the endpoint isn't sending DHAV.
-const DHAV_PROBE: usize = 256 * 1024;
-
-/// Feed every complete DHAV video packet in `buf`. Returns (bytes consumed, packets seen),
-/// or None on a fatal decoder problem (message already set).
-fn dav_packets(d: &mut Decoder, buf: &mut [u8]) -> Option<(usize, usize)> {
-    let (mut pos, mut seen) = (0, 0);
-    loop {
-        let Some(off) = find(&buf[pos..], b"DHAV") else {
-            // keep a possible partial magic at the end
-            return Some((buf.len().saturating_sub(3).max(pos), seen));
-        };
-        let p = pos + off;
-        if buf.len() - p < DHAV_HDR {
-            return Some((p, seen));
-        }
-        let len = u32::from_le_bytes([buf[p + 12], buf[p + 13], buf[p + 14], buf[p + 15]]) as usize;
-        let ext = buf[p + 22] as usize;
-        if len < DHAV_HDR + ext + DHAV_TRAILER || len > RX_CAP / 2 {
-            pos = p + 4; // "DHAV" inside payload bytes: resync
-            continue;
-        }
-        if buf.len() - p < len {
-            return Some((p, seen));
-        }
-        if &buf[p + len - DHAV_TRAILER..p + len - DHAV_TRAILER + 4] != b"dhav" {
-            pos = p + 4;
-            continue;
-        }
-        seen += 1;
-        if matches!(buf[p + 4], 0xFB..=0xFD) {
-            let (start, end) = (p + DHAV_HDR + ext, p + len - DHAV_TRAILER);
-            let l = strip_private(&mut buf[start..end]);
-            if l > 0 && !d.feed(&mut buf[start..start + l]) {
-                return None;
-            }
-        }
-        pos = p + len;
-    }
-}
-
-fn stream_dav(d: &mut Decoder, rx: &mut [u8], resp: &mut http::Response, ctype: &str) -> bool {
-    let (mut have, mut total, mut seen) = (0usize, 0usize, 0usize);
-    let mut head = String::new(); // first bytes, hex, for the fallback reason
-    while !restarting() {
-        if have + READ_CHUNK > RX_CAP {
-            log::warn!("rx overflow, resync");
-            have = 0;
-        }
-        match resp.read(&mut rx[have..have + READ_CHUNK]) {
-            Ok(0) => {
-                set_state(CamState::Error, "Mất luồng (0)".into());
-                return false;
-            }
-            Ok(n) => {
-                if head.len() < 48 {
-                    let take = (24 - head.len() / 2).min(n);
-                    head.extend(rx[have..have + take].iter().map(|b| format!("{b:02x}")));
-                }
-                have += n;
-                total += n;
-            }
-            Err(e) => {
-                log::warn!("read: {e}");
-                set_state(CamState::Error, "Mất luồng (-1)".into());
-                return false;
-            }
-        }
-        let Some((used, n)) = dav_packets(d, &mut rx[..have]) else { return false };
-        seen += n;
-        if seen == 0 && total > DHAV_PROBE {
-            give_up_dav(&format!("no DHAV in 256 KB, type {ctype}, data {head}"));
-            return true;
-        }
-        if used > 0 {
-            rx.copy_within(used..have, 0);
-            have -= used;
         }
     }
     false
