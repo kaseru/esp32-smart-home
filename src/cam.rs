@@ -7,7 +7,8 @@
 
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys::h264::*;
@@ -39,6 +40,8 @@ static STATE: AtomicU8 = AtomicU8::new(CamState::Off as u8);
 static MSG: Mutex<String> = Mutex::new(String::new());
 static FPS: AtomicU32 = AtomicU32::new(0);
 static RESTART: AtomicBool = AtomicBool::new(false);
+/// The cam task, woken by `restart()` while the camera is hidden.
+static TASK: OnceLock<Thread> = OnceLock::new();
 
 pub fn state() -> CamState {
     match STATE.load(Ordering::Relaxed) {
@@ -66,6 +69,9 @@ fn set_fps(v: f32) {
 /// Reconnect (e.g. after a config change).
 pub fn restart() {
     RESTART.store(true, Ordering::Relaxed);
+    if let Some(t) = TASK.get() {
+        t.unpark();
+    }
 }
 fn restarting() -> bool {
     RESTART.load(Ordering::Relaxed)
@@ -385,9 +391,19 @@ fn sleep_ms(ms: u64) {
 fn task() {
     let mut rx = vec![0u8; RX_CAP]; // > SPIRAM_MALLOC_ALWAYSINTERNAL -> PSRAM
     let mut backoff: u64 = 1000;
+    let _ = TASK.set(std::thread::current());
     loop {
         RESTART.store(false, Ordering::Relaxed);
         let cfg = config::get();
+        if cfg.show_cam == 0 {
+            // Hidden from the web page: no stream, no decoder; sleep until restart() is called.
+            set_state(CamState::Off, "Camera đang tắt".into());
+            set_fps(0.0);
+            while !restarting() {
+                std::thread::park();
+            }
+            continue;
+        }
         if cfg.nvr_host.is_empty() {
             set_state(CamState::Off, "Chưa cấu hình đầu thu".into());
             sleep_ms(1000);

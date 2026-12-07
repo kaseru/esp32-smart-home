@@ -1,15 +1,16 @@
 //! Power / heat tuning that can be changed live from the web page (no reboot):
 //! backlight level, Wi-Fi power save, and a cap on how many frames per second are drawn.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use esp_idf_svc::sys::*;
 
 use crate::config::Config;
-use crate::lcd;
+use crate::{cam, lcd};
 
 static VIEW_FPS: AtomicU8 = AtomicU8::new(0);
 static WIFI_PS: AtomicU8 = AtomicU8::new(1);
+static SHOW_CAM: AtomicBool = AtomicBool::new(true);
 
 /// Max frames per second pushed to the screen (0 = no limit).
 pub fn view_fps() -> u8 {
@@ -50,14 +51,19 @@ pub fn apply(c: &Config, wifi_up: bool) {
     WIFI_PS.store(c.wifi_ps.min(2), Ordering::Relaxed);
     lcd::backlight(c.bl_level.clamp(5, 100));
     apply_cpu(c.cpu_mhz);
+    // camera shown / hidden: the cam task re-reads the config when restarted
+    if SHOW_CAM.swap(c.show_cam != 0, Ordering::Relaxed) != (c.show_cam != 0) {
+        cam::restart();
+    }
     if wifi_up {
         apply_wifi_ps();
     }
     log::info!(
-        "tune: cpu {} MHz, backlight {}%, wifi ps {}, view fps {}",
+        "tune: cpu {} MHz, backlight {}%, wifi ps {}, view fps {}, camera {}",
         c.cpu_mhz,
         c.bl_level,
         c.wifi_ps,
-        c.view_fps
+        c.view_fps,
+        if c.show_cam != 0 { "on" } else { "off" }
     );
 }

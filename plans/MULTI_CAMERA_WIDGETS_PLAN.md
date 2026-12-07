@@ -148,6 +148,10 @@ danh sách widget / giá trị Tuya / trang đổi. Chụp màn hình thiết b�
 - Tắt camera: `/api/status` cho `cam_fps` = 0, CPU nhân 1 giảm rõ, màn hình hiện bảng widget; bật lại: có hình sau
   ~3 giây; reboot vẫn giữ lựa chọn.
 
+**Đã làm**: cấu hình `show_cam` (mặc định 1, nhận qua `/api/tune`, có trong `/api/status`); tắt thì task camera
+đóng bộ giải mã và ngủ tới khi `cam::restart()` đánh thức (không vòng chờ); màn hình thành bảng 2×3 ô widget, ô
+đang điều khiển bằng nút có viền xanh. Web: công tắc "Hiện camera trên thiết bị" trong thẻ Camera.
+
 ### Giai đoạn 7 — Trang web: thẻ widget + mục cài đặt widget
 
 **Việc làm**

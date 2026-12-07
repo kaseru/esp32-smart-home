@@ -28,6 +28,8 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
+- **Ẩn/hiện camera** (thẻ Camera trên trang web, khoá `show_cam`, áp dụng ngay): khi tắt thì không kéo luồng, đóng bộ
+  giải mã, vùng trên màn hình thành bảng 6 ô widget (ô đang điều khiển bằng nút có viền xanh).
 - **Tối ưu nhiệt độ** (trang web, áp dụng ngay không cần khởi động lại): độ sáng màn hình
   (mặc định 60%), tiết kiệm điện Wi-Fi (mặc định *nhẹ*), giới hạn fps hiển thị (mặc định 12),
   và đọc/ghi cấu hình **luồng phụ** trên đầu thu Dahua (`configManager.cgi`: độ phân giải, fps,

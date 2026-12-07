@@ -330,9 +330,73 @@ fn wrap2(m: &str, max: i32) -> Option<(&str, &str)> {
         .map(|i| (&m[..i], &m[i + 1..]))
 }
 
-/// Top area (0..CAM_VIEW_H) when there is no video: status text.
+/// Indices of the widgets on the bar page shown now.
+fn on_page(pages: &[Page]) -> Vec<usize> {
+    match pages.get(page_index(pages.len())) {
+        Some(Page::Shutter(i)) => vec![*i],
+        Some(Page::Switches(v)) => v.clone(),
+        None => Vec::new(),
+    }
+}
+
+/// Camera hidden: the top area becomes a 2 x 3 grid of widget tiles (name + state).
+fn draw_board(c: &mut Canvas) {
+    let list = widgets::get();
+    let mine = on_page(&pages(&list));
+    c.fill(0, 0, LCD_W, CAM_VIEW_H, BG);
+    let (head, col) = if !tuya::configured() {
+        ("Chưa cài Tuya", AMBER)
+    } else if !tuya::connected() {
+        ("Tuya: mất kết nối", AMBER)
+    } else {
+        ("Thiết bị", WHITE)
+    };
+    c.text(&FONT_16, 8, 4, head, col);
+    draw_battery(c, LCD_W - 8, 4);
+    if list.is_empty() {
+        c.text_center(&FONT_16, LCD_W / 2, 80, "Chưa có widget", WHITE);
+        c.text_center(&FONT_16, LCD_W / 2, 102, "Thêm trên trang web", MUTED);
+        return;
+    }
+    let (tw, th) = (114, 48);
+    for (k, w) in list.iter().enumerate().take(6) {
+        let x = 4 + (k as i32 % 2) * (tw + 4);
+        let y = 30 + (k as i32 / 2) * (th + 2);
+        let on = widgets::is_on(w) == Some(true);
+        let bg = match w.kind {
+            Kind::Switch if on => GREEN,
+            Kind::Contact if on => AMBER,
+            _ => PANEL,
+        };
+        let (fg, sub) = if bg == PANEL { (WHITE, MUTED) } else { (BLACK, BLACK) };
+        if mine.contains(&k) {
+            c.round_rect(x, y, tw, th, 10, ACCENT); // controlled by the buttons right now
+            c.round_rect(x + 2, y + 2, tw - 4, th - 4, 8, bg);
+        } else {
+            c.round_rect(x, y, tw, th, 10, bg);
+        }
+        c.text(&FONT_16, x + 8, y + 3, &fit(&w.name, tw - 16), sub);
+        let t = widgets::text(w);
+        if FONT_22.text_width(&t) <= tw - 16 {
+            c.text(&FONT_22, x + 8, y + 19, &t, fg);
+        } else {
+            c.text(&FONT_16, x + 8, y + 24, &fit(&t, tw - 16), fg);
+        }
+    }
+}
+
+/// Top area (0..CAM_VIEW_H) when there is no video: widget board when the camera is hidden,
+/// otherwise status text.
 pub fn draw_info() {
     let cfg = config::get();
+    if cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && web::ota_progress() < 0 {
+        return lcd::with(|s| {
+            let mut c = s.canvas();
+            draw_board(&mut c);
+            overlay(&mut c, false);
+            s.flush(0, 0, LCD_W, CAM_VIEW_H);
+        });
+    }
     let cam_msg = cam::message();
     lcd::with(|s| {
         let mut c = s.canvas();
