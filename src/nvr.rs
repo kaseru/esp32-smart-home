@@ -75,3 +75,44 @@ pub fn apply(c: &Config) -> Result<String, String> {
         Err(format!("Đầu thu trả: {}", body.trim()))
     }
 }
+
+/// Channels of the NVR as (1-based channel, title), from the `ChannelTitle` config.
+pub fn cameras(c: &Config) -> Result<Vec<(u8, String)>, String> {
+    let body = get(c, "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle")?;
+    // table.ChannelTitle[0].Name=Cổng trước
+    let mut list: Vec<(u8, String)> = body
+        .lines()
+        .filter_map(|l| {
+            let rest = l.trim().strip_prefix("table.ChannelTitle[")?;
+            let (idx, rest) = rest.split_once(']')?;
+            let name = rest.strip_prefix(".Name=")?;
+            let ch = idx.parse::<u8>().ok()?.checked_add(1)?;
+            Some((ch, name.trim().to_string()))
+        })
+        .collect();
+    if list.is_empty() {
+        return Err("Đầu thu không trả danh sách kênh".into());
+    }
+    list.sort_by_key(|(ch, _)| *ch);
+    Ok(list)
+}
+
+/// Open a JPEG snapshot of channel `ch` (1-based); the caller streams the body.
+pub fn snapshot(c: &Config, ch: u8) -> Result<http::Response, String> {
+    if c.nvr_host.is_empty() {
+        return Err("Chưa cấu hình đầu thu".into());
+    }
+    let port = if c.nvr_port != 0 { c.nvr_port } else { 80 };
+    let cred = http::Credentials { user: &c.nvr_user, pass: &c.nvr_pass };
+    let path = format!("/cgi-bin/snapshot.cgi?channel={ch}");
+    let mut r = http::get(&c.nvr_host, port, &path, &cred, Duration::from_secs(8), true)
+        .map_err(|e| format!("Không kết nối được đầu thu ({e:?})"))?;
+    match r.status {
+        200 => Ok(r),
+        401 => Err("Sai tài khoản/mật khẩu đầu thu".into()),
+        s => {
+            let body = r.read_to_string(512).unwrap_or_default();
+            Err(format!("Đầu thu trả lỗi HTTP {s}: {}", body.trim()))
+        }
+    }
+}

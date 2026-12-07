@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
-use embedded_svc::http::Headers;
+use embedded_svc::http::{Headers, Query as _};
 use esp_idf_svc::http::Method;
 use esp_idf_svc::io::{Read, Write};
 use esp_idf_svc::ota::EspOta;
@@ -166,6 +166,41 @@ fn status_json() -> String {
     .to_string()
 }
 
+/// Value of `key` in the query string of `uri` (no percent-decoding: only used for numbers).
+fn query_param<'a>(uri: &'a str, key: &str) -> Option<&'a str> {
+    uri.split_once('?')?
+        .1
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+
+/// One snapshot at a time: the NVR is slow to encode them and each one holds a socket.
+static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn snapshot(req: Req<'_, '_>, ch: u8) -> HResult {
+    let mut r = match nvr::snapshot(&config::get(), ch) {
+        Ok(r) => r,
+        Err(e) => return send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+    };
+    let ctype = r.header("Content-Type").unwrap_or("image/jpeg").to_string();
+    let ctype = if ctype.starts_with("image/") { ctype } else { "image/jpeg".to_string() };
+    let mut resp = req.into_response(200, None, &[("Content-Type", &ctype), ("Cache-Control", "no-store")])?;
+    let mut buf = vec![0u8; 4096];
+    loop {
+        match std::io::Read::read(&mut r, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => resp.write_all(&buf[..n])?,
+            Err(e) => {
+                log::warn!("snapshot ch{ch}: {e}");
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn ota(mut req: Req<'_, '_>) -> HResult {
     let total = req.content_len().unwrap_or(0) as usize;
     let mut ota = EspOta::new()?;
@@ -233,7 +268,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 24,
+        max_uri_handlers: 30,
         ..Default::default()
     })?;
 
@@ -362,6 +397,55 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 send(req, 200, "text/plain; charset=utf-8", t.as_bytes())
             }
             Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Cameras of the NVR + the channel shown on the panel.
+    s.fn_handler("/api/cameras", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let c = config::get();
+        match nvr::cameras(&c) {
+            Ok(list) => {
+                let list: Vec<_> = list.iter().map(|(ch, name)| json!({ "ch": ch, "name": name })).collect();
+                let body = json!({ "current": c.nvr_channel, "list": list }).to_string();
+                send(req, 200, "application/json", body.as_bytes())
+            }
+            Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // JPEG snapshot of one channel, streamed from the NVR in small chunks (never held in RAM).
+    s.fn_handler("/api/snapshot", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let ch = query_param(req.uri(), "ch").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        if !(1..=64).contains(&ch) {
+            return send(req, 400, "text/plain; charset=utf-8", "Kênh không hợp lệ".as_bytes());
+        }
+        if SNAPSHOT_BUSY.swap(true, Ordering::Acquire) {
+            return send(req, 429, "text/plain; charset=utf-8", "Đang chụp ảnh kênh khác".as_bytes());
+        }
+        let res = snapshot(req, ch);
+        SNAPSHOT_BUSY.store(false, Ordering::Release);
+        res
+    })?;
+
+    // Switch the channel shown on the panel, live (no reboot).  body: {"ch": N}
+    s.fn_handler("/api/camera", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let ch = j.get("ch").and_then(|v| v.as_u64()).unwrap_or(0);
+        if !(1..=64).contains(&ch) {
+            return send(req, 400, "text/plain; charset=utf-8", "Kênh không hợp lệ".as_bytes());
+        }
+        let (_, ok) = config::apply_and_save(&json!({ "nvr_channel": ch }));
+        cam::restart();
+        if ok {
+            send(req, 200, "text/plain; charset=utf-8", format!("Đang chuyển sang kênh {ch}").as_bytes())
+        } else {
+            send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes())
         }
     })?;
 

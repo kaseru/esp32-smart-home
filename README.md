@@ -18,6 +18,8 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
   API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
+  `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ đầu thu, 1 lượt
+  một lúc, bận thì 429), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại),
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).

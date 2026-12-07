@@ -51,6 +51,10 @@
   hình thiết bị đổi hình trong ~3 giây, uptime trong `/api/status` không reset.
 - Gọi 2 lần `snapshot` song song: lần thứ hai nhận 429; RAM trong (heap_int) không tụt quá 10 KB lúc chụp.
 
+**Đã làm** (chưa compile được: máy agent không có toolchain Xtensa): `nvr::cameras` đọc `ChannelTitle`,
+`nvr::snapshot`; `/api/cameras`, `/api/snapshot?ch=N` (chuyển tiếp từng khúc 4 KB, bận → 429),
+`POST /api/camera` (lưu kênh + `cam::restart`, không reboot).
+
 ### Giai đoạn 2 — Trang web: thẻ "Camera" dạng lưới ảnh
 
 **Việc làm**
