@@ -10,7 +10,8 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Only allocations under 1 KB are forced into internal RAM (was 4096): saves a few KB of internal heap.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Performance
@@ -58,3 +59,17 @@ CONFIG_ESP_H264_DECODER_IRAM=n
 # Power management: lets the web UI change the CPU clock at runtime (esp_pm_configure).
 # No light sleep - the panel streams video continuously.
 CONFIG_PM_ENABLE=y
+
+# ---- Internal RAM (plans/HEAT_RAM_PLAN.md, phase 1). Each line can be reverted on its own.
+# FreeRTOS / heap / ring buffer code runs from flash instead of IRAM: ~10-15 KB back to the heap.
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+# Wi-Fi code out of IRAM: ~25 KB. Costs a little Wi-Fi CPU; a ~0.5 Mbps stream has plenty of margin.
+# If the camera fps drops, turn RX_IRAM_OPT back on first.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+# The panel mostly receives; 8 static TX buffers (was 16). Revert if it does not show up in /api/diag.
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+# IPv4 only on the LAN: a few KB of RAM and flash. First line to drop if the build complains about IPv6.
+CONFIG_LWIP_IPV6=n

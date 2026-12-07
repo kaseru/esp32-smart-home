@@ -49,6 +49,9 @@ Số gốc trước khi làm (v0.7.1): RAM trong trống 74 KB, đáy 38.5 KB. N
 **Cách kiểm tra** (sau khi build, nạp): RAM trong trống tăng ít nhất 25 KB so với giai đoạn 0; camera giữ nguyên fps;
 OTA một lần vẫn xong; mDNS `nvr-panel.local` vẫn mở được; chạy 2 giờ không reboot.
 
+**Đã làm**: 7 dòng trong `sdkconfig.defaults`, có ghi chú từng dòng. Chưa build được ở máy viết code; nếu build báo
+lỗi liên quan IPv6 thì bỏ dòng `CONFIG_LWIP_IPV6=n` trước.
+
 ### Giai đoạn 2 — Giới hạn công suất phát Wi-Fi
 
 **Việc làm**: thêm cài đặt công suất phát 3 mức (20 / 14 / 8 dBm, mặc định 20), lưu NVS, nhận qua `/api/tune`, có
