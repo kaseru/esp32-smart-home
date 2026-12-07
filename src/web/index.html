@@ -153,6 +153,26 @@ input[type=file]{height:auto;padding:6px}
 .door .btns .btn{flex-direction:column;gap:4px;height:64px}
 .door .btns .btn svg{width:20px;height:20px}
 
+/* ---- cameras */
+.cams{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.cam{display:flex;flex-direction:column;min-width:0;padding:0;border:1px solid var(--border);border-radius:10px;background:var(--card);color:inherit;font:inherit;
+  text-align:left;cursor:pointer;overflow:hidden;transition:border-color .12s,box-shadow .12s}
+.cam:hover{border-color:var(--input)}
+.cam[aria-pressed=true]{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.cam:disabled{cursor:progress}
+.cam .thumb{position:relative;aspect-ratio:16/9;display:grid;place-items:center;background:var(--muted);color:var(--muted-fg);font-size:12px;line-height:16px;padding:0 12px;text-align:center}
+.cam .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam .thumb:has(img){padding:0}
+.cam .thumb .badge{position:absolute;top:8px;left:8px;z-index:1;background:var(--card);box-shadow:var(--shadow)}
+.cam .cap{display:flex;min-width:0;align-items:center;gap:8px;padding:10px 12px;min-height:40px}
+.cam .cap .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.cam.skel-t .cap .n{color:transparent;background:var(--muted);border-radius:6px;flex:0 1 60%}
+.blank{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
+.blank .ring{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--muted);color:var(--muted-fg)}
+.blank .ring svg{width:24px;height:24px}
+.blank p{max-width:360px}
+.spin.sm{width:16px;height:16px;border-width:2px}
+
 /* ---- settings groups */
 .groups{display:grid;grid-template-columns:minmax(0,1fr)}
 .group{min-width:0}
@@ -218,6 +238,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   .card-h{padding:14px 16px}.card-b,.split>section{padding:16px}
   .metric{padding:14px 16px}.facts{padding:14px 16px}
   .grid2,.grid3,.grid4{grid-template-columns:1fr}
+  .cams{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cam .cap{padding:8px 10px}
   .group>summary{padding:14px 16px}.group .body{padding:4px 16px 16px}
   .group>summary .val{display:none}
   .savebar{padding:12px 16px;flex-wrap:wrap}.savebar .t{flex-basis:100%}
@@ -247,6 +268,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
 </svg>
 
@@ -328,6 +350,23 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
   </div>
+
+  <!-- cameras -->
+  <section class="card" aria-labelledby="h-cam">
+    <div class="card-h"><div class="ico"><svg class="i"><use href="#i-video"/></svg></div>
+      <div class="t"><h2 id="h-cam">Camera</h2><p class="muted small" id="cam-sub">Chọn camera để xem trên màn hình thiết bị</p></div>
+      <button id="cam-reload" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Tải lại ảnh</button></div>
+    <div class="card-b">
+      <div id="cam-grid" class="cams" aria-live="polite"></div>
+      <div id="cam-empty" class="blank hidden" role="status">
+        <div class="ring"><svg class="i"><use href="#i-server"/></svg></div>
+        <div><h3>Chưa cài đầu thu</h3><p class="muted">Nhập địa chỉ và tài khoản đầu thu Dahua để xem danh sách camera.</p></div>
+        <button class="btn primary" type="button" data-open="g-nvr">Cài đầu thu</button>
+      </div>
+      <div id="cam-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p>
+        <button class="btn" type="button" id="cam-retry">Thử lại</button></div>
+    </div>
+  </section>
 
   <!-- history -->
   <section class="card" aria-labelledby="h-hist">
@@ -577,7 +616,7 @@ async function startApp() {
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll();
+  poll(); loadCameras();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }
 
@@ -630,6 +669,71 @@ document.querySelectorAll('[data-door]').forEach((b) => (b.onclick = async () =>
   } catch (e) { if (e.message !== 'login') toast('Không gửi được lệnh, thử lại.', true); }
   b.disabled = false;
 }));
+
+// ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
+let cams = [], camRun = 0;
+function camTile(c) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'cam'; b.dataset.ch = c.ch;
+  const th = document.createElement('div'); th.className = 'thumb'; th.append(Object.assign(document.createElement('div'), { className: 'spin sm' }));
+  const cap = document.createElement('div'); cap.className = 'cap';
+  const n = document.createElement('span'); n.className = 'n'; n.textContent = c.name ? `${c.ch}. ${c.name}` : `Kênh ${c.ch}`; n.title = n.textContent;
+  cap.append(n); b.append(th, cap);
+  b.onclick = () => pickCamera(c.ch);
+  return b;
+}
+function markCamera() {
+  document.querySelectorAll('#cam-grid .cam').forEach((b) => {
+    const on = +b.dataset.ch === cfg.nvr_channel;
+    b.setAttribute('aria-pressed', on);
+    b.querySelector('.badge')?.remove();
+    if (on) b.querySelector('.thumb').append(badge('Đang xem', 'ok'));
+  });
+}
+function loadThumb(tile, ch, run) {
+  return new Promise((res) => {
+    if (run !== camRun) return res();
+    const th = tile.querySelector('.thumb'), img = new Image();
+    img.alt = `Ảnh camera kênh ${ch}`;
+    img.onload = () => { th.replaceChildren(img, ...th.querySelectorAll('.badge')); res(); };
+    img.onerror = () => { th.replaceChildren('Không tải được ảnh', ...th.querySelectorAll('.badge')); res(); };
+    img.src = `/api/snapshot?ch=${ch}&t=${Date.now()}`;
+  });
+}
+async function loadCameras() {
+  const run = ++camRun, grid = $('cam-grid'), btn = $('cam-reload');
+  show('cam-err', false); show('cam-empty', !cfg.nvr_host); show('cam-grid', !!cfg.nvr_host); btn.disabled = !cfg.nvr_host;
+  if (!cfg.nvr_host) return;
+  btn.disabled = true; grid.setAttribute('aria-busy', 'true');
+  if (!cams.length) grid.replaceChildren(...[1, 2, 3, 4].map((ch) => { const t = camTile({ ch }); t.disabled = true; t.classList.add('skel-t'); return t; }));
+  try {
+    const r = await api('/api/cameras'), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    const d = JSON.parse(t);
+    cams = d.list; cfg.nvr_channel = d.current;
+    $('cam-sub').textContent = `${cams.length} camera trên đầu thu. Chọn một camera để xem trên màn hình thiết bị.`;
+    grid.replaceChildren(...cams.map(camTile)); markCamera();
+    for (const c of cams) await loadThumb(grid.querySelector(`[data-ch="${c.ch}"]`), c.ch, run);
+  } catch (e) {
+    if (e.message === 'login') return;
+    cams = []; grid.replaceChildren(); show('cam-grid', false);
+    $('cam-err').querySelector('.t').textContent = e.message || 'Không đọc được danh sách camera từ đầu thu.';
+    show('cam-err');
+  } finally { if (run === camRun) { btn.disabled = false; grid.removeAttribute('aria-busy'); } }
+}
+async function pickCamera(ch) {
+  if (ch === cfg.nvr_channel) return;
+  const tiles = [...document.querySelectorAll('#cam-grid .cam')];
+  tiles.forEach((b) => (b.disabled = true));
+  try {
+    const r = await postJSON('/api/camera', { ch }), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    cfg.nvr_channel = ch; $('nvr_channel').value = ch; markCamera(); summaries(); dirty(); toast(t);
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được camera, thử lại.', true); }
+  tiles.forEach((b) => (b.disabled = false));
+}
+$('cam-reload').onclick = loadCameras;
+$('cam-retry').onclick = loadCameras;
 
 // ---------- config form
 const form = $('cfg');

@@ -68,6 +68,9 @@
 - Chụp màn hình Playwright (desktop + mobile) với dữ liệu giả: đủ trạng thái tải, lỗi, trống, có ảnh.
 - Trên thiết bị thật: chọn kênh trên web → thiết bị đổi hình, ô "Đang xem" chuyển theo.
 
+**Đã làm**: thẻ "Camera" trên trang chính (lưới ảnh, 2 cột trên mobile, nhãn "Đang xem" trên ảnh, bấm để đổi kênh,
+nút "Tải lại ảnh"); đủ trạng thái đang tải / chưa cài đầu thu / lỗi + "Thử lại" / ảnh lỗi từng ô. Đã chụp bằng mock.
+
 ### Giai đoạn 3 — Mô hình widget, lưu trữ, chuyển cấu hình cũ
 
 **Việc làm**
