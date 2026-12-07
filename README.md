@@ -32,9 +32,15 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Ẩn/hiện camera** (thẻ Camera trên trang web, khoá `show_cam`, áp dụng ngay): khi tắt thì không kéo luồng, đóng bộ
   giải mã, vùng trên màn hình thành bảng 6 ô widget (ô đang điều khiển bằng nút có viền xanh).
 - **Tối ưu nhiệt độ** (trang web, áp dụng ngay không cần khởi động lại): độ sáng màn hình
-  (mặc định 60%), tiết kiệm điện Wi-Fi (mặc định *nhẹ*), giới hạn fps hiển thị (mặc định 12),
+  (mặc định 60%), tiết kiệm điện Wi-Fi (mặc định *nhẹ*), công suất phát Wi-Fi (20 / 14 / 8 dBm), chế độ xem
+  (*Mượt* hoặc *Tiết kiệm* = chỉ giải mã khung chính), xung CPU (240 / 160 MHz / tự động 80–240),
+  giới hạn fps hiển thị (mặc định 12),
   và đọc/ghi cấu hình **luồng phụ** trên đầu thu Dahua (`configManager.cgi`: độ phân giải, fps,
   bitrate, H.264 Baseline; mặc định 352×288, 10 fps, 384 kbps). Không bao giờ ghi lên luồng chính.
+- **Tự động giảm nhiệt** (công tắc trên trang web, mặc định bật): theo nhiệt độ chip, thiết bị tự hạ độ sáng,
+  fps hiển thị, xung CPU, công suất phát Wi-Fi (mức 1 từ 65°C, mức 2 từ 72°C) và chuyển sang chỉ giải mã khung
+  chính (mức 3 từ 78°C), rồi trả lại khi nguội. Cài đặt đã lưu là mức trần, màn hình không bao giờ tắt. Ngưỡng là
+  hằng số đầu `src/tune.rs`. `GET /api/status` có `heat_auto`, `heat_level`, `eff` (giá trị đang áp dụng), `key_int`.
 - **Pin** (khi có lắp pin Li-ion): đo điện áp qua GPIO8 (ADC1 kênh 7, cầu chia 1:2), quy ra % theo bảng của
   firmware gốc, trung bình 20 s. Hiện biểu tượng + % ở màn hình trạng thái, dòng "Pin" trong bảng thông số,
   nhãn "Pin yếu" trên video khi ≤ 20% (không sạc), huy hiệu pin trên trang web; `GET /api/status` có

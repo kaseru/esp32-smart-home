@@ -197,6 +197,9 @@ dialog.wide{width:min(92vw,560px)}
 .switch[aria-checked=true] .tr::after{transform:translateX(16px)}
 .switch:disabled{opacity:.5;cursor:not-allowed}
 .blank.sm{padding:24px 16px}
+.heat-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.field .hint.eff{color:var(--warning)}
+.chart .lv{fill:var(--warning);opacity:.14}.chart .lv.hot{fill:var(--destructive)}
 .cam-opt{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;margin-bottom:16px;border-radius:8px;background:var(--muted)}
 .cam-opt .muted{flex:1;min-width:200px}
 .blank{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
@@ -417,7 +420,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="card-b">
       <div class="chart" id="chart" role="img" aria-label="Biểu đồ nhiệt độ chip"><div class="empty" id="chart-empty">Đang thu thập số liệu, điểm đầu tiên sau khoảng 1 phút.</div></div>
       <details class="more"><summary>Xem bảng số liệu</summary>
-        <div class="tblwrap"><table class="tbl"><thead><tr><th>Thời điểm</th><th class="r">Nhiệt độ</th><th class="r">CPU nhân 0</th><th class="r">CPU nhân 1</th><th class="r">RAM nội thấp nhất</th></tr></thead><tbody id="hist-tb"></tbody></table></div>
+        <div class="tblwrap"><table class="tbl"><thead><tr><th>Thời điểm</th><th class="r">Nhiệt độ</th><th class="r">CPU nhân 0</th><th class="r">CPU nhân 1</th><th class="r">RAM nội thấp nhất</th><th>Giảm nhiệt</th></tr></thead><tbody id="hist-tb"></tbody></table></div>
       </details>
     </div>
   </section>
@@ -429,9 +432,17 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="split">
       <section aria-labelledby="h-t1">
         <h3 id="h-t1">Trên thiết bị</h3>
+        <div class="field">
+          <div class="heat-row">
+            <button id="heat-auto" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Tự động giảm nhiệt</button>
+            <span class="badge hidden" id="heat-badge" aria-live="polite"></span>
+          </div>
+          <p class="hint" id="heat-h"></p>
+        </div>
         <div class="field narrow">
           <label for="bl">Độ sáng màn hình <span class="muted num" id="bl-v"></span></label>
           <input id="bl" type="range" min="5" max="100" step="5">
+          <p class="hint eff hidden" id="bl-eff"></p>
         </div>
         <div class="field narrow">
           <span class="lbl" id="ps-l">Tiết kiệm điện Wi‑Fi</span>
@@ -442,18 +453,40 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </div>
           <p class="hint" id="ps-hint"></p>
         </div>
+        <div class="field narrow">
+          <span class="lbl" id="txp-l">Công suất phát Wi‑Fi</span>
+          <div class="seg" role="radiogroup" aria-labelledby="txp-l" id="txp">
+            <button type="button" role="radio" data-v="20">20 dBm</button>
+            <button type="button" role="radio" data-v="14">14 dBm</button>
+            <button type="button" role="radio" data-v="8">8 dBm</button>
+          </div>
+          <p class="hint">Thiết bị gần bộ phát Wi‑Fi (sóng tốt hơn −65 dBm) thì hạ xuống cho mát. Hình giật hoặc mất kết nối thì tăng lại.</p>
+          <p class="hint eff hidden" id="txp-eff"></p>
+        </div>
+        <div class="field narrow">
+          <span class="lbl" id="vm-l">Chế độ xem</span>
+          <div class="seg" role="radiogroup" aria-labelledby="vm-l" id="vm">
+            <button type="button" role="radio" data-v="0">Mượt</button>
+            <button type="button" role="radio" data-v="1">Tiết kiệm</button>
+          </div>
+          <p class="hint" id="vm-hint"></p>
+          <p class="hint eff hidden" id="vm-eff"></p>
+        </div>
         <div class="field">
           <label for="vf">Giới hạn khung hình hiển thị</label>
           <input id="vf" class="num-in" type="number" min="0" max="30" inputmode="numeric">
           <p class="hint">Khung hình mỗi giây vẽ lên màn hình. 0 là không giới hạn.</p>
+          <p class="hint eff hidden" id="vf-eff"></p>
         </div>
         <div class="field narrow">
           <span class="lbl" id="cpu-l">Xung CPU</span>
           <div class="seg" role="radiogroup" aria-labelledby="cpu-l" id="cpu">
             <button type="button" role="radio" data-v="240">240 MHz</button>
             <button type="button" role="radio" data-v="160">160 MHz</button>
+            <button type="button" role="radio" data-v="0">Tự động</button>
           </div>
-          <p class="hint">160 MHz mát hơn, đủ cho luồng phụ 320×240 hoặc 352×288. Xem CPU nhân 1 sau khi đổi: trên 85% thì quay lại 240 MHz.</p>
+          <p class="hint">160 MHz mát hơn, đủ cho luồng phụ 320×240 hoặc 352×288; CPU nhân 1 trên 85% thì quay lại 240 MHz. Tự động chạy 240 MHz khi cần và hạ về 80 MHz lúc rảnh.</p>
+          <p class="hint eff hidden" id="cpu-eff"></p>
         </div>
         <div class="actions"><button id="tune-apply" class="btn primary" type="button">Áp dụng</button></div>
       </section>
@@ -722,7 +755,9 @@ async function poll() {
   $('m-ram').innerHTML = `${s.heap_int >> 10}<small>/ ${s.heap_int_total >> 10} KB</small>`;
   setBar('b-ram', 100 - s.heap_int / s.heap_int_total * 100, s.heap_int < 20480 ? 'bad' : s.heap_int < 40960 ? 'warn' : 'ok');
   $('m-fps').innerHTML = s.cam_fps ? `${s.cam_fps.toFixed(1)}<small>fps</small>` : '–';
-  $('m-view').textContent = s.view_fps ? `Vẽ tối đa ${s.view_fps} khung/giây` : 'Vẽ mọi khung hình';
+  const vf = s.eff ? s.eff.view_fps : s.view_fps;
+  $('m-view').textContent = s.eff && s.eff.view_mode ? 'Chỉ khung chính' : vf ? `Vẽ tối đa ${vf} khung/giây` : 'Vẽ mọi khung hình';
+  fillEff(s);
   $('f-rssi').textContent = s.rssi ? `${s.rssi} dBm` : 'Chưa kết nối';
   $('f-ip').textContent = s.ip || '–';
   $('f-psram').textContent = `${(s.heap_psram / 1048576).toFixed(1)} / ${(s.heap_psram_total / 1048576).toFixed(1)} MB`;
@@ -1113,29 +1148,75 @@ $('ps').onkeydown = (e) => {
   const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
   if (d) { e.preventDefault(); setPs((ps + d + 3) % 3); $('ps').querySelector(`[data-v="${ps}"]`).focus(); }
 };
-let cpuMhz = 240;
-function setCpu(v) {
-  cpuMhz = +v === 160 ? 160 : 240;
-  $('cpu').querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', +b.dataset.v === cpuMhz));
+// Segmented radio group: click / arrow keys pick a value; returns { get, set }.
+function seg(id, onSet) {
+  const box = $(id), btns = [...box.querySelectorAll('button')];
+  let val = +btns[0].dataset.v;
+  const set = (v) => {
+    val = btns.some((b) => +b.dataset.v === +v) ? +v : +btns[0].dataset.v;
+    btns.forEach((b) => b.setAttribute('aria-checked', +b.dataset.v === val));
+    if (onSet) onSet(val);
+  };
+  btns.forEach((b) => (b.onclick = () => set(b.dataset.v)));
+  box.onkeydown = (e) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const i = (btns.findIndex((b) => +b.dataset.v === val) + d + btns.length) % btns.length;
+    set(btns[i].dataset.v); btns[i].focus();
+  };
+  return { get: () => val, set };
 }
-$('cpu').querySelectorAll('button').forEach((b) => (b.onclick = () => setCpu(b.dataset.v)));
-$('cpu').onkeydown = (e) => {
-  if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-    e.preventDefault(); setCpu(cpuMhz === 240 ? 160 : 240); $('cpu').querySelector(`[data-v="${cpuMhz}"]`).focus();
-  }
+let keyInt = 0;
+const vmHint = (v) => {
+  $('vm-hint').textContent = !v ? 'Giải mã mọi khung hình.'
+    : keyInt ? `Chỉ giải mã khung chính: hình đổi khoảng ${keyInt.toLocaleString('vi-VN')} giây một lần, CPU nhẹ hơn nhiều.`
+    : 'Chỉ giải mã khung chính: hình đổi theo nhịp khung chính của đầu thu, CPU nhẹ hơn nhiều.';
 };
+const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint);
 function fillTune() {
-  setCpu(cfg.cpu_mhz || 240);
+  cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
   if (![...$('sr').options].some((o) => o.value === res)) $('sr').add(new Option(res.replace('x', '×'), res));
   $('sr').value = res; $('sf').value = cfg.sub_fps; $('sk').value = cfg.sub_kbps;
 }
+// ---- automatic heat control: switch saves at once; the badge and the notes follow /api/status
+function fillHeat() {
+  const on = (cfg.heat_auto ?? 1) !== 0;
+  $('heat-auto').setAttribute('aria-checked', on);
+  $('heat-h').textContent = on ? 'Khi chip nóng từ 65°C, thiết bị tự giảm độ sáng, số khung hình và công suất Wi‑Fi, rồi trả lại khi nguội. Màn hình luôn bật.'
+    : 'Đang tắt: thiết bị luôn dùng đúng các cài đặt bên dưới, kể cả khi nóng.';
+}
+$('heat-auto').onclick = async () => {
+  const b = $('heat-auto'), v = (cfg.heat_auto ?? 1) !== 0 ? 0 : 1;
+  b.disabled = true;
+  try {
+    const r = await postJSON('/api/tune', { heat_auto: v });
+    if (!r.ok) throw new Error(await r.text());
+    cfg.heat_auto = v; fillHeat(); poll(); toast(v ? 'Đã bật tự động giảm nhiệt' : 'Đã tắt tự động giảm nhiệt');
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
+  b.disabled = false;
+};
+function fillEff(s) {
+  const e = s.eff, lv = s.heat_level || 0, bd = $('heat-badge');
+  show('heat-badge', !!s.heat_auto);
+  bd.className = 'badge ' + (lv >= 3 ? 'bad' : lv ? 'warn' : 'ok') + (s.heat_auto ? '' : ' hidden');
+  bd.textContent = lv ? `Đang giảm nhiệt mức ${lv}` : 'Nhiệt độ bình thường';
+  const note = (id, t) => { $(id).textContent = t || ''; show(id, !!t); };
+  const hot = !!e && lv > 0;
+  note('bl-eff', hot && e.bl_level < s.bl_level && `Đang giảm nhiệt: độ sáng tạm còn ${e.bl_level}%.`);
+  note('vf-eff', hot && e.view_fps !== s.view_fps && `Đang giảm nhiệt: tạm vẽ tối đa ${e.view_fps} khung/giây.`);
+  note('cpu-eff', hot && e.cpu_mhz < (s.cpu_mhz === 160 ? 160 : 240) && `Đang giảm nhiệt: xung CPU tạm tối đa ${e.cpu_mhz} MHz.`);
+  note('txp-eff', hot && e.wifi_txp < s.wifi_txp && `Đang giảm nhiệt: công suất phát tạm còn ${e.wifi_txp} dBm.`);
+  note('vm-eff', hot && e.view_mode === 1 && !s.view_mode && 'Đang giảm nhiệt: tạm chuyển sang Tiết kiệm.');
+  if (s.key_int !== keyInt) { keyInt = s.key_int || 0; vmHint(vmSeg.get()); }
+}
 $('bl').oninput = () => ($('bl-v').textContent = $('bl').value + '%');
 function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
-  return { bl_level: +$('bl').value, wifi_ps: ps, cpu_mhz: cpuMhz, view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
+  return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
 }
 async function saveTune() {
@@ -1218,6 +1299,14 @@ function drawChart() {
   }
   svg.append(svgEl('line', { class: 'thr', x1: L, x2: W - R, y1: y(70), y2: y(70) }));
   svg.append(svgEl('text', { class: 'thr-l', x: L + 6, y: y(70) - 6 }, 'Ngưỡng nóng 70°C'));
+  // background bands while the heat governor was active (level in column 6)
+  for (let i = 0; i < hist.length; i++) {
+    if (!hist[i][5]) continue;
+    let j = i; while (j + 1 < hist.length && hist[j + 1][5] === hist[i][5]) j++;
+    const x0 = x(hist[Math.max(0, i - 1)][0]), x1 = x(hist[j][0]);
+    svg.append(svgEl('rect', { class: 'lv' + (hist[i][5] >= 3 ? ' hot' : ''), x: x0, y: T, width: Math.max(2, x1 - x0), height: H - T - B }));
+    i = j;
+  }
   const pts = hist.map((h) => `${x(h[0]).toFixed(1)},${y(h[1]).toFixed(1)}`);
   svg.append(svgEl('path', { class: 'area', d: `M${x(t0)},${y(lo)}L${pts.join('L')}L${x(t1)},${y(lo)}Z` }));
   svg.append(svgEl('path', { class: 'line', d: 'M' + pts.join('L') }));
@@ -1238,7 +1327,7 @@ function drawChart() {
     const cx = x(best[0]);
     xh.setAttribute('x1', cx); xh.setAttribute('x2', cx); dot.setAttribute('cx', cx); dot.setAttribute('cy', y(best[1]));
     [xh, dot].forEach((e) => e.classList.remove('hidden'));
-    tip.innerHTML = `<b>${best[1].toFixed(1)}°C</b>${ago(best[0], t1)}<br>CPU ${best[2]}% · ${best[3]}%<br>RAM nội thấp nhất ${best[4]} KB`;
+    tip.innerHTML = `<b>${best[1].toFixed(1)}°C</b>${ago(best[0], t1)}<br>CPU ${best[2]}% · ${best[3]}%<br>RAM nội thấp nhất ${best[4]} KB${best[5] ? `<br>Giảm nhiệt mức ${best[5]}` : ''}`;
     tip.classList.remove('hidden');
     const tw = tip.offsetWidth;
     tip.style.left = Math.min(Math.max(0, cx + 12), W - tw) + 'px';
@@ -1247,18 +1336,18 @@ function drawChart() {
   box.onpointerdown = (e) => hover(e.clientX);
   box.onpointerleave = () => { [xh, dot, tip].forEach((e) => e.classList.add('hidden')); };
   box.setAttribute('aria-label', `Nhiệt độ chip trong ${ago(t0, t1).replace(' trước', '')}: thấp nhất ${Math.min(...temps).toFixed(1)}°C, cao nhất ${Math.max(...temps).toFixed(1)}°C, hiện tại ${last[1].toFixed(1)}°C`);
-  $('hist-sub').textContent = `Thấp nhất ${Math.min(...temps).toFixed(1)}°C, cao nhất ${Math.max(...temps).toFixed(1)}°C. Mỗi phút một điểm.`;
+  $('hist-sub').textContent = `Thấp nhất ${Math.min(...temps).toFixed(1)}°C, cao nhất ${Math.max(...temps).toFixed(1)}°C. Mỗi phút một điểm.${hist.some((h) => h[5]) ? ' Vùng tô nền là lúc thiết bị tự giảm nhiệt.' : ''}`;
 }
 function fillHistTable() {
   const tb = $('hist-tb'), now = hist.length ? hist[hist.length - 1][0] : 0;
   tb.replaceChildren(...hist.slice().reverse().map((h) => {
     const tr = document.createElement('tr');
-    [ago(h[0], now), h[1].toFixed(1) + '°C', h[2] + '%', h[3] + '%', h[4] + ' KB'].forEach((v, i) => {
-      const td = document.createElement('td'); td.textContent = v; if (i) td.className = 'r'; tr.append(td);
+    [ago(h[0], now), h[1].toFixed(1) + '°C', h[2] + '%', h[3] + '%', h[4] + ' KB', h[5] ? 'Mức ' + h[5] : '–'].forEach((v, i) => {
+      const td = document.createElement('td'); td.textContent = v; if (i && i < 5) td.className = 'r'; tr.append(td);
     });
     return tr;
   }));
-  if (!hist.length) tb.innerHTML = '<tr><td colspan="5" class="muted">Chưa có số liệu.</td></tr>';
+  if (!hist.length) tb.innerHTML = '<tr><td colspan="6" class="muted">Chưa có số liệu.</td></tr>';
 }
 function fillDiag(tasks) {
   const tb = $('diag-tb');
@@ -1280,7 +1369,8 @@ function fillDiag(tasks) {
 function fillRam(s) {
   const kv = $('diag-ram'); kv.replaceChildren();
   [['RAM nội trống', `${(s.heap_int / 1024).toFixed(0)} KB`], ['Thấp nhất từng xuống', `${(s.heap_int_min / 1024).toFixed(0)} KB`],
-   ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`], ['Xung CPU', `${s.cpu_mhz} MHz`]].forEach(([k, v]) => {
+   ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`], ['Xung CPU', s.eff ? `${s.eff.cpu_mhz} MHz${s.eff.cpu_auto ? ', hạ về 80 MHz lúc rảnh' : ''}` : `${s.cpu_mhz} MHz`],
+   ['Khoảng cách khung chính', s.key_int ? `${s.key_int.toLocaleString('vi-VN')} giây` : 'Chưa đo']].forEach(([k, v]) => {
     kv.append(Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v }));
   });
 }

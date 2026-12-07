@@ -142,6 +142,11 @@ hoặc mất luồng để không nhảy qua lại. Ngưỡng là hằng số đ
 **Cách kiểm tra**: chụp màn hình Playwright desktop + mobile bằng dữ liệu giả cho mức 0 và mức 2; đổi từng ô, giá
 trị gửi lên `/api/tune` đúng khoá.
 
+**Đã làm**: công tắc "Tự động giảm nhiệt" + nhãn mức (lưu ngay khi bấm); ô "Công suất phát Wi‑Fi", "Chế độ xem",
+lựa chọn "Tự động" cho xung CPU (lưu bằng nút "Áp dụng" sẵn có); dòng chú thích màu vàng dưới từng ô khi đang bị
+hạ; biểu đồ tô nền lúc giảm nhiệt, bảng số liệu thêm cột "Giảm nhiệt"; "Chẩn đoán" thêm khoảng cách khung chính.
+Đã chụp bằng máy chủ giả (mức 0 và mức 2, desktop + mobile + wide).
+
 ### 👤 Người làm — Build, nạp và đo
 
 **Việc làm**: `tools/build.sh`, nạp `tools/ota.sh`; chạy các mục "Cách kiểm tra" của giai đoạn 1–6; để chạy 24 giờ;
