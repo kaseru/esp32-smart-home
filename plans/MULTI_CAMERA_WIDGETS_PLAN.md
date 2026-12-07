@@ -165,6 +165,12 @@ danh sách widget / giá trị Tuya / trang đổi. Chụp màn hình thiết b�
 - Chụp màn hình Playwright desktop + mobile các trạng thái trên.
 - Thêm widget trên web → thanh nút trên thiết bị đổi ngay, không reboot.
 
+**Đã làm**: thẻ "Thiết bị Tuya" thay thẻ "Cửa cuốn" (rèm 3 nút, công tắc dạng switch, cảm biến số, cảm biến bật/tắt
+dạng nhãn; khoá khi mất kết nối; trạng thái chưa cài kết nối / chưa có widget). Cài đặt › "Tuya": giữ 4 ô kết nối,
+bỏ các ô cửa cuốn cũ, thêm danh sách widget (đưa lên/xuống, sửa, xoá có xác nhận) + hộp thoại thêm/sửa + nhập
+`devices.json` (chọn từng DP, đoán loại/hệ số/đơn vị). Mỗi thay đổi lưu ngay qua `/api/widgets`. Đã chụp bằng mock
+(desktop, mobile, wide, sáng/tối).
+
 ### 👤 Người làm — Build, nạp và thử trên thiết bị thật
 
 **Việc làm**: `tools/build.sh`, nạp OTA (`tools/ota.sh`) lên thiết bị đang có cấu hình cũ; thử các mục "Cách kiểm

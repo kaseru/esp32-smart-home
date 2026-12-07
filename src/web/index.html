@@ -43,7 +43,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
 /* ---- layout */
 main{padding:24px 32px 120px;display:grid;gap:24px}
-.row{display:grid;gap:16px;grid-template-columns:2fr 1fr}
+.row{display:grid;gap:16px;grid-template-columns:2fr 1fr;align-items:start}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);min-width:0}
 .card-h{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--border)}
 .card-h .t{min-width:0;flex:1}
@@ -91,7 +91,7 @@ main{padding:24px 32px 120px;display:grid;gap:24px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.lg{height:44px}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-.field{display:grid;gap:6px;min-width:0}
+.field{display:grid;gap:6px;min-width:0;align-content:start}
 .field label,.lbl{font-weight:500}
 .field .hint{color:var(--muted-fg);font-size:12px;line-height:16px}
 .field .err{color:var(--destructive);font-size:12px;line-height:16px}
@@ -145,13 +145,34 @@ input[type=file]{height:auto;padding:6px}
 .more>summary{cursor:pointer;color:var(--primary);font-weight:500;width:max-content}
 .more[open]>summary{margin-bottom:8px}
 
-/* ---- door */
-.door{display:grid;gap:16px}
-.door .state{display:flex;align-items:center;gap:12px;padding:12px;border-radius:8px;background:var(--muted)}
-.door .state svg{width:24px;height:24px;color:var(--muted-fg)}
-.door .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.door .btns .btn{flex-direction:column;gap:4px;height:64px}
-.door .btns .btn svg{width:20px;height:20px}
+/* ---- widgets (dashboard) */
+.wg{display:grid;gap:8px}
+.wi{display:grid;gap:10px;padding:12px;border-radius:8px;background:var(--muted)}
+.wi .hd{display:flex;align-items:center;gap:12px;min-width:0}
+.wi .hd .t{flex:1;min-width:0}
+.wi .hd .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wi .val{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wi .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.wi .btns .btn{gap:6px}
+/* ---- widget editor */
+.we{display:grid;gap:12px;min-width:0}
+.we>*{min-width:0}
+.we-h{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.we-h .t{flex:1;min-width:200px}
+.we-list{border:1px solid var(--border);border-radius:8px}
+.we-row{display:flex;align-items:center;gap:12px;padding:10px 8px 10px 14px;border-top:1px solid var(--border);min-width:0}
+.we-row:first-child{border-top:0}
+.we-row .t{flex:1;min-width:0}
+.we-row .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.we-row .acts{display:flex;gap:2px;flex:none}
+.btn.icon{width:36px;padding:0}
+.dlg-b{padding:4px 20px 0;display:grid;gap:16px;max-height:min(62vh,560px);overflow-y:auto}
+dialog.wide{width:min(92vw,560px)}
+.imp-dev{display:grid;gap:6px}
+.imp-dev+.imp-dev{border-top:1px solid var(--border);padding-top:12px}
+.chk{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
+.chk input{width:16px;height:16px;flex:none;accent-color:var(--primary)}
+.chk .muted{margin-left:auto;white-space:nowrap}
 
 /* ---- cameras */
 .cams{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
@@ -175,6 +196,7 @@ input[type=file]{height:auto;padding:6px}
 .switch[aria-checked=true] .tr{background:var(--primary)}
 .switch[aria-checked=true] .tr::after{transform:translateX(16px)}
 .switch:disabled{opacity:.5;cursor:not-allowed}
+.blank.sm{padding:24px 16px}
 .cam-opt{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;margin-bottom:16px;border-radius:8px;background:var(--muted)}
 .cam-opt .muted{flex:1;min-width:200px}
 .blank{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
@@ -278,6 +300,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
+  <symbol id="i-chev-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
 </svg>
@@ -346,16 +373,17 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </dl>
     </section>
 
-    <!-- door -->
-    <section class="card" aria-labelledby="h-door">
+    <!-- tuya widgets -->
+    <section class="card" aria-labelledby="h-wg">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-door"/></svg></div>
-        <div class="t"><h2 id="h-door">Cửa cuốn</h2><p class="muted small">Điều khiển qua Tuya LAN</p></div></div>
-      <div class="card-b door">
-        <div class="state"><svg class="i"><use href="#i-door"/></svg><div><p class="lbl" id="door-state">–</p><p class="muted small" id="door-sub"></p></div></div>
-        <div class="btns">
-          <button class="btn" type="button" data-door="open"><svg class="i"><use href="#i-up"/></svg>Mở</button>
-          <button class="btn" type="button" data-door="stop"><svg class="i"><use href="#i-stop"/></svg>Dừng</button>
-          <button class="btn" type="button" data-door="close"><svg class="i"><use href="#i-down"/></svg>Đóng</button>
+        <div class="t"><h2 id="h-wg">Thiết bị Tuya</h2><p class="muted small" id="wg-sub">Điều khiển qua Tuya LAN</p></div>
+        <span id="wg-badge" class="badge hidden"></span></div>
+      <div class="card-b">
+        <div id="wg" class="wg" aria-live="polite"></div>
+        <div id="wg-blank" class="blank sm hidden" role="status">
+          <div class="ring"><svg class="i"><use href="#i-door"/></svg></div>
+          <div><h3 id="wg-blank-t"></h3><p class="muted" id="wg-blank-d"></p></div>
+          <button class="btn primary" type="button" id="wg-blank-b"></button>
         </div>
       </div>
     </section>
@@ -484,7 +512,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 
       <details class="group" id="g-tuya">
         <summary><div class="ico"><svg class="i"><use href="#i-door"/></svg></div>
-          <div class="t"><h3>Cửa cuốn (Tuya LAN)</h3><p class="muted small">Gateway, công tắc, cảm biến cửa, giá trị lệnh</p></div>
+          <div class="t"><h3>Tuya</h3><p class="muted small">Kết nối gateway và danh sách widget</p></div>
           <span class="val" data-sum="tuya"></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
         <div class="body">
           <div class="grid4">
@@ -493,16 +521,17 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             <div class="field"><label for="tuya_id">Device ID</label><input id="tuya_id" name="tuya_id" autocapitalize="off" maxlength="31"></div>
             <div class="field"><label for="tuya_key">Local key</label><input id="tuya_key" name="tuya_key" type="password" data-secret autocomplete="new-password" maxlength="16"><p class="hint">Đúng 16 ký tự.</p></div>
           </div>
-          <div class="grid4">
-            <div class="field"><label for="tuya_cid">Zigbee cid công tắc</label><input id="tuya_cid" name="tuya_cid" autocapitalize="off" maxlength="23"><p class="hint">Để trống khi công tắc Wi‑Fi nối trực tiếp.</p></div>
-            <div class="field"><label for="tuya_door_cid">Zigbee cid cảm biến cửa</label><input id="tuya_door_cid" name="tuya_door_cid" autocapitalize="off" maxlength="23"><p class="hint">Không bắt buộc.</p></div>
-            <div class="field"><label for="tuya_dp">DP điều khiển</label><input id="tuya_dp" name="tuya_dp" type="number" min="1" max="255" inputmode="numeric"></div>
-          </div>
-          <div class="grid4">
-            <div class="field"><label for="tuya_open">Giá trị lệnh mở</label><input id="tuya_open" name="tuya_open" maxlength="11"></div>
-            <div class="field"><label for="tuya_stop">Giá trị lệnh dừng</label><input id="tuya_stop" name="tuya_stop" maxlength="11"></div>
-            <div class="field"><label for="tuya_close">Giá trị lệnh đóng</label><input id="tuya_close" name="tuya_close" maxlength="11"></div>
-          </div>
+          <p class="hint">Gateway Zigbee hoặc thiết bị Wi‑Fi nối trực tiếp. Đổi kết nối thì bấm Lưu ở thanh dưới, thiết bị khởi động lại.</p>
+          <section class="we" aria-labelledby="h-we">
+            <div class="we-h">
+              <div class="t"><h3 id="h-we">Widget</h3><p class="muted small">Thứ tự ở đây là thứ tự trên màn hình thiết bị. Thay đổi áp dụng ngay, không khởi động lại.</p></div>
+              <button id="we-import" class="btn" type="button"><svg class="i"><use href="#i-file"/></svg>Nhập devices.json</button>
+              <button id="we-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
+              <input id="we-file" type="file" accept=".json,application/json" class="hidden">
+            </div>
+            <div id="we-list" class="we-list"></div>
+            <div id="we-blank" class="blank sm hidden"><div><h3>Chưa có widget</h3><p class="muted">Thêm công tắc, rèm hoặc cảm biến để hiện trên màn hình thiết bị.</p></div></div>
+          </section>
         </div>
       </details>
 
@@ -558,6 +587,47 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <dialog id="dlg" aria-labelledby="dlg-t" aria-describedby="dlg-d">
   <div class="dh"><h2 id="dlg-t"></h2><p class="muted" id="dlg-d"></p></div>
   <div class="df"><button class="btn" type="button" value="no">Huỷ</button><button class="btn primary" type="button" value="yes" id="dlg-ok"></button></div>
+</dialog>
+<dialog id="wdlg" class="wide" aria-labelledby="wdlg-t">
+  <form id="wform" novalidate>
+    <div class="dh"><h2 id="wdlg-t">Thêm widget</h2></div>
+    <div class="dlg-b">
+      <div class="grid2">
+        <div class="field"><label for="w-name">Tên hiển thị</label><input id="w-name" maxlength="40" required placeholder="Đèn sân"></div>
+        <div class="field"><label for="w-kind">Loại</label><select id="w-kind">
+          <option value="switch">Công tắc bật/tắt</option><option value="shutter">Rèm / cửa cuốn</option>
+          <option value="sensor">Cảm biến số (nhiệt độ, độ ẩm…)</option><option value="contact">Cảm biến bật/tắt (cửa, chuyển động…)</option></select></div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="w-cid">Zigbee cid</label><input id="w-cid" maxlength="23" autocapitalize="off" spellcheck="false"><p class="hint">Để trống khi là thiết bị Wi‑Fi nối trực tiếp.</p></div>
+        <div class="field"><label for="w-dp">DP</label><input id="w-dp" type="number" min="1" max="255" inputmode="numeric"></div>
+      </div>
+      <div class="grid3" data-k="shutter">
+        <div class="field"><label for="w-open">Lệnh mở</label><input id="w-open" maxlength="11"></div>
+        <div class="field"><label for="w-stop">Lệnh dừng</label><input id="w-stop" maxlength="11"></div>
+        <div class="field"><label for="w-close">Lệnh đóng</label><input id="w-close" maxlength="11"></div>
+      </div>
+      <div class="grid2" data-k="sensor">
+        <div class="field"><label for="w-scale">Chia giá trị cho</label><select id="w-scale">
+          <option value="1">1 (giữ nguyên)</option><option value="10">10 (235 → 23,5)</option><option value="100">100</option><option value="1000">1000</option></select></div>
+        <div class="field"><label for="w-unit">Đơn vị</label><input id="w-unit" maxlength="8" placeholder="°C"></div>
+      </div>
+      <div class="grid2" data-k="contact">
+        <div class="field"><label for="w-on">Chữ khi bật</label><input id="w-on" maxlength="24" placeholder="Cửa đang mở"></div>
+        <div class="field"><label for="w-off">Chữ khi tắt</label><input id="w-off" maxlength="24" placeholder="Cửa đóng"></div>
+      </div>
+      <div data-k="sensor contact">
+        <button id="w-overlay" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Hiện nổi trên video</button>
+      </div>
+      <p class="err hidden" id="w-err" role="alert"></p>
+    </div>
+    <div class="df"><button class="btn" type="button" id="wdlg-no">Huỷ</button><button class="btn primary" type="submit" id="wdlg-ok">Lưu widget</button></div>
+  </form>
+</dialog>
+<dialog id="idlg" class="wide" aria-labelledby="idlg-t" aria-describedby="idlg-d">
+  <div class="dh"><h2 id="idlg-t">Chọn widget từ devices.json</h2><p class="muted" id="idlg-d"></p></div>
+  <div class="dlg-b" id="idlg-list"></div>
+  <div class="df"><button class="btn" type="button" id="idlg-no">Huỷ</button><button class="btn primary" type="button" id="idlg-ok" disabled>Thêm widget</button></div>
 </dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -630,7 +700,7 @@ async function startApp() {
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadCameras();
+  poll(); loadCameras(); loadWidgets();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }
 
@@ -668,21 +738,215 @@ async function poll() {
     $('bat-badge').title = bat.mv > 0 ? `Điện áp pin ${(bat.mv / 1000).toFixed(2)} V` : 'Pin';
   }
 
-  const door = !s.tuya_cfg ? ['Chưa cài công tắc', 'Nhập thông tin ở mục Cài đặt › Cửa cuốn'] : !s.tuya ? ['Mất kết nối công tắc', 'Đang thử kết nối lại'] :
-    s.door === 1 ? ['Cửa đang mở', ''] : s.door === 2 ? ['Cửa đang đóng', ''] : ['Đã kết nối', 'Không có cảm biến cửa'];
-  if (s.tuya && s.motor) door[1] = `Lệnh gần nhất: ${s.motor}`;
-  $('door-state').textContent = door[0]; $('door-sub').textContent = door[1];
-  document.querySelectorAll('[data-door]').forEach((b) => (b.disabled = !s.tuya));
+  renderWidgets(s);
 }
-document.querySelectorAll('[data-door]').forEach((b) => (b.onclick = async () => {
-  b.disabled = true;
+
+// ---------- widgets on the dashboard (values come with /api/status)
+const KIND = { shutter: 'Rèm / cửa cuốn', switch: 'Công tắc', sensor: 'Cảm biến số', contact: 'Cảm biến bật/tắt' };
+let wgSig = '', tuyaUp = false, wgAdd = false;
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function icon(id) { const n = 'http://www.w3.org/2000/svg', g = document.createElementNS(n, 'svg'), u = document.createElementNS(n, 'use'); g.setAttribute('class', 'i'); u.setAttribute('href', '#' + id); g.append(u); return g; }
+async function widgetCmd(i, a, btn, okMsg) {
+  btn.disabled = true;
   try {
-    const t = await (await api('/api/door', { method: 'POST', body: b.dataset.door })).text();
-    const name = { open: 'mở', stop: 'dừng', close: 'đóng' }[b.dataset.door];
-    t.startsWith('sent') ? toast(`Đã gửi lệnh ${name} cửa`) : toast('Chưa kết nối công tắc cửa', true);
+    const r = await postJSON('/api/widget', { i, a }), t = await r.text();
+    r.ok ? toast(okMsg) : toast(t, true);
   } catch (e) { if (e.message !== 'login') toast('Không gửi được lệnh, thử lại.', true); }
-  b.disabled = false;
-}));
+  btn.disabled = !tuyaUp;
+}
+function widgetItem(w, i) {
+  const it = el('div', 'wi'), hd = el('div', 'hd'), t = el('div', 't');
+  t.append(el('p', 'lbl', w.name), el('p', 'muted small', KIND[w.kind]));
+  hd.append(t); it.append(hd);
+  if (w.kind === 'sensor') hd.append(el('span', 'val', ''));
+  if (w.kind === 'contact') hd.append(el('span', 'badge', ''));
+  if (w.kind === 'switch') {
+    const sw = el('button', 'switch'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', w.name);
+    sw.append(el('span', 'tr'));
+    sw.onclick = () => widgetCmd(i, sw.getAttribute('aria-checked') === 'true' ? 'off' : 'on', sw, `Đã gửi lệnh cho ${w.name}`);
+    hd.append(sw);
+  }
+  if (w.kind === 'shutter') {
+    const b = el('div', 'btns');
+    [['open', 'i-up', 'Mở'], ['stop', 'i-stop', 'Dừng'], ['close', 'i-down', 'Đóng']].forEach(([a, ic, l]) => {
+      const x = el('button', 'btn'); x.type = 'button'; x.append(icon(ic), l);
+      x.onclick = () => widgetCmd(i, a, x, `Đã gửi lệnh ${l.toLowerCase()} ${w.name}`);
+      b.append(x);
+    });
+    it.append(b);
+  }
+  return it;
+}
+function renderWidgets(s) {
+  tuyaUp = !!s.tuya;
+  const list = s.widgets || [], box = $('wg');
+  const blank = !s.tuya_cfg ? ['Chưa cài kết nối Tuya', 'Nhập IP, Device ID và local key của gateway ở mục Cài đặt › Tuya.', 'Cài kết nối']
+    : !list.length ? ['Chưa có widget', 'Thêm công tắc, rèm hoặc cảm biến để điều khiển ở đây và trên thiết bị.', 'Thêm widget'] : null;
+  show('wg-blank', !!blank); show('wg', !blank);
+  const b = $('wg-badge');
+  show('wg-badge', !!s.tuya_cfg);
+  b.className = 'badge ' + (s.tuya ? 'ok' : 'bad'); b.textContent = s.tuya ? 'Đã kết nối' : 'Mất kết nối';
+  $('wg-sub').textContent = s.tuya_cfg && !s.tuya ? 'Đang thử kết nối lại gateway…' : 'Điều khiển qua Tuya LAN';
+  if (blank) { [$('wg-blank-t').textContent, $('wg-blank-d').textContent, $('wg-blank-b').textContent] = blank; wgAdd = !!s.tuya_cfg; wgSig = ''; return; }
+  const sig = list.map((w) => w.kind + ':' + w.name).join('|');
+  if (sig !== wgSig) { wgSig = sig; box.replaceChildren(...list.map(widgetItem)); }
+  list.forEach((w, i) => {
+    const it = box.children[i];
+    if (w.kind === 'sensor') it.querySelector('.val').textContent = w.text;
+    if (w.kind === 'contact') { const bd = it.querySelector('.badge'); bd.textContent = w.text; bd.className = 'badge ' + (w.on ? 'warn' : w.on === false ? 'ok' : ''); }
+    if (w.kind === 'shutter') it.querySelector('.muted').textContent = w.text === '–' ? KIND.shutter : w.text;
+    if (w.kind === 'switch') { const sw = it.querySelector('.switch'); sw.setAttribute('aria-checked', w.on === true); it.querySelector('.muted').textContent = w.text === '–' ? 'Chưa có trạng thái' : w.text; }
+    it.querySelectorAll('button').forEach((x) => (x.disabled = !s.tuya));
+  });
+}
+
+// ---------- widget editor (Cài đặt › Tuya): every change is saved to the device right away
+let wl = [];
+const MAXW = 12;
+async function loadWidgets() {
+  try { const r = await api('/api/widgets'); if (!r.ok) throw new Error(await r.text()); wl = await r.json(); }
+  catch (e) { if (e.message !== 'login') toast('Không tải được danh sách widget.', true); }
+  renderEditor();
+}
+function wDesc(w) {
+  const at = `${w.cid ? 'cid ' + w.cid : 'thiết bị Wi‑Fi'} · DP ${w.dp}`;
+  return `${KIND[w.kind]} · ${at}${w.overlay ? ' · hiện nổi' : ''}`;
+}
+function renderEditor() {
+  const box = $('we-list');
+  show('we-blank', !wl.length); show('we-list', !!wl.length);
+  $('we-add').disabled = $('we-import').disabled = wl.length >= MAXW;
+  box.replaceChildren(...wl.map((w, i) => {
+    const row = el('div', 'we-row'), t = el('div', 't'), acts = el('div', 'acts');
+    t.append(el('p', 'lbl', w.name), el('p', 'muted small', wDesc(w)));
+    const ib = (ic, label, fn, dis) => { const b = el('button', 'btn ghost icon'); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.append(icon(ic)); b.disabled = !!dis; b.onclick = fn; return b; };
+    const up = ib('i-chev-up', 'Đưa lên', () => saveWidgets(move(i, -1), 'Đã đổi thứ tự'), i === 0);
+    const dn = ib('i-chev', 'Đưa xuống', () => saveWidgets(move(i, 1), 'Đã đổi thứ tự'), i === wl.length - 1);
+    acts.append(up, dn, ib('i-edit', `Sửa ${w.name}`, () => editWidget(i)), ib('i-trash', `Xoá ${w.name}`, () => delWidget(i)));
+    row.append(t, acts);
+    return row;
+  }));
+  if (cfg) summaries();
+}
+function move(i, d) { const a = wl.slice(); [a[i], a[i + d]] = [a[i + d], a[i]]; return a; }
+async function saveWidgets(list, okMsg) {
+  const btns = [...document.querySelectorAll('#we-list button, #we-add, #we-import')];
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    const r = await postJSON('/api/widgets', list);
+    if (!r.ok) throw new Error(await r.text());
+    wl = await r.json(); toast(okMsg); renderEditor(); poll();
+    return true;
+  } catch (e) {
+    if (e.message !== 'login') toast(e.message || 'Không lưu được widget, thử lại.', true);
+    renderEditor(); return false;
+  }
+}
+async function delWidget(i) {
+  if (!(await confirmDlg(`Xoá widget "${wl[i].name}"?`, 'Widget biến mất khỏi màn hình thiết bị và trang này. Thiết bị Tuya không bị ảnh hưởng.', 'Xoá widget'))) return;
+  saveWidgets(wl.filter((_, k) => k !== i), 'Đã xoá widget');
+}
+let wEdit = -1;
+function setKindFields() {
+  const k = $('w-kind').value;
+  $('wform').querySelectorAll('[data-k]').forEach((x) => x.classList.toggle('hidden', !x.dataset.k.split(' ').includes(k)));
+}
+$('w-kind').onchange = setKindFields;
+$('w-overlay').onclick = () => $('w-overlay').setAttribute('aria-checked', $('w-overlay').getAttribute('aria-checked') !== 'true');
+function editWidget(i) {
+  wEdit = i;
+  const w = i >= 0 ? wl[i] : { name: '', kind: 'switch', cid: '', dp: 1, open: 'open', stop: 'stop', close: 'close', scale: 1, unit: '', on_text: '', off_text: '', overlay: false };
+  $('wdlg-t').textContent = i >= 0 ? 'Sửa widget' : 'Thêm widget';
+  $('w-name').value = w.name; $('w-kind').value = w.kind; $('w-cid').value = w.cid; $('w-dp').value = w.dp;
+  $('w-open').value = w.open || 'open'; $('w-stop').value = w.stop || 'stop'; $('w-close').value = w.close || 'close';
+  $('w-scale').value = String([1, 10, 100, 1000].includes(w.scale) ? w.scale : 1); $('w-unit').value = w.unit || '';
+  $('w-on').value = w.on_text || ''; $('w-off').value = w.off_text || '';
+  $('w-overlay').setAttribute('aria-checked', !!w.overlay);
+  $('w-name').removeAttribute('aria-invalid'); show('w-err', false);
+  setKindFields(); $('wdlg').showModal(); $('w-name').focus();
+}
+$('we-add').onclick = () => editWidget(-1);
+$('wg-blank-b').onclick = () => {
+  const g = $('g-tuya'); g.open = true; g.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  wgAdd ? editWidget(-1) : setTimeout(() => $('tuya_ip').focus(), 300);
+};
+$('wdlg-no').onclick = () => $('wdlg').close();
+$('wform').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('w-name').value.trim(), dp = +$('w-dp').value;
+  const bad = !name ? 'Nhập tên hiển thị.' : !(dp >= 1 && dp <= 255) ? 'DP là số từ 1 đến 255.' : '';
+  $('w-name').setAttribute('aria-invalid', !name);
+  $('w-err').textContent = bad; show('w-err', !!bad);
+  if (bad) return;
+  const w = { name, kind: $('w-kind').value, cid: $('w-cid').value.trim(), dp, open: $('w-open').value.trim(), stop: $('w-stop').value.trim(),
+    close: $('w-close').value.trim(), scale: +$('w-scale').value, unit: $('w-unit').value.trim(), on_text: $('w-on').value.trim(),
+    off_text: $('w-off').value.trim(), overlay: $('w-overlay').getAttribute('aria-checked') === 'true' };
+  const list = wl.slice(); wEdit >= 0 ? (list[wEdit] = w) : list.push(w);
+  const ok = $('wdlg-ok'); ok.disabled = true; ok.textContent = 'Đang lưu…';
+  if (await saveWidgets(list, wEdit >= 0 ? 'Đã lưu widget' : 'Đã thêm widget')) $('wdlg').close();
+  ok.disabled = false; ok.textContent = 'Lưu widget';
+};
+
+// devices.json from `python -m tinytuya wizard`: sub-devices of the gateway (node_id) + the device itself
+const CODE = { temp_current: 'nhiệt độ', va_temperature: 'nhiệt độ', humidity_value: 'độ ẩm', va_humidity: 'độ ẩm',
+  battery_percentage: 'pin', doorcontact_state: 'cửa', pir: 'chuyển động', presence_state: 'có người', control: 'rèm', switch_1: 'công tắc 1',
+  switch_2: 'công tắc 2', switch_3: 'công tắc 3', switch_led: 'đèn', bright_value: 'độ sáng', illuminance_value: 'ánh sáng' };
+function guess(dev, dp, m) {
+  const code = (m.code || '').toLowerCase(), v = typeof m.values === 'string' ? (() => { try { return JSON.parse(m.values); } catch (e) { return {}; } })() : (m.values || {});
+  const base = { cid: dev.cid, dp: +dp, code, open: 'open', stop: 'stop', close: 'close', scale: 1, unit: '', on_text: '', off_text: '', overlay: false };
+  if (m.type === 'Boolean') {
+    if (/contact|pir|presence|motion|water|smoke|gas/.test(code)) return { ...base, kind: 'contact', on_text: code.includes('contact') ? 'Cửa đang mở' : 'Có', off_text: code.includes('contact') ? 'Cửa đóng' : 'Không', overlay: true };
+    return { ...base, kind: 'switch' };
+  }
+  if (m.type === 'Integer' || m.type === 'Value') {
+    const unit = (v.unit || '').replace('℃', '°C').replace('℉', '°F');
+    return { ...base, kind: 'sensor', scale: Math.pow(10, Math.min(3, Math.max(0, +v.scale || 0))), unit, overlay: /temp|humid/.test(code) };
+  }
+  if (m.type === 'Enum' && Array.isArray(v.range) && v.range.includes('open') && v.range.includes('close')) {
+    return { ...base, kind: 'shutter', stop: v.range.includes('stop') ? 'stop' : v.range.includes('pause') ? 'pause' : 'stop' };
+  }
+  return null;
+}
+let cands = [];
+$('we-import').onclick = () => { $('we-file').value = ''; $('we-file').click(); };
+$('we-file').onchange = async () => {
+  const f = $('we-file').files[0]; if (!f) return;
+  let devs;
+  try { devs = JSON.parse(await f.text()); if (!Array.isArray(devs)) throw new Error(); }
+  catch (e) { return toast('Tệp không đúng định dạng devices.json của tinytuya.', true); }
+  const list = $('idlg-list'); cands = [];
+  const groups = [];
+  let skipped = 0;
+  devs.forEach((d) => {
+    const isSub = !!(d.node_id && (d.sub || d.parent));
+    if (!isSub && d.id !== cfg.tuya_id) { skipped++; return; }
+    const dev = { name: d.name || d.id, cid: isSub ? d.node_id : '' };
+    const items = Object.entries(d.mapping || {}).map(([dp, m]) => guess(dev, dp, m)).filter(Boolean);
+    if (!items.length) return;
+    const g = el('div', 'imp-dev'); g.append(el('p', 'lbl', dev.name), el('p', 'muted small', dev.cid ? `cid ${dev.cid}` : 'Thiết bị Wi‑Fi đang kết nối'));
+    items.forEach((w) => {
+      w.name = items.length > 1 ? `${dev.name} – ${CODE[w.code] || w.code}` : dev.name;
+      const idx = cands.push(w) - 1, lab = el('label', 'chk'), cb = el('input');
+      cb.type = 'checkbox'; cb.dataset.i = idx;
+      cb.onchange = () => { const n = list.querySelectorAll('input:checked').length; $('idlg-ok').disabled = !n || wl.length + n > MAXW; $('idlg-ok').textContent = n ? `Thêm ${n} widget` : 'Thêm widget'; };
+      lab.append(cb, el('span', '', `DP ${w.dp} · ${CODE[w.code] || w.code}`), el('span', 'muted small', KIND[w.kind]));
+      g.append(lab);
+    });
+    groups.push(g);
+  });
+  if (!groups.length) groups.push(el('p', 'muted', 'Không thấy thiết bị nào thuộc gateway đang cài. Kiểm tra Device ID ở trên trùng với gateway trong tệp.'));
+  list.replaceChildren(...groups);
+  $('idlg-d').textContent = `Chọn DP muốn hiện thành widget (còn trống ${MAXW - wl.length} chỗ).` + (skipped ? ` Bỏ qua ${skipped} thiết bị không thuộc gateway này.` : '');
+  $('idlg-ok').disabled = true; $('idlg-ok').textContent = 'Thêm widget';
+  $('idlg').showModal();
+};
+$('idlg-no').onclick = () => $('idlg').close();
+$('idlg-ok').onclick = async () => {
+  const add = [...$('idlg-list').querySelectorAll('input:checked')].map((c) => { const { code, ...w } = cands[+c.dataset.i]; return w; });
+  const b = $('idlg-ok'); b.disabled = true; b.textContent = 'Đang lưu…';
+  if (await saveWidgets(wl.concat(add), `Đã thêm ${add.length} widget`)) $('idlg').close();
+  b.disabled = false; b.textContent = `Thêm ${add.length} widget`;
+};
 
 // ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
 let cams = [], camRun = 0;
@@ -805,7 +1069,7 @@ function summaries() {
   const set = (k, ...els) => { const s = form.querySelector(`[data-sum=${k}]`); s.replaceChildren(...els); };
   set('wifi', cfg.wifi_ssid ? chip(cfg.wifi_ssid) : badge('Chưa cài', 'warn'));
   set('nvr', ...(cfg.nvr_host ? [chip(`${cfg.nvr_host}:${cfg.nvr_port}`), chip(`Kênh ${cfg.nvr_channel} · ${cfg.nvr_subtype ? 'phụ' : 'chính'}`)] : [badge('Chưa cài', 'warn')]));
-  set('tuya', cfg.tuya_ip ? chip(cfg.tuya_ip) : badge('Chưa cài', ''));
+  set('tuya', ...(cfg.tuya_ip ? [chip(cfg.tuya_ip), chip(`${wl.length} widget`)] : [badge('Chưa cài', '')]));
   set('admin', chip(cfg.admin_user || 'admin'), cfg.admin_pass === '***' ? badge('Đã đặt mật khẩu', 'ok') : badge('Chưa có mật khẩu', 'warn'));
   set('fw');
   show('warn-pass', cfg.admin_pass !== '***');

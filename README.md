@@ -14,8 +14,9 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   trên trái video.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
-- **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, điều khiển
-  cửa cuốn, tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro
+- **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
+  (bấm widget), thẻ "Camera" (ảnh từng kênh, chọn kênh hiển thị), Cài đặt › Tuya (thêm / sửa / xoá / đổi thứ tự widget,
+  nhập `devices.json` của `python -m tinytuya wizard`), tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro
   nhúng trong firmware nên trang vẫn đúng font khi thiết bị đang phát Wi-Fi cài đặt (không có internet).
 - **Tài khoản quản trị**: tên đăng nhập (mặc định `admin`) + mật khẩu. Khi đã đặt mật khẩu, trang yêu cầu
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
