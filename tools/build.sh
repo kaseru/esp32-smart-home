@@ -7,7 +7,7 @@ cd "$(dirname $0)/.."
 cargo build --release "$@"
 T=target/xtensa-esp32s3-espidf/release
 mkdir -p build
-esptool.py --chip esp32s3 elf2image --flash_mode qio --flash_freq 80m --flash_size 16MB \
+esptool.py --chip esp32s3 elf2image --flash_mode dio --flash_freq 80m --flash_size 16MB \
   --elf-sha256-offset 0xb0 -o build/nvr-panel.bin $T/nvr-panel >/dev/null
 cp $T/bootloader.bin build/
 python $IDF_PATH/components/partition_table/gen_esp32part.py -q partitions.csv build/partition-table.bin
