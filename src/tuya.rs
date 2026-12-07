@@ -72,12 +72,13 @@ fn store(cid: &str, dps: &Map<String, Value>) {
     let mut all = DPS.lock().unwrap();
     let mut changed = false;
     for (dp, v) in dps {
-        match all.iter_mut().find(|(c, d, _)| c == cid && d == dp) {
-            Some(e) if e.2 != *v => {
-                e.2 = v.clone();
-                changed = true;
+        match all.iter().position(|(c, d, _)| c == cid && d == dp) {
+            Some(k) => {
+                if all[k].2 != *v {
+                    all[k].2 = v.clone();
+                    changed = true;
+                }
             }
-            Some(_) => {}
             None if all.len() < MAX_DPS => {
                 all.push((cid.to_string(), dp.clone(), v.clone()));
                 changed = true;

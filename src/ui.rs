@@ -190,10 +190,16 @@ fn pages(list: &[Widget]) -> Vec<Page> {
     for (i, w) in list.iter().enumerate() {
         match w.kind {
             Kind::Shutter => out.push(Page::Shutter(i)),
-            Kind::Switch => match out.last_mut() {
-                Some(Page::Switches(v)) if v.len() < 3 => v.push(i),
-                _ => out.push(Page::Switches(vec![i])),
-            },
+            Kind::Switch => {
+                let room = matches!(out.last(), Some(Page::Switches(v)) if v.len() < 3);
+                if room {
+                    if let Some(Page::Switches(v)) = out.last_mut() {
+                        v.push(i);
+                    }
+                } else {
+                    out.push(Page::Switches(vec![i]));
+                }
+            }
             _ => {}
         }
     }
