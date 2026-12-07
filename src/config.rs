@@ -273,6 +273,25 @@ pub fn save() -> bool {
     }
 }
 
+/// Extra string stored next to the config in the "app" namespace (e.g. the widget list).
+pub fn load_str(key: &str) -> Option<String> {
+    let h = open(NVS.get()?, false).ok()?;
+    let len = h.str_len(key).ok()??;
+    let mut buf = vec![0u8; len + 1];
+    h.get_str(key, &mut buf).ok()?.map(str::to_string)
+}
+
+pub fn save_str(key: &str, value: &str) -> bool {
+    let Some(nvs) = NVS.get() else { return false };
+    match open(nvs, true).and_then(|h| Ok(h.set_str(key, value)?)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("save {key} failed: {e}");
+            false
+        }
+    }
+}
+
 /// Apply a JSON object to the live config and persist it. Returns (keys applied, saved ok).
 pub fn apply_and_save(j: &Value) -> (usize, bool) {
     let n = update(|c| c.apply_json(j));

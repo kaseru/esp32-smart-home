@@ -12,7 +12,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya};
+use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya, widgets};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -446,6 +446,24 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             send(req, 200, "text/plain; charset=utf-8", format!("Đang chuyển sang kênh {ch}").as_bytes())
         } else {
             send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes())
+        }
+    })?;
+
+    // Widget list: GET = current list, POST = replace the whole list (applied live, no reboot).
+    s.fn_handler("/api/widgets", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", widgets::to_json(&widgets::get()).to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/widgets", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 6144)? else {
+            return send(req, 400, "text/plain; charset=utf-8", "Danh sách quá lớn".as_bytes());
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match widgets::parse(&j).and_then(widgets::set) {
+            Ok(()) => send(req, 200, "application/json", widgets::to_json(&widgets::get()).to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 

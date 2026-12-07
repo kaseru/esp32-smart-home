@@ -18,6 +18,7 @@ mod tune;
 mod tuya;
 mod ui;
 mod web;
+mod widgets;
 
 use std::ffi::CStr;
 use std::time::{Duration, Instant};
@@ -93,6 +94,7 @@ fn main() -> anyhow::Result<()> {
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
     config::load(nvs);
+    widgets::load();
     tune::apply(&config::get(), false);
 
     let bq = buttons::start();

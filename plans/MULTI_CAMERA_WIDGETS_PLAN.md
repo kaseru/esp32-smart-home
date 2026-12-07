@@ -91,6 +91,10 @@ nút "Tải lại ảnh"); đủ trạng thái đang tải / chưa cài đầu t
   vẫn mở/dừng/đóng được như trước.
 - `POST` danh sách mới rồi reboot: danh sách còn nguyên.
 
+**Đã làm**: `src/widgets.rs` (4 loại shutter/switch/sensor/contact, tối đa 12, lưu NVS khoá `widgets`, chưa có thì
+dựng từ cấu hình cửa cuốn + cảm biến cửa cũ, không ghi đè NVS); `GET|POST /api/widgets` áp dụng ngay. Phần nhập
+`devices.json` làm ở trình duyệt (giai đoạn 7), không cần API riêng.
+
 ### Giai đoạn 4 — Tuya nhiều thiết bị con trên cùng gateway
 
 **Việc làm**
