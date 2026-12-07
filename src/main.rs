@@ -1,6 +1,9 @@
 //! NVR Panel: live view of a Dahua NVR channel on a 1.54" ST7789 + roller-shutter control over
 //! Tuya LAN, for the zhengchen-1.54tft-wifi (ESP32-S3) board.
 
+// the /api/status object in web.rs is a long json! literal
+#![recursion_limit = "256"]
+
 mod battery;
 mod board;
 mod buttons;
@@ -105,7 +108,7 @@ fn main() -> anyhow::Result<()> {
     tuya::start();
     sysmon::start();
     battery::start();
-    tune::apply_wifi();
+    tune::wifi_started();
     let _sntp = EspSntp::new_default()?;
 
     let mut down = [false; BTN_COUNT];

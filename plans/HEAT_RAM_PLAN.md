@@ -125,6 +125,11 @@ và dòng "Chẩn đoán" trên web làm ở giai đoạn 7.
 màn hình không tắt ở mọi mức; tắt công tắc thì độ sáng, fps, công suất phát về đúng cài đặt; khởi động lại vẫn nhớ
 công tắc.
 
+**Đã làm**: bộ điều khiển trong `src/tune.rs`, chạy theo mẫu nhiệt 1 giây của `src/sysmon.rs` (không thêm vòng chờ).
+Khoá cấu hình `heat_auto` (mặc định 1). `/api/status` có `heat_auto`, `heat_level` và `eff` (giá trị đang áp dụng);
+lịch sử trong `/api/diag` có thêm mức ở cột thứ 6. Giữ công suất phát ở mức người dùng 10 phút sau khi sóng yếu
+hoặc mất luồng để không nhảy qua lại. Ngưỡng là hằng số đầu file `src/tune.rs`.
+
 ### Giai đoạn 7 — Trang web
 
 **Việc làm**: trong nhóm tối ưu nhiệt độ của `src/web/index.html`:

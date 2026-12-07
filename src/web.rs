@@ -34,7 +34,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 11] = ["bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 12] = ["heat_auto", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -130,6 +130,7 @@ fn status_json() -> String {
     let m = sysmon::get();
     let c = config::get();
     let b = battery::get();
+    let (heat_auto, eff) = tune::in_force();
     let bat = b.present.then(|| json!({ "level": b.level, "mv": b.mv, "charging": b.charging }));
     json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -153,6 +154,11 @@ fn status_json() -> String {
         "view_fps": c.view_fps,
         "cpu_mhz": c.cpu_mhz,
         "view_mode": c.view_mode,
+        // heat governor: on?, level 0..3, and the values in force right now (<= the saved settings)
+        "heat_auto": heat_auto,
+        "heat_level": tune::level(),
+        "eff": json!({ "bl_level": eff.bl, "view_fps": eff.view_fps, "cpu_mhz": eff.cpu_max, "cpu_auto": eff.cpu_auto,
+                       "wifi_txp": eff.txp, "view_mode": eff.eco as u8 }),
         // seconds between key frames from the NVR (0 = unknown) = picture rate of the eco view mode
         "key_int": (cam::key_interval() * 10.0).round() / 10.0,
         "wifi_txp": c.wifi_txp,
@@ -307,7 +313,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             .collect();
         let hist: Vec<_> = sysmon::history()
             .iter()
-            .map(|h| json!([h.t, if h.temp.is_nan() { -1.0 } else { (h.temp * 10.0).round() / 10.0 }, h.cpu[0], h.cpu[1], h.ram_min_kb]))
+            .map(|h| json!([h.t, if h.temp.is_nan() { -1.0 } else { (h.temp * 10.0).round() / 10.0 }, h.cpu[0], h.cpu[1], h.ram_min_kb, h.level]))
             .collect();
         let body = json!({ "tasks": tasks, "history": hist }).to_string();
         send(req, 200, "application/json", body.as_bytes())

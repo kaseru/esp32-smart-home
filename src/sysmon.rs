@@ -47,6 +47,8 @@ pub struct Sample {
     pub temp: f32,
     pub cpu: [u8; 2],
     pub ram_min_kb: u16,
+    /// Heat level chosen by the governor (tune.rs), 0..=3.
+    pub level: u8,
 }
 
 const HISTORY: usize = 120;
@@ -148,6 +150,7 @@ fn task() {
             }
         }
         *MON.lock().unwrap() = m;
+        crate::tune::on_temp(m.temp_c); // heat governor runs on this same 1 s sample
 
         tick += 1;
         if tick % 5 == 0 {
@@ -182,11 +185,13 @@ fn task() {
                 temp: m.temp_c,
                 cpu: [m.cpu[0] as u8, m.cpu[1] as u8],
                 ram_min_kb: (m.ram_min / 1024) as u16,
+                level: crate::tune::level(),
             });
         }
     }
 }
 
 pub fn start() {
-    crate::spawn_psram(c"sysmon", 4096, 2, Some(0), task);
+    // 6 KB (PSRAM): the heat governor in tune.rs runs on this task and logs level changes
+    crate::spawn_psram(c"sysmon", 6144, 2, Some(0), task);
 }
