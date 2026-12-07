@@ -99,7 +99,11 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
 
 /// Value of the first header `name` (case-insensitive) in a response head.
 fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
-    headers(head, name).next()
+    head.split("\r\n")
+        .skip(1)
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
 }
 
 fn headers<'h>(head: &'h str, name: &'h str) -> impl Iterator<Item = &'h str> + 'h {

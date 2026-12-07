@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
-use embedded_svc::http::{Headers, Query as _};
+use embedded_svc::http::Headers;
 use esp_idf_svc::http::Method;
 use esp_idf_svc::io::{Read, Write};
 use esp_idf_svc::ota::EspOta;
