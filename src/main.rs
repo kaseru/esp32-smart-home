@@ -1,6 +1,7 @@
 //! NVR Panel: live view of a Dahua NVR channel on a 1.54" ST7789 + roller-shutter control over
 //! Tuya LAN, for the zhengchen-1.54tft-wifi (ESP32-S3) board.
 
+mod battery;
 mod board;
 mod buttons;
 mod cam;
@@ -101,6 +102,7 @@ fn main() -> anyhow::Result<()> {
     cam::start();
     tuya::start();
     sysmon::start();
+    battery::start();
     tune::apply_wifi_ps();
     let _sntp = EspSntp::new_default()?;
 

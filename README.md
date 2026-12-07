@@ -25,6 +25,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   (mặc định 60%), tiết kiệm điện Wi-Fi (mặc định *nhẹ*), giới hạn fps hiển thị (mặc định 12),
   và đọc/ghi cấu hình **luồng phụ** trên đầu thu Dahua (`configManager.cgi`: độ phân giải, fps,
   bitrate, H.264 Baseline; mặc định 352×288, 10 fps, 384 kbps). Không bao giờ ghi lên luồng chính.
+- **Pin** (khi có lắp pin Li-ion): đo điện áp qua GPIO8 (ADC1 kênh 7, cầu chia 1:2), quy ra % theo bảng của
+  firmware gốc, trung bình 20 s. Hiện biểu tượng + % ở màn hình trạng thái, dòng "Pin" trong bảng thông số,
+  nhãn "Pin yếu" trên video khi ≤ 20% (không sạc), huy hiệu pin trên trang web; `GET /api/status` có
+  `"battery": {"level", "mv", "charging"}` hoặc `null` nếu không có pin. Lúc đang sạc % đọc hơi cao.
 - **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `reboot`.
 - OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
 
@@ -52,6 +56,7 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/tuya.rs` | Tuya LAN 3.3 |
 | `src/console.rs` | console UART |
 | `src/sysmon.rs` | CPU / RAM / nhiệt độ |
+| `src/battery.rs` | đo pin (ADC GPIO8) + trạng thái sạc |
 | `src/tune.rs` | độ sáng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
 | `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu |
 

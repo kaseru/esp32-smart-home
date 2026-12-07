@@ -4,15 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::sys::gpio_get_level;
-
 use crate::board::*;
 use crate::buttons::BTN_COUNT;
 use crate::cam::{self, CamState, CAM_VIEW_H};
 use crate::font::{FONT_16, FONT_22};
 use crate::gfx::*;
 use crate::tuya::{self, Door};
-use crate::{config, lcd, net, sysmon, web};
+use crate::{battery, config, lcd, net, sysmon, web};
 
 struct Toast {
     msg: String,
@@ -30,7 +28,7 @@ pub fn toggle_stats() {
 
 fn draw_stats(c: &mut Canvas) {
     let m = sysmon::get();
-    let lines = [
+    let mut lines = vec![
         format!("CPU {}% · {}%", m.cpu[0], m.cpu[1]),
         format!("RAM {}K/{}K", m.ram_free >> 10, m.ram_total >> 10),
         format!("PSRAM {:.1}M trống", m.psram_free as f32 / 1_048_576.0),
@@ -38,14 +36,22 @@ fn draw_stats(c: &mut Canvas) {
         format!("Wi-Fi {} dBm", net::rssi()),
         format!("Video {:.1} fps", cam::fps()),
     ];
+    let b = battery::get();
+    if b.present {
+        lines.push(match b.mv {
+            mv if mv > 0 => format!("Pin {}% · {:.2} V", b.level, mv as f32 / 1000.0),
+            _ => format!("Pin {}%", b.level),
+        });
+    }
     let w = lines.iter().map(|l| FONT_16.text_width(l)).max().unwrap_or(0) + 16;
-    let (x, y, h) = (LCD_W - w - 6, 6, 6 * 19 + 10);
+    let (x, y, h) = (LCD_W - w - 6, 6, lines.len() as i32 * 19 + 10);
     c.round_rect(x, y, w, h, 8, BG);
     for (i, l) in lines.iter().enumerate() {
         let col = match i {
             0 if m.cpu[0] > 90 || m.cpu[1] > 90 => AMBER,
             1 if m.ram_free < 20 * 1024 => RED,
             3 if !m.temp_c.is_nan() && m.temp_c > 70.0 => RED,
+            6 if !b.charging && b.level <= battery::LOW_LEVEL => RED,
             _ => WHITE,
         };
         c.text(&FONT_16, x + 8, y + 5 + i as i32 * 19, l, col);
@@ -60,10 +66,39 @@ pub fn toast(msg: &str, col: u16, ms: u64) {
     });
 }
 
+/// Battery icon + percentage, right-aligned to `right`; nothing when no battery is fitted.
+fn draw_battery(c: &mut Canvas, right: i32, y: i32) {
+    let b = battery::get();
+    if !b.present {
+        return;
+    }
+    let low = !b.charging && b.level <= battery::LOW_LEVEL;
+    let col = if b.charging { GREEN } else if low { RED } else { WHITE };
+    // body 22x12 with a 1 px outline, 2x6 terminal
+    let (bw, bh) = (22, 12);
+    let bx = right - bw - 2;
+    let by = y + 4;
+    c.fill(bx, by, bw, bh, col);
+    c.fill(bx + 1, by + 1, bw - 2, bh - 2, BG);
+    c.fill(bx + bw, by + 3, 2, bh - 6, col);
+    let fill = ((bw - 4) * b.level as i32 / 100).max(if b.level > 0 { 1 } else { 0 });
+    c.fill(bx + 2, by + 2, fill, bh - 4, col);
+    let t = if b.charging { format!("Sạc {}%", b.level) } else { format!("{}%", b.level) };
+    c.text(&FONT_16, bx - 6 - FONT_16.text_width(&t), y, &t, col);
+}
+
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
-    if SHOW_STATS.load(Ordering::Relaxed) {
+    let stats = SHOW_STATS.load(Ordering::Relaxed);
+    if stats {
         draw_stats(c);
+    }
+    if video && !stats {
+        let b = battery::get();
+        if b.present && !b.charging && b.level <= battery::LOW_LEVEL {
+            let t = format!("Pin yếu {}%", b.level);
+            c.pill(&FONT_16, LCD_W - FONT_16.text_width(&t) - 16 - 6, 6, &t, RED, WHITE);
+        }
     }
     if video && tuya::configured() {
         if !tuya::connected() {
@@ -139,9 +174,7 @@ pub fn draw_info() {
         let mut c = s.canvas();
         c.fill(0, 0, LCD_W, CAM_VIEW_H, BG);
         c.text(&FONT_22, 12, 8, "NVR Panel", WHITE);
-        if unsafe { gpio_get_level(PIN_CHARGING) } != 0 {
-            c.text(&FONT_16, 172, 12, "Sạc…", GREEN);
-        }
+        draw_battery(&mut c, LCD_W - 12, 12);
 
         let mut y = 44;
         let line = |c: &mut Canvas, y: &mut i32, t: &str, col: u16, adv: i32| {

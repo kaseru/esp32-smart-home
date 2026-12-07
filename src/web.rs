@@ -12,7 +12,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{cam, config, net, nvr, sysmon, tune, tuya};
+use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -129,6 +129,8 @@ fn status_json() -> String {
     let (st, msg, fps) = (cam::state(), cam::message(), cam::fps());
     let m = sysmon::get();
     let c = config::get();
+    let b = battery::get();
+    let bat = b.present.then(|| json!({ "level": b.level, "mv": b.mv, "charging": b.charging }));
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "ip": net::ip(),
@@ -149,6 +151,8 @@ fn status_json() -> String {
         "wifi_ps": c.wifi_ps,
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
         "view_fps": c.view_fps,
+        // null when no battery is fitted; mv = -1 if the ADC calibration is unavailable
+        "battery": bat,
         "tuya": tuya::connected(),
         "tuya_cfg": tuya::configured(),
         "ap": net::ap_active(),

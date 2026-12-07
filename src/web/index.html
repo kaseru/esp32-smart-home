@@ -245,6 +245,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <div class="brand"><svg class="i"><use href="#i-video"/></svg>NVR Panel</div>
   <span class="meta muted small num" id="meta"></span>
   <span class="grow"></span>
+  <span id="bat-badge" class="badge num hidden" title="Pin"></span>
   <span id="cam-badge" class="badge">Camera</span>
   <button id="logout" class="btn ghost hidden" type="button" aria-label="Đăng xuất" title="Đăng xuất"><svg class="i"><use href="#i-logout"/></svg></button>
 </header>
@@ -543,6 +544,14 @@ async function poll() {
   $('f-ip').textContent = s.ip || '–';
   $('f-psram').textContent = `${(s.heap_psram / 1048576).toFixed(1)} / ${(s.heap_psram_total / 1048576).toFixed(1)} MB`;
   $('f-up').textContent = fmtUp(s.uptime);
+
+  const bat = s.battery;
+  show('bat-badge', !!bat);
+  if (bat) {
+    $('bat-badge').className = 'badge num ' + (bat.charging ? 'ok' : bat.level <= 20 ? 'bad' : bat.level <= 40 ? 'warn' : '');
+    $('bat-badge').textContent = `${bat.charging ? 'Đang sạc' : 'Pin'} ${bat.level}%`;
+    $('bat-badge').title = bat.mv > 0 ? `Điện áp pin ${(bat.mv / 1000).toFixed(2)} V` : 'Pin';
+  }
 
   const door = !s.tuya_cfg ? ['Chưa cài công tắc', 'Nhập thông tin ở mục Cài đặt › Cửa cuốn'] : !s.tuya ? ['Mất kết nối công tắc', 'Đang thử kết nối lại'] :
     s.door === 1 ? ['Cửa đang mở', ''] : s.door === 2 ? ['Cửa đang đóng', ''] : ['Đã kết nối', 'Không có cảm biến cửa'];
