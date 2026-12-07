@@ -53,8 +53,10 @@ CONFIG_ESP_H264_DUAL_TASK_PRIORITY=4
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
-# keep internal RAM headroom: decoder runs from flash cache
-CONFIG_ESP_H264_DECODER_IRAM=n
+# Decoder hot code in internal RAM (IRAM): no flash-cache stalls while decoding, so less CPU
+# time per frame (lets the CPU clock drop sooner). Costs internal RAM: if heap_int_min in
+# /api/status stays under ~30 KB after a few hours, set back to n.
+CONFIG_ESP_H264_DECODER_IRAM=y
 
 # Power management: lets the web UI change the CPU clock at runtime (esp_pm_configure).
 # No light sleep - the panel streams video continuously.
