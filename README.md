@@ -3,8 +3,10 @@
 Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, LCD ST7789 240×240,
 3 nút bấm). Bản Rust (esp-idf-svc, `std`) của dự án C `esp32-nvr-panel`, giữ nguyên chức năng:
 
-- **Xem camera**: kéo luồng `cgi-bin/mjpg/video.cgi` của đầu thu Dahua (digest auth), tách các
-  part multipart chứa H.264, bỏ segment riêng `FF FE` của Dahua, giải mã bằng `esp_h264`
+- **Xem camera**: kéo luồng `cgi-bin/realmonitor.cgi?action=getStream` của đầu thu Dahua (digest
+  auth), tách gói DHAV lấy H.264 gốc (không làm đầu thu đổi cấu hình luồng phụ). Đầu thu không hỗ
+  trợ thì tự chuyển sang `cgi-bin/mjpg/video.cgi` (part multipart chứa H.264) tới lần khởi động sau;
+  `/api/status` có `cam_src` = `dav` / `mjpg`. Bỏ segment riêng `FF FE` của Dahua, giải mã bằng `esp_h264`
   (chỉ Baseline / H.264B), co giãn I420 → RGB565 và hiển thị ở 180 dòng trên của màn hình.
 - **Cửa cuốn qua Tuya LAN 3.3**: kết nối TCP 6668 tới công tắc hoặc gateway Zigbee (theo `cid`),
   mã hoá AES-128-ECB, heartbeat 10 s, hỏi trạng thái 5 s/lần; đọc cảm biến cửa (DP1).
