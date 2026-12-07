@@ -130,6 +130,11 @@ vào widget rèm đầu tiên. Màn hình thiết bị tạm nối nút cũ vào
   có 2 cảm biến nổi trên video.
 - Bấm thật từng nút đúng widget; fps video không giảm quá 1 so với trước khi có chữ nổi.
 
+**Đã làm**: `src/ui.rs` chia trang (rèm 1 trang, công tắc 3/trang), nút bấm theo ô, giữ phải sang trang (1 trang
+rèm thì vẫn Đóng), chấm trang dưới thanh nút, công tắc xanh khi bật; cảm biến "hiện nổi" thành các nhãn góc trên
+trái (tối đa đến trên vùng toast, chừa chỗ huy hiệu pin), màn không video hiện "tên: giá trị". Thanh nút vẽ lại khi
+danh sách widget / giá trị Tuya / trang đổi. Chụp màn hình thiết bị thật để ở bước 👤.
+
 ### Giai đoạn 6 — Ẩn/hiện camera
 
 **Việc làm**

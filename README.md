@@ -8,7 +8,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   (chỉ Baseline / H.264B), co giãn I420 → RGB565 và hiển thị ở 180 dòng trên của màn hình.
 - **Cửa cuốn qua Tuya LAN 3.3**: kết nối TCP 6668 tới công tắc hoặc gateway Zigbee (theo `cid`),
   mã hoá AES-128-ECB, heartbeat 10 s, hỏi trạng thái 5 s/lần; đọc cảm biến cửa (DP1).
-  Nút trái = Mở, giữa = Dừng, phải (bấm hoặc giữ) = Đóng.
+  **Widget** (cài trên trang web): rèm/cửa cuốn, công tắc, cảm biến số, cảm biến bật/tắt. Thanh nút dưới màn hình
+  hiện 1 widget rèm (Mở/Dừng/Đóng) hoặc tối đa 3 công tắc mỗi trang; bấm trái/giữa/phải = bấm ô tương ứng,
+  **giữ phải 1 s** = sang trang kế (chỉ có 1 trang rèm thì vẫn là Đóng). Cảm biến bật "hiện nổi" hiện giá trị ở góc
+  trên trái video.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, điều khiển

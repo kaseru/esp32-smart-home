@@ -1,6 +1,6 @@
-//! On-screen UI: status screen (no video), button bar, toast + door overlay.
+//! On-screen UI: status screen (no video), widget button bar, toast + sensor overlay.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use crate::cam::{self, CamState, CAM_VIEW_H};
 use crate::font::{FONT_16, FONT_22};
 use crate::gfx::*;
 use crate::tuya;
-use crate::widgets::{self, Kind};
+use crate::widgets::{self, Act, Kind, Widget};
 use crate::{battery, config, lcd, net, sysmon, web};
 
 struct Toast {
@@ -21,6 +21,8 @@ struct Toast {
 
 static TOAST: Mutex<Option<Toast>> = Mutex::new(None);
 static SHOW_STATS: AtomicBool = AtomicBool::new(false);
+/// Bar page shown (see `pages`).
+static PAGE: AtomicUsize = AtomicUsize::new(0);
 
 /// Long press on the middle button: show / hide the CPU / RAM / temperature panel.
 pub fn toggle_stats() {
@@ -130,15 +132,7 @@ pub fn overlay(c: &mut Canvas, video: bool) {
         battery_pill(c);
     }
     if video && tuya::configured() {
-        if !tuya::connected() {
-            c.pill(&FONT_16, 6, 6, "Cửa: mất kết nối", RED, WHITE);
-        } else if let Some(w) = widgets::get().iter().find(|w| w.kind == Kind::Contact && w.overlay) {
-            match widgets::is_on(w) {
-                Some(true) => c.pill(&FONT_16, 6, 6, &widgets::text(w), AMBER, BLACK),
-                Some(false) => c.pill(&FONT_16, 6, 6, &widgets::text(w), PANEL, WHITE),
-                None => {}
-            }
-        }
+        draw_sensor_pills(c);
     }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
         if Instant::now() < t.until {
@@ -147,21 +141,121 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     }
 }
 
-pub fn do_action(a: widgets::Act) {
-    let (msg, col) = match a {
-        widgets::Act::Open => ("Đang mở cửa…", GREEN),
-        widgets::Act::Close => ("Đang đóng cửa…", RED),
-        _ => ("Dừng", AMBER),
-    };
-    let Some(i) = widgets::first_shutter() else {
-        return toast("Chưa cài công tắc cửa", RED, 2500);
-    };
+/// `t` cut with "…" so it fits in `max` px.
+fn fit(t: &str, max: i32) -> String {
+    if FONT_16.text_width(t) <= max {
+        return t.to_string();
+    }
+    let mut s = String::new();
+    for ch in t.chars() {
+        s.push(ch);
+        if FONT_16.text_width(&s) + FONT_16.text_width("…") > max {
+            s.pop();
+            break;
+        }
+    }
+    s.trim_end().to_string() + "…"
+}
+
+/// Sensors marked "hiện nổi": value pills down the top-left corner of the video.
+fn draw_sensor_pills(c: &mut Canvas) {
+    if !tuya::connected() {
+        return c.pill(&FONT_16, 6, 6, "Tuya: mất kết nối", RED, WHITE);
+    }
+    // keep clear of the battery pill (top-right) and the toast (bottom)
+    let max = if battery::get().present { 120 } else { LCD_W - 28 };
+    let mut y = 6;
+    for w in widgets::get().iter().filter(|w| w.overlay && matches!(w.kind, Kind::Sensor | Kind::Contact)) {
+        if y + 24 > CAM_VIEW_H - 36 {
+            break;
+        }
+        let t = widgets::text(w);
+        if t == "–" {
+            continue; // not reported yet
+        }
+        let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (AMBER, BLACK) } else { (PANEL, WHITE) };
+        c.pill(&FONT_16, 6, y, &fit(&t, max), bg, fg);
+        y += 28;
+    }
+}
+
+/// One page of the button bar: a shutter (open / stop / close) or up to 3 switches.
+enum Page {
+    Shutter(usize),
+    Switches(Vec<usize>),
+}
+
+fn pages(list: &[Widget]) -> Vec<Page> {
+    let mut out: Vec<Page> = Vec::new();
+    for (i, w) in list.iter().enumerate() {
+        match w.kind {
+            Kind::Shutter => out.push(Page::Shutter(i)),
+            Kind::Switch => match out.last_mut() {
+                Some(Page::Switches(v)) if v.len() < 3 => v.push(i),
+                _ => out.push(Page::Switches(vec![i])),
+            },
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Current page index, clamped to the number of pages (0 when there is none).
+fn page_index(n: usize) -> usize {
+    PAGE.load(Ordering::Relaxed).min(n.saturating_sub(1))
+}
+
+/// Changes whenever the bar must be redrawn (widget list, reported values, page).
+pub fn bar_sig() -> (u32, u32, usize) {
+    (widgets::gen(), tuya::values_gen(), PAGE.load(Ordering::Relaxed))
+}
+
+fn run(i: usize, a: Act, msg: String, col: u16) {
     match widgets::run(i, a) {
-        Ok(()) => toast(msg, col, 3000),
+        Ok(()) => toast(&msg, col, 3000),
         Err(e) => toast(e, RED, 2500),
     }
 }
 
+/// Short press of button `slot` (0 left, 1 middle, 2 right): act on that widget of the page.
+pub fn press(slot: usize) {
+    let list = widgets::get();
+    let pages = pages(&list);
+    if pages.is_empty() {
+        return toast("Chưa có widget điều khiển", RED, 2500);
+    }
+    match &pages[page_index(pages.len())] {
+        Page::Shutter(i) => {
+            let (a, msg, col) = match slot {
+                0 => (Act::Open, "Đang mở cửa…", GREEN),
+                1 => (Act::Stop, "Dừng", AMBER),
+                _ => (Act::Close, "Đang đóng cửa…", RED),
+            };
+            run(*i, a, msg.into(), col);
+        }
+        Page::Switches(v) => {
+            let Some(&i) = v.get(slot) else { return };
+            let on = widgets::is_on(&list[i]).unwrap_or(false);
+            let verb = if on { "Tắt" } else { "Bật" };
+            run(i, Act::Toggle, fit(&format!("{verb} {}", list[i].name), 200), if on { AMBER } else { GREEN });
+        }
+    }
+}
+
+/// Hold the right button: next bar page; with a single shutter page it still means "close".
+pub fn hold_right() {
+    let list = widgets::get();
+    let pages = pages(&list);
+    if pages.len() > 1 {
+        let next = (page_index(pages.len()) + 1) % pages.len();
+        PAGE.store(next, Ordering::Relaxed);
+        toast(&format!("Trang {}/{}", next + 1, pages.len()), ACCENT, 1500);
+    } else if matches!(pages.first(), Some(Page::Shutter(_))) {
+        press(2);
+    }
+}
+
+/// Shutter page: the three open / stop / close buttons.
 fn draw_button(c: &mut Canvas, i: usize, label: &str, accent: u16, on: bool) {
     let w = 74;
     let x = 6 + i as i32 * (w + 4);
@@ -177,13 +271,52 @@ fn draw_button(c: &mut Canvas, i: usize, label: &str, accent: u16, on: bool) {
     c.text_center(&FONT_16, cx, y + 23, label, fg);
 }
 
+/// Switch button: name on top, Bật / Tắt below; green while on.
+fn draw_switch(c: &mut Canvas, i: usize, w: &Widget, pressed: bool) {
+    let bw = 74;
+    let x = 6 + i as i32 * (bw + 4);
+    let y = CAM_VIEW_H + 6;
+    let on = widgets::is_on(w);
+    let bg = if pressed { ACCENT } else if on == Some(true) { GREEN } else { PANEL };
+    let fg = if bg == PANEL { WHITE } else { BLACK };
+    c.round_rect(x, y, bw, 48, 10, bg);
+    let cx = x + bw / 2;
+    c.text_center(&FONT_16, cx, y + 4, &fit(&w.name, bw - 8), fg);
+    let st = match on {
+        Some(true) => "Bật",
+        Some(false) => "Tắt",
+        None => "–",
+    };
+    c.text_center(&FONT_16, cx, y + 24, st, if bg == PANEL { MUTED } else { fg });
+}
+
 pub fn draw_bar(down: &[bool; BTN_COUNT]) {
+    let list = widgets::get();
+    let pages = pages(&list);
+    let p = page_index(pages.len());
     lcd::with(|s| {
         let mut c = s.canvas();
         c.fill(0, CAM_VIEW_H, LCD_W, LCD_H - CAM_VIEW_H, BG);
-        draw_button(&mut c, 0, "Mở", GREEN, down[0]);
-        draw_button(&mut c, 1, "Dừng", AMBER, down[1]);
-        draw_button(&mut c, 2, "Đóng", RED, down[2]);
+        match pages.get(p) {
+            None => c.text_center(&FONT_16, LCD_W / 2, CAM_VIEW_H + 20, "Thêm widget trên trang web", MUTED),
+            Some(Page::Shutter(_)) => {
+                draw_button(&mut c, 0, "Mở", GREEN, down[0]);
+                draw_button(&mut c, 1, "Dừng", AMBER, down[1]);
+                draw_button(&mut c, 2, "Đóng", RED, down[2]);
+            }
+            Some(Page::Switches(v)) => {
+                for (slot, &i) in v.iter().enumerate() {
+                    draw_switch(&mut c, slot, &list[i], down[slot]);
+                }
+            }
+        }
+        // page dots under the buttons
+        if pages.len() > 1 {
+            let x0 = LCD_W / 2 - (pages.len() as i32 * 8 - 4) / 2;
+            for k in 0..pages.len() {
+                c.fill(x0 + k as i32 * 8, LCD_H - 4, 4, 3, if k == p { WHITE } else { PANEL });
+            }
+        }
         s.flush(0, CAM_VIEW_H, LCD_W, LCD_H - CAM_VIEW_H);
     });
 }
@@ -249,12 +382,16 @@ pub fn draw_info() {
             }
         }
         if tuya::configured() && y < CAM_VIEW_H - 44 {
-            let d = if !tuya::connected() {
-                "Cửa: chưa kết nối"
+            if !tuya::connected() {
+                line(&mut c, &mut y, "Tuya: chưa kết nối", AMBER, 22);
             } else {
-                "Cửa: đã kết nối"
-            };
-            line(&mut c, &mut y, d, if tuya::connected() { WHITE } else { AMBER }, 22);
+                for w in widgets::get().iter().filter(|w| w.overlay && !w.kind.is_control()) {
+                    if y >= CAM_VIEW_H - 44 {
+                        break;
+                    }
+                    line(&mut c, &mut y, &fit(&format!("{}: {}", w.name, widgets::text(w)), 216), WHITE, 22);
+                }
+            }
         }
         c.text(&FONT_16, 12, CAM_VIEW_H - 22, concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
         overlay(&mut c, false);

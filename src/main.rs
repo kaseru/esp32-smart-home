@@ -111,6 +111,7 @@ fn main() -> anyhow::Result<()> {
     let mut down = [false; BTN_COUNT];
     let mut marked_valid = false;
     ui::draw_bar(&down);
+    let mut bar_sig = ui::bar_sig();
     let mut last = Instant::now() - Duration::from_secs(1);
     loop {
         let mut dirty = false;
@@ -122,10 +123,11 @@ fn main() -> anyhow::Result<()> {
             }
             log::info!("button {:?} event {:?}", ev.id, ev.ev);
             match (ev.id, ev.ev) {
-                (Btn::Left, BtnEv::Click) => ui::do_action(widgets::Act::Open),
-                (Btn::Mid, BtnEv::Click) => ui::do_action(widgets::Act::Stop),
+                (Btn::Left, BtnEv::Click) => ui::press(0),
+                (Btn::Mid, BtnEv::Click) => ui::press(1),
                 (Btn::Mid, BtnEv::Long) => ui::toggle_stats(),
-                (Btn::Right, BtnEv::Click | BtnEv::Long) => ui::do_action(widgets::Act::Close),
+                (Btn::Right, BtnEv::Click) => ui::press(2),
+                (Btn::Right, BtnEv::Long) => ui::hold_right(),
                 _ => {}
             }
             dirty = true;
@@ -139,7 +141,9 @@ fn main() -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_millis(800));
             unsafe { esp_restart() };
         }
-        if dirty {
+        // redraw the bar on button changes and when widgets / their reported values change
+        if dirty || bar_sig != ui::bar_sig() {
+            bar_sig = ui::bar_sig();
             ui::draw_bar(&down);
         }
         let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;
