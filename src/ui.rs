@@ -74,16 +74,48 @@ fn draw_battery(c: &mut Canvas, right: i32, y: i32) {
     }
     let low = !b.charging && b.level <= battery::LOW_LEVEL;
     let col = if b.charging { GREEN } else if low { RED } else { WHITE };
+    battery_icon_text(c, right, y, &b, col, BG);
+}
+
+fn battery_text(b: &battery::Battery) -> String {
+    if b.charging {
+        format!("Sạc {}%", b.level)
+    } else {
+        format!("{}%", b.level)
+    }
+}
+
+/// Width of icon + gap + text, as drawn by `battery_icon_text`.
+fn battery_width(b: &battery::Battery) -> i32 {
+    24 + 6 + FONT_16.text_width(&battery_text(b))
+}
+
+/// Always-visible battery pill over the video (top-right): dark normally, red when low.
+fn battery_pill(c: &mut Canvas) {
+    let b = battery::get();
+    if !b.present {
+        return;
+    }
+    let low = !b.charging && b.level <= battery::LOW_LEVEL;
+    let (bg, fg) = if low { (RED, WHITE) } else { (PANEL, if b.charging { GREEN } else { WHITE }) };
+    let w = battery_width(&b) + 16;
+    let x = LCD_W - 6 - w;
+    c.round_rect(x, 6, w, 24, 12, bg);
+    battery_icon_text(c, x + w - 8, 6 + 3, &b, fg, bg);
+}
+
+/// Text then a 24 px battery icon, right-aligned to `right`, line top at `y`.
+fn battery_icon_text(c: &mut Canvas, right: i32, y: i32, b: &battery::Battery, col: u16, bg: u16) {
     // body 22x12 with a 1 px outline, 2x6 terminal
     let (bw, bh) = (22, 12);
     let bx = right - bw - 2;
     let by = y + 4;
     c.fill(bx, by, bw, bh, col);
-    c.fill(bx + 1, by + 1, bw - 2, bh - 2, BG);
+    c.fill(bx + 1, by + 1, bw - 2, bh - 2, bg);
     c.fill(bx + bw, by + 3, 2, bh - 6, col);
     let fill = ((bw - 4) * b.level as i32 / 100).max(if b.level > 0 { 1 } else { 0 });
     c.fill(bx + 2, by + 2, fill, bh - 4, col);
-    let t = if b.charging { format!("Sạc {}%", b.level) } else { format!("{}%", b.level) };
+    let t = battery_text(b);
     c.text(&FONT_16, bx - 6 - FONT_16.text_width(&t), y, &t, col);
 }
 
@@ -94,11 +126,7 @@ pub fn overlay(c: &mut Canvas, video: bool) {
         draw_stats(c);
     }
     if video && !stats {
-        let b = battery::get();
-        if b.present && !b.charging && b.level <= battery::LOW_LEVEL {
-            let t = format!("Pin yếu {}%", b.level);
-            c.pill(&FONT_16, LCD_W - FONT_16.text_width(&t) - 16 - 6, 6, &t, RED, WHITE);
-        }
+        battery_pill(c);
     }
     if video && tuya::configured() {
         if !tuya::connected() {
