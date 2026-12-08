@@ -145,6 +145,16 @@ pub fn init() -> Result<(), EspError> {
 }
 
 impl Screen {
+    /// Rotate the picture 180° (the 240x240 glass sits at the bottom of the controller's 240x320
+    /// RAM, so mirroring both axes needs an 80-row offset). Redraws the whole frame.
+    pub fn set_flip(&mut self, on: bool) {
+        unsafe {
+            esp_lcd_panel_mirror(self.panel, on, on);
+            esp_lcd_panel_set_gap(self.panel, 0, if on { 80 } else { 0 });
+        }
+        self.flush_all();
+    }
+
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas { px: &mut self.fb }
     }

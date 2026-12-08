@@ -36,6 +36,7 @@ static WIFI_PS: AtomicU8 = AtomicU8::new(1);
 static WIFI_TXP: AtomicU8 = AtomicU8::new(20);
 static WIFI_UP: AtomicBool = AtomicBool::new(false);
 static SHOW_CAM: AtomicBool = AtomicBool::new(true);
+static FLIP: AtomicBool = AtomicBool::new(false);
 static SHOW_BAT: AtomicBool = AtomicBool::new(true);
 
 /// Battery icon enabled in the settings.
@@ -231,6 +232,9 @@ pub fn apply(c: &Config, wifi_up: bool) {
         apply_eff(&e, None); // also re-applies Wi-Fi power save
         e
     };
+    if FLIP.swap(c.lcd_flip != 0, Ordering::Relaxed) != (c.lcd_flip != 0) {
+        crate::lcd::with(|s| s.set_flip(c.lcd_flip != 0));
+    }
     SHOW_BAT.store(c.show_bat != 0, Ordering::Relaxed);
     // camera shown / hidden: the cam task re-reads the config when restarted
     if SHOW_CAM.swap(c.show_cam != 0, Ordering::Relaxed) != (c.show_cam != 0) {

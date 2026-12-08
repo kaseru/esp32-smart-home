@@ -451,6 +451,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </div>
           <p class="hint" id="heat-h"></p>
         </div>
+        <div class="cam-opt">
+          <button id="lcd-flip" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Xoay ngược màn hình 180°</button>
+          <p class="muted small">Dùng khi thiết bị đặt cổng sạc ở phía trên.</p>
+        </div>
         <div class="field narrow">
           <label for="bl">Độ sáng màn hình <span class="muted num" id="bl-v"></span></label>
           <input id="bl" type="range" min="5" max="100" step="5">
@@ -1083,6 +1087,16 @@ $('show-cam').onclick = async () => {
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
   b.disabled = false;
 };
+$('lcd-flip').onclick = async () => {
+  const b = $('lcd-flip'), v = cfg.lcd_flip ? 0 : 1;
+  b.disabled = true;
+  try {
+    const r = await postJSON('/api/tune', { lcd_flip: v });
+    if (!r.ok) throw new Error(await r.text());
+    cfg.lcd_flip = v; b.setAttribute('aria-checked', v === 1); toast(v ? 'Đã xoay ngược màn hình' : 'Đã xoay màn hình về mặc định');
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
+  b.disabled = false;
+};
 $('show-bat').onclick = async () => {
   const b = $('show-bat'), v = cfg.show_bat !== 0 ? 0 : 1;
   b.disabled = true;
@@ -1207,7 +1221,7 @@ const vmHint = (v) => {
 };
 const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint);
 function fillTune() {
-  cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
+  $('lcd-flip').setAttribute('aria-checked', !!cfg.lcd_flip); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
