@@ -80,17 +80,11 @@ fn draw_battery(c: &mut Canvas, right: i32, y: i32) {
     battery_icon_text(c, right, y, &b, col, BG);
 }
 
-fn battery_text(b: &battery::Battery) -> String {
-    if b.charging {
-        format!("Sạc {}%", b.level)
-    } else {
-        format!("{}%", b.level)
-    }
-}
+const BAT_W: i32 = 44;
 
-/// Width of icon + gap + text, as drawn by `battery_icon_text`.
-fn battery_width(b: &battery::Battery) -> i32 {
-    24 + 6 + FONT_16.text_width(&battery_text(b))
+/// Width of the battery icon (the % is drawn inside it), as drawn by `battery_icon_text`.
+fn battery_width(_b: &battery::Battery) -> i32 {
+    BAT_W + 2
 }
 
 /// Always-visible battery pill over the video (top-right): dark normally, red when low.
@@ -107,19 +101,45 @@ fn battery_pill(c: &mut Canvas) {
     battery_icon_text(c, x + w - 8, 6 + 3, &b, fg, bg);
 }
 
-/// Text then a 24 px battery icon, right-aligned to `right`, line top at `y`.
+/// iOS-style battery: 44x20 body with the % inside (and a bolt while charging), right-aligned
+/// to `right`, vertically centred on the 24 px line starting at `y`.
 fn battery_icon_text(c: &mut Canvas, right: i32, y: i32, b: &battery::Battery, col: u16, bg: u16) {
-    // body 22x12 with a 1 px outline, 2x6 terminal
-    let (bw, bh) = (22, 12);
+    let (bw, bh) = (BAT_W, 20);
     let bx = right - bw - 2;
-    let by = y + 4;
-    c.fill(bx, by, bw, bh, col);
-    c.fill(bx + 1, by + 1, bw - 2, bh - 2, bg);
-    c.fill(bx + bw, by + 3, 2, bh - 6, col);
+    let by = y - 1;
+    c.round_rect(bx, by, bw, bh, 6, col);
+    c.round_rect(bx + 1, by + 1, bw - 2, bh - 2, 5, bg);
+    c.fill(bx + bw, by + 6, 2, bh - 12, col);
     let fill = ((bw - 4) * b.level as i32 / 100).max(if b.level > 0 { 1 } else { 0 });
-    c.fill(bx + 2, by + 2, fill, bh - 4, col);
-    let t = battery_text(b);
-    c.text(&FONT_16, bx - 6 - FONT_16.text_width(&t), y, &t, col);
+    c.round_rect(bx + 2, by + 2, fill, bh - 4, 4, col);
+    let fg = if b.level >= 50 { bg } else { WHITE };
+    let t = b.level.to_string();
+    let tw = FONT_16.text_width(&t);
+    let bolt_w = if b.charging { 9 } else { 0 };
+    let tx = bx + (bw - tw - bolt_w) / 2 + bolt_w;
+    c.text(&FONT_16, tx, by + 1, &t, fg);
+    if b.charging {
+        // lightning bolt 7x12, rows of (x offset, width)
+        const BOLT: [(i32, i32); 12] = [(4, 3), (3, 3), (3, 3), (2, 3), (2, 3), (1, 5), (1, 5), (3, 3), (2, 3), (2, 2), (1, 2), (1, 2)];
+        let (x0, y0) = (tx - 9, by + 4);
+        for (j, (dx, w)) in BOLT.iter().enumerate() {
+            c.fill(x0 + dx, y0 + j as i32, *w, 1, fg);
+        }
+    }
+}
+
+/// Door icon 14x18: closed = solid leaf, open = swung leaf and a dark doorway.
+fn door_icon(c: &mut Canvas, x: i32, y: i32, open: bool, fg: u16, bg: u16) {
+    c.fill(x, y + 17, 16, 2, fg); // floor
+    c.fill(x + 1, y, 14, 17, fg); // frame
+    c.fill(x + 3, y + 2, 10, 15, bg); // doorway
+    if open {
+        c.fill(x + 3, y + 3, 4, 14, fg); // leaf swung inward
+        c.fill(x + 7, y + 5, 1, 10, fg);
+    } else {
+        c.fill(x + 4, y + 3, 8, 14, fg);
+        c.fill(x + 10, y + 10, 1, 2, bg); // knob
+    }
 }
 
 /// Drawn over the video by the cam task, and over the info screen.
@@ -174,7 +194,15 @@ fn draw_sensor_pills(c: &mut Canvas) {
             continue; // not reported yet
         }
         let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (AMBER, BLACK) } else { (PANEL, WHITE) };
-        c.pill(&FONT_16, 6, y, &fit(&t, max), bg, fg);
+        if w.kind == Kind::Contact {
+            let t = fit(&t, max - 22);
+            let pw = FONT_16.text_width(&t) + 16 + 22;
+            c.round_rect(6, y, pw, 24, 12, bg);
+            door_icon(c, 6 + 8, y + 3, widgets::is_on(w) == Some(true), fg, bg);
+            c.text(&FONT_16, 6 + 8 + 22, y + 3, &t, fg);
+        } else {
+            c.pill(&FONT_16, 6, y, &fit(&t, max), bg, fg);
+        }
         y += 28;
     }
 }
