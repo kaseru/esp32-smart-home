@@ -18,7 +18,7 @@ use esp_idf_svc::sys::h264::*;
 
 use crate::board::{LCD_H, LCD_W};
 use crate::config::{self, Config};
-use crate::gfx::{rgb, BLACK};
+use crate::gfx::rgb;
 use crate::{http, rtsp};
 use crate::{lcd, net, tune, ui, web};
 
@@ -157,17 +157,14 @@ fn pk(v: i32) -> usize {
     (((v >> 8) + PACK_OFF) as usize) & (PACK_LEN - 1)
 }
 
-/// Scale an I420 picture to fit the whole screen (keeping aspect) and push it.
+/// Scale an I420 picture to cover the whole screen (keeping aspect, cropping the overflow on one
+/// axis, centred) and push it.
 fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     if web::ota_progress() >= 0 {
         return; // OTA screen owns the display
     }
-    let (mut dw, mut dh) = (LCD_W, sh * LCD_W / sw);
-    if dh > LCD_H {
-        dh = LCD_H;
-        dw = sw * LCD_H / sh;
-    }
-    let (ox, oy) = ((LCD_W - dw) / 2, (LCD_H - dh) / 2);
+    let (dw, dh) = if sw * LCD_H >= LCD_W * sh { (sw * LCD_H / sh, LCD_H) } else { (LCD_W, sh * LCD_W / sw) };
+    let (cx0, cy0) = ((dw - LCD_W) / 2, (dh - LCD_H) / 2);
     let (swu, shu) = (sw as usize, sh as usize);
     let (y_pl, rest) = buf.split_at(swu * shu);
     let (u_pl, v_pl) = rest.split_at((swu / 2) * (shu / 2));
@@ -175,35 +172,25 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     let sy_step = ((sh as u32) << 16) / dh as u32;
 
     let mut xs = [0u16; LCD_W as usize];
-    for (x, v) in xs.iter_mut().enumerate().take(dw as usize) {
-        *v = ((x as u32 * sx_step + sx_step / 2) >> 16) as u16;
+    for (x, v) in xs.iter_mut().enumerate() {
+        *v = (((x as i32 + cx0) as u32 * sx_step + sx_step / 2) >> 16).min(sw as u32 - 1) as u16;
     }
 
     lcd::with(|s| {
         let fb = s.fb();
-        for y in 0..dh {
-            let sy = ((y as u32 * sy_step + sy_step / 2) >> 16) as usize;
+        for y in 0..LCD_H {
+            let sy = ((((y + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
             let yr = &y_pl[sy * swu..];
             let ur = &u_pl[(sy >> 1) * (swu / 2)..];
             let vr = &v_pl[(sy >> 1) * (swu / 2)..];
-            let row = ((oy + y) * LCD_W + ox) as usize;
-            let dst = &mut fb[row..row + dw as usize];
+            let row = (y * LCD_W) as usize;
+            let dst = &mut fb[row..row + LCD_W as usize];
             for (x, d) in dst.iter_mut().enumerate() {
                 let sx = xs[x] as usize;
                 let c = Y_T[yr[sx] as usize];
                 let (u, v) = (ur[sx >> 1] as usize, vr[sx >> 1] as usize);
                 // the byte swap in rgb() is bitwise, so the three channels can simply be OR-ed
                 *d = R_T[pk(c + RV_T[v])] | G_T[pk(c + GU_T[u] + GV_T[v])] | B_T[pk(c + BU_T[u])];
-            }
-        }
-        if dh < LCD_H || dw < LCD_W {
-            // letterbox bars (only needed when the stream is not 4:3)
-            for y in 0..LCD_H {
-                for x in 0..LCD_W {
-                    if y < oy || y >= oy + dh || x < ox || x >= ox + dw {
-                        fb[(y * LCD_W + x) as usize] = BLACK;
-                    }
-                }
             }
         }
         ui::overlay(&mut s.canvas(), true);
