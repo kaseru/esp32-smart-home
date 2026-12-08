@@ -81,24 +81,12 @@ fn draw_battery(c: &mut Canvas, right: i32, y: i32) {
 }
 
 const BAT_W: i32 = 44;
+/// Darker amber so white text stays readable on an open-door pill.
+const DOOR_OPEN: u16 = rgb(196, 112, 0);
 
-/// Width of the battery icon (the % is drawn inside it), as drawn by `battery_icon_text`.
-fn battery_width(_b: &battery::Battery) -> i32 {
-    BAT_W + 2
-}
-
-/// Always-visible battery pill over the video (top-right): dark normally, red when low.
+/// Always-visible battery icon over the video (top-right), no backdrop.
 fn battery_pill(c: &mut Canvas) {
-    let b = battery::get();
-    if !b.present {
-        return;
-    }
-    let low = !b.charging && b.level <= battery::LOW_LEVEL;
-    let (bg, fg) = if low { (RED, WHITE) } else { (PANEL, if b.charging { GREEN } else { WHITE }) };
-    let w = battery_width(&b) + 16;
-    let x = LCD_W - 6 - w;
-    c.round_rect(x, 6, w, 24, 12, bg);
-    battery_icon_text(c, x + w - 8, 6 + 3, &b, fg, bg);
+    draw_battery(c, LCD_W - 6, 7);
 }
 
 /// iOS-style battery: 44x20 body with the % inside (and a bolt while charging), right-aligned
@@ -193,7 +181,7 @@ fn draw_sensor_pills(c: &mut Canvas) {
         if t == "–" {
             continue; // not reported yet
         }
-        let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (AMBER, BLACK) } else { (PANEL, WHITE) };
+        let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (DOOR_OPEN, WHITE) } else { (PANEL, WHITE) };
         if w.kind == Kind::Contact {
             let t = fit(&t, max - 22);
             let pw = FONT_16.text_width(&t) + 16 + 22;
