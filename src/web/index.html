@@ -362,9 +362,9 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           <div class="bars2">
             <div class="b small"><span class="muted">Nhân 0</span><div class="bar" id="b-c0"><i></i></div><span class="num" id="m-c0">–</span></div>
             <div class="b small"><span class="muted">Nhân 1</span><div class="bar" id="b-c1"><i></i></div><span class="num" id="m-c1">–</span></div>
-          </div></div>
+          </div><span class="muted small" id="m-mhz" title="Xung nhịp CPU hiện tại"></span></div>
         <div class="metric"><span class="l"><svg class="i"><use href="#i-mem"/></svg>RAM trống</span>
-          <span class="v" id="m-ram"><span class="skel">000</span></span><div class="bar" id="b-ram"><i></i></div></div>
+          <span class="v" id="m-ram"><span class="skel">000</span></span><div class="bar" id="b-ram"><i></i></div><span class="muted small" id="m-ram-min" title="RAM trống thấp nhất từ lúc khởi động"></span></div>
         <div class="metric"><span class="l"><svg class="i"><use href="#i-video"/></svg>Video</span>
           <span class="v" id="m-fps"><span class="skel">00</span></span><span class="muted small" id="m-view"></span></div>
       </div>
@@ -752,7 +752,10 @@ async function poll() {
     setBar('b-temp', (s.temp - 20) / (85 - 20) * 100, lvl(s.temp, 55, 70));
   } else { $('m-temp').textContent = '–'; setBar('b-temp', 0); }
   [['c0', s.cpu0], ['c1', s.cpu1]].forEach(([k, v]) => { $('m-' + k).textContent = v + '%'; setBar('b-' + k, v, lvl(v, 70, 90)); });
+  const mhz = s.eff ? s.eff.cpu_mhz : s.cpu_mhz, auto = s.eff ? s.eff.cpu_auto : !s.cpu_mhz;
+  $('m-mhz').textContent = mhz ? `${mhz} MHz${auto ? ' · tự động' : ''}` : '';
   $('m-ram').innerHTML = `${s.heap_int >> 10}<small>/ ${s.heap_int_total >> 10} KB</small>`;
+  $('m-ram-min').textContent = s.heap_int_min ? `Thấp nhất ${s.heap_int_min >> 10} KB` : '';
   setBar('b-ram', 100 - s.heap_int / s.heap_int_total * 100, s.heap_int < 20480 ? 'bad' : s.heap_int < 40960 ? 'warn' : 'ok');
   $('m-fps').innerHTML = s.cam_fps ? `${s.cam_fps.toFixed(1)}<small>fps</small>` : '–';
   const vf = s.eff ? s.eff.view_fps : s.view_fps;
