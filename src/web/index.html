@@ -71,6 +71,13 @@ main{padding:24px 32px 120px;display:grid;gap:24px}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:6px;font-size:12px;line-height:16px;
   font-weight:500;white-space:nowrap;background:var(--muted);color:var(--muted-fg)}
 .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge.door::before,.badge.bat::before{display:none}
+.badge.door{padding:2px 8px 2px 6px}.badge.door svg{width:14px;height:14px}
+.batt{display:inline-flex;align-items:center}
+.batt svg{width:34px;height:16px;overflow:visible}
+.batt .sh{fill:none;stroke:currentColor;stroke-width:1.2;opacity:.45}.batt .tip{fill:currentColor;opacity:.45}
+.batt .fl{fill:currentColor}.batt text{font-size:9px;font-weight:600;font-family:inherit;text-anchor:middle;dominant-baseline:central}
+.batt .tx{fill:var(--fg,currentColor);color:var(--fg,#111)}.batt .tx.on{fill:var(--card);color:var(--card)}.batt .bolt{fill:currentColor}
 .badge.ok{background:rgb(22 122 84/.12);color:var(--success)}
 .badge.warn{background:rgb(154 100 18/.14);color:var(--warning)}
 .badge.bad{background:rgb(196 60 60/.12);color:var(--destructive)}
@@ -292,6 +299,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01M2 8.8a15 15 0 0 1 20 0M5 12.9a10 10 0 0 1 14 0M8.5 16.4a5 5 0 0 1 7 0"/></symbol>
   <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></symbol>
   <symbol id="i-door" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16M2 21h20M8 7h8M8 11h8M8 15h8"/></symbol>
+  <symbol id="i-door-c" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18"/><path d="M15 12h.01" stroke-width="2.5"/></symbol>
+  <symbol id="i-door-o" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18"/><path d="M8 6.5 15 5v14.5L8 21Z" fill="currentColor" fill-opacity=".25"/><path d="M12.5 12.5h.01" stroke-width="2.5"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
@@ -771,8 +780,15 @@ async function poll() {
   const bat = s.battery;
   show('bat-badge', !!bat);
   if (bat) {
-    $('bat-badge').className = 'badge num ' + (bat.charging ? 'ok' : bat.level <= 20 ? 'bad' : bat.level <= 40 ? 'warn' : '');
-    $('bat-badge').textContent = `${bat.charging ? 'Đang sạc' : 'Pin'} ${bat.level}%`;
+    const bb = $('bat-badge'), lv = Math.max(0, Math.min(100, bat.level));
+    bb.className = 'badge bat num ' + (bat.charging ? 'ok' : bat.level <= 20 ? 'bad' : bat.level <= 40 ? 'warn' : '');
+    bb.innerHTML = `<span class="batt"><svg viewBox="0 0 34 16" role="img" aria-label="${bat.charging ? 'Đang sạc ' : 'Pin '}${lv}%">`
+      + `<defs><clipPath id="bclip"><rect x="2" y="2" width="${(26 * lv / 100).toFixed(1)}" height="12"/></clipPath></defs>`
+      + `<rect class="sh" x=".6" y=".6" width="29" height="14.8" rx="4.2"/><rect class="tip" x="31" y="5" width="2.4" height="6" rx="1.2"/>`
+      + `<rect class="fl" x="2" y="2" width="${(26 * lv / 100).toFixed(1)}" height="12" rx="2.8"/>`
+      + `<g class="tx">${bat.charging ? `<path class="bolt" d="M7.6 4 5 8.6h2l-.6 3.4 2.6-4.8H7z"/>` : ''}<text x="${bat.charging ? 17 : 15}" y="8.4">${lv}</text></g>`
+      + `<g class="tx on" clip-path="url(#bclip)">${bat.charging ? `<path class="bolt" d="M7.6 4 5 8.6h2l-.6 3.4 2.6-4.8H7z"/>` : ''}<text x="${bat.charging ? 17 : 15}" y="8.4">${lv}</text></g>`
+      + `</svg></span>`;
     $('bat-badge').title = bat.mv > 0 ? `Điện áp pin ${(bat.mv / 1000).toFixed(2)} V` : 'Pin';
   }
 
@@ -797,7 +813,7 @@ function widgetItem(w, i) {
   t.append(el('p', 'lbl', w.name), el('p', 'muted small', KIND[w.kind]));
   hd.append(t); it.append(hd);
   if (w.kind === 'sensor') hd.append(el('span', 'val', ''));
-  if (w.kind === 'contact') hd.append(el('span', 'badge', ''));
+  if (w.kind === 'contact') { const b = el('span', 'badge door'); b.append(icon('i-door-c'), el('span', '', '')); hd.append(b); }
   if (w.kind === 'switch') {
     const sw = el('button', 'switch'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', w.name);
     sw.append(el('span', 'tr'));
@@ -831,7 +847,7 @@ function renderWidgets(s) {
   list.forEach((w, i) => {
     const it = box.children[i];
     if (w.kind === 'sensor') it.querySelector('.val').textContent = w.text;
-    if (w.kind === 'contact') { const bd = it.querySelector('.badge'); bd.textContent = w.text; bd.className = 'badge ' + (w.on ? 'warn' : w.on === false ? 'ok' : ''); }
+    if (w.kind === 'contact') { const bd = it.querySelector('.badge'); bd.lastChild.textContent = w.text; bd.firstChild.firstChild.setAttribute('href', w.on ? '#i-door-o' : '#i-door-c'); bd.className = 'badge door ' + (w.on ? 'warn' : w.on === false ? 'ok' : ''); }
     if (w.kind === 'shutter') it.querySelector('.muted').textContent = w.text === '–' ? KIND.shutter : w.text;
     if (w.kind === 'switch') { const sw = it.querySelector('.switch'); sw.setAttribute('aria-checked', w.on === true); it.querySelector('.muted').textContent = w.text === '–' ? 'Chưa có trạng thái' : w.text; }
     it.querySelectorAll('button').forEach((x) => (x.disabled = !s.tuya));
