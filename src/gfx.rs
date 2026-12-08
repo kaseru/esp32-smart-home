@@ -57,7 +57,35 @@ impl Canvas<'_> {
         }
     }
 
+    /// Like `fill` but blended over what is there: `a` 0..=15 (15 = opaque).
+    pub fn fill_a(&mut self, mut x: i32, mut y: i32, mut w: i32, mut h: i32, c: u16, a: i32) {
+        if x < 0 {
+            w += x;
+            x = 0;
+        }
+        if y < 0 {
+            h += y;
+            y = 0;
+        }
+        w = w.min(LCD_W - x);
+        h = h.min(LCD_H - y);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        for j in y..y + h {
+            let row = (j * LCD_W + x) as usize;
+            for d in &mut self.px[row..row + w as usize] {
+                *d = blend(*d, c, a);
+            }
+        }
+    }
+
     pub fn round_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16) {
+        self.round_rect_a(x, y, w, h, r, c, 15);
+    }
+
+    /// Rounded rectangle blended over the picture (`a` 0..=15).
+    pub fn round_rect_a(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: i32) {
         for j in 0..h {
             let dy = if j < r {
                 r - j
@@ -72,7 +100,11 @@ impl Canvas<'_> {
                     inset += 1;
                 }
             }
-            self.fill(x + inset, y + j, w - 2 * inset, 1, c);
+            if a >= 15 {
+                self.fill(x + inset, y + j, w - 2 * inset, 1, c);
+            } else {
+                self.fill_a(x + inset, y + j, w - 2 * inset, 1, c, a);
+            }
         }
     }
 

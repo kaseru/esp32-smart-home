@@ -1,6 +1,6 @@
 //! On-screen UI: status screen (no video), widget button bar, toast + sensor overlay.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,8 @@ static TOAST: Mutex<Option<Toast>> = Mutex::new(None);
 static SHOW_STATS: AtomicBool = AtomicBool::new(false);
 /// Bar page shown (see `pages`).
 static PAGE: AtomicUsize = AtomicUsize::new(0);
+/// Physical buttons held down (bit per slot), for the buttons drawn over the video.
+static DOWN: AtomicU8 = AtomicU8::new(0);
 
 /// Long press on the middle button: show / hide the CPU / RAM / temperature panel.
 pub fn toggle_stats() {
@@ -153,9 +155,12 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     if video && tuya::configured() {
         draw_sensor_pills(c);
     }
+    if video {
+        draw_video_buttons(c);
+    }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
         if Instant::now() < t.until {
-            c.pill(&FONT_16, -1, CAM_VIEW_H - 32, &t.msg, t.col, BLACK);
+            c.pill(&FONT_16, -1, if video { LCD_H - 84 } else { CAM_VIEW_H - 32 }, &t.msg, t.col, BLACK);
         }
     }
 }
@@ -323,7 +328,64 @@ fn draw_switch(c: &mut Canvas, i: usize, w: &Widget, pressed: bool) {
     c.text_center(&FONT_16, cx, y + 24, st, if bg == PANEL { MUTED } else { fg });
 }
 
+/// Buttons drawn over the video: translucent so the picture stays visible. A shutter page is
+/// three icons (no text); a switch page shows each switch name, tinted green while on.
+fn draw_video_buttons(c: &mut Canvas) {
+    let list = widgets::get();
+    let pages = pages(&list);
+    let p = page_index(pages.len());
+    let Some(page) = pages.get(p) else { return };
+    let down = DOWN.load(Ordering::Relaxed);
+    let (bw, bh, y) = (60, 34, LCD_H - 42);
+    for slot in 0..3usize {
+        let x = 6 + slot as i32 * 78 + 7;
+        let pressed = down & (1 << slot) != 0;
+        let cx = x + bw / 2;
+        match page {
+            Page::Shutter(_) => {
+                let accent = [GREEN, AMBER, RED][slot];
+                if pressed {
+                    c.round_rect_a(x, y, bw, bh, 12, accent, 12);
+                } else {
+                    c.round_rect_a(x, y, bw, bh, 12, BLACK, 8);
+                }
+                match slot {
+                    0 => c.triangle_up(cx, y + bh / 2, 9, WHITE),
+                    1 => c.fill(cx - 5, y + bh / 2 - 5, 10, 10, WHITE),
+                    _ => c.triangle_down(cx, y + bh / 2, 9, WHITE),
+                }
+            }
+            Page::Switches(v) => {
+                let Some(&i) = v.get(slot) else { continue };
+                let on = widgets::is_on(&list[i]) == Some(true);
+                if pressed {
+                    c.round_rect_a(x, y, bw, bh, 12, ACCENT, 12);
+                } else if on {
+                    c.round_rect_a(x, y, bw, bh, 12, GREEN, 10);
+                } else {
+                    c.round_rect_a(x, y, bw, bh, 12, BLACK, 8);
+                }
+                c.text_center(&FONT_16, cx, y + 8, &fit(&list[i].name, bw - 6), WHITE);
+            }
+        }
+    }
+    if pages.len() > 1 {
+        let x0 = LCD_W / 2 - (pages.len() as i32 * 8 - 4) / 2;
+        for k in 0..pages.len() {
+            c.fill(x0 + k as i32 * 8, LCD_H - 4, 4, 3, if k == p { WHITE } else { MUTED });
+        }
+    }
+}
+
+fn video_on() -> bool {
+    cam::state() == CamState::Playing && web::ota_progress() < 0
+}
+
 pub fn draw_bar(down: &[bool; BTN_COUNT]) {
+    DOWN.store(down.iter().enumerate().fold(0u8, |m, (i, &d)| if d { m | 1 << i } else { m }), Ordering::Relaxed);
+    if video_on() {
+        return; // the buttons are part of the video overlay now
+    }
     let list = widgets::get();
     let pages = pages(&list);
     let p = page_index(pages.len());

@@ -116,6 +116,7 @@ fn main() -> anyhow::Result<()> {
     let mut marked_valid = false;
     ui::draw_bar(&down);
     let mut bar_sig = ui::bar_sig();
+    let mut was_video = false;
     let mut last = Instant::now() - Duration::from_secs(1);
     loop {
         let mut dirty = false;
@@ -146,11 +147,12 @@ fn main() -> anyhow::Result<()> {
             unsafe { esp_restart() };
         }
         // redraw the bar on button changes and when widgets / their reported values change
-        if dirty || bar_sig != ui::bar_sig() {
+        let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;
+        if dirty || bar_sig != ui::bar_sig() || video != was_video {
             bar_sig = ui::bar_sig();
+            was_video = video;
             ui::draw_bar(&down);
         }
-        let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;
         if !video && last.elapsed() > Duration::from_millis(500) {
             ui::draw_info();
             last = Instant::now();

@@ -16,13 +16,14 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys::h264::*;
 
-use crate::board::LCD_W;
+use crate::board::{LCD_H, LCD_W};
 use crate::config::{self, Config};
 use crate::gfx::{rgb, BLACK};
 use crate::{http, rtsp};
 use crate::{lcd, net, tune, ui, web};
 
-/// Rows 0..CAM_VIEW_H-1 of the screen belong to the video.
+/// Rows 0..CAM_VIEW_H-1 hold the status screens; the video itself covers the whole screen
+/// (the shutter / switch buttons are drawn over it, see `ui::overlay`).
 pub const CAM_VIEW_H: i32 = 180;
 
 /// Multipart reassembly buffer (PSRAM).
@@ -156,17 +157,17 @@ fn pk(v: i32) -> usize {
     (((v >> 8) + PACK_OFF) as usize) & (PACK_LEN - 1)
 }
 
-/// Scale an I420 picture to fit LCD_W x CAM_VIEW_H (keeping aspect) and push it.
+/// Scale an I420 picture to fit the whole screen (keeping aspect) and push it.
 fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     if web::ota_progress() >= 0 {
         return; // OTA screen owns the display
     }
     let (mut dw, mut dh) = (LCD_W, sh * LCD_W / sw);
-    if dh > CAM_VIEW_H {
-        dh = CAM_VIEW_H;
-        dw = sw * CAM_VIEW_H / sh;
+    if dh > LCD_H {
+        dh = LCD_H;
+        dw = sw * LCD_H / sh;
     }
-    let (ox, oy) = ((LCD_W - dw) / 2, (CAM_VIEW_H - dh) / 2);
+    let (ox, oy) = ((LCD_W - dw) / 2, (LCD_H - dh) / 2);
     let (swu, shu) = (sw as usize, sh as usize);
     let (y_pl, rest) = buf.split_at(swu * shu);
     let (u_pl, v_pl) = rest.split_at((swu / 2) * (shu / 2));
@@ -195,9 +196,9 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
                 *d = R_T[pk(c + RV_T[v])] | G_T[pk(c + GU_T[u] + GV_T[v])] | B_T[pk(c + BU_T[u])];
             }
         }
-        if dh < CAM_VIEW_H || dw < LCD_W {
+        if dh < LCD_H || dw < LCD_W {
             // letterbox bars (only needed when the stream is not 4:3)
-            for y in 0..CAM_VIEW_H {
+            for y in 0..LCD_H {
                 for x in 0..LCD_W {
                     if y < oy || y >= oy + dh || x < ox || x >= ox + dw {
                         fb[(y * LCD_W + x) as usize] = BLACK;
@@ -206,7 +207,7 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
             }
         }
         ui::overlay(&mut s.canvas(), true);
-        s.flush(0, 0, LCD_W, CAM_VIEW_H);
+        s.flush(0, 0, LCD_W, LCD_H);
     });
 }
 
