@@ -72,7 +72,7 @@ pub fn toast(msg: &str, col: u16, ms: u64) {
 /// Battery icon + percentage, right-aligned to `right`; nothing when no battery is fitted.
 fn draw_battery(c: &mut Canvas, right: i32, y: i32) {
     let b = battery::get();
-    if !b.present {
+    if !b.present || !crate::tune::show_bat() {
         return;
     }
     let low = !b.charging && b.level <= battery::LOW_LEVEL;
@@ -113,6 +113,17 @@ fn battery_icon_text(c: &mut Canvas, right: i32, y: i32, b: &battery::Battery, c
         for (j, (dx, w)) in BOLT.iter().enumerate() {
             c.fill(x0 + dx, y0 + j as i32, *w, 1, fg);
         }
+    }
+}
+
+/// "Cửa đang mở" -> "Mở", "Cửa đóng" -> "Đóng": next to the door icon only the state is needed.
+fn short_state(t: &str) -> String {
+    let t = t.strip_prefix("Cửa ").unwrap_or(t);
+    let t = t.strip_prefix("đang ").unwrap_or(t);
+    let mut ch = t.chars();
+    match ch.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + ch.as_str(),
+        None => String::new(),
     }
 }
 
@@ -183,7 +194,7 @@ fn draw_sensor_pills(c: &mut Canvas) {
         }
         let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (DOOR_OPEN, WHITE) } else { (PANEL, WHITE) };
         if w.kind == Kind::Contact {
-            let t = fit(&t, max - 22);
+            let t = fit(&short_state(&t), max - 22);
             let pw = FONT_16.text_width(&t) + 16 + 22;
             c.round_rect(6, y, pw, 24, 12, bg);
             door_icon(c, 6 + 8, y + 3, widgets::is_on(w) == Some(true), fg, bg);

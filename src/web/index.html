@@ -383,6 +383,9 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div><dt>PSRAM trống</dt><dd class="num" id="f-psram">–</dd></div>
         <div><dt>Đã chạy</dt><dd class="num" id="f-up">–</dd></div>
       </dl>
+      <div class="card-b hidden" id="bat-opt">
+        <div class="cam-opt"><button id="show-bat" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Hiện pin trên thiết bị</button></div>
+      </div>
     </section>
 
     <!-- tuya widgets -->
@@ -655,8 +658,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="field"><label for="w-unit">Đơn vị</label><input id="w-unit" maxlength="8" placeholder="°C"></div>
       </div>
       <div class="grid2" data-k="contact">
-        <div class="field"><label for="w-on">Chữ khi bật</label><input id="w-on" maxlength="24" placeholder="Cửa đang mở"></div>
-        <div class="field"><label for="w-off">Chữ khi tắt</label><input id="w-off" maxlength="24" placeholder="Cửa đóng"></div>
+        <div class="field"><label for="w-on">Chữ khi bật</label><input id="w-on" maxlength="24" placeholder="Mở"></div>
+        <div class="field"><label for="w-off">Chữ khi tắt</label><input id="w-off" maxlength="24" placeholder="Đóng"></div>
       </div>
       <div data-k="sensor contact">
         <button id="w-overlay" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Hiện nổi trên video</button>
@@ -778,7 +781,7 @@ async function poll() {
   if (!poll.lastHist || Date.now() - poll.lastHist > 60000) { poll.lastHist = Date.now(); loadDiag(); }
 
   const bat = s.battery;
-  show('bat-badge', !!bat);
+  show('bat-badge', !!bat); show('bat-opt', !!bat);
   if (bat) {
     const bb = $('bat-badge'), lv = Math.max(0, Math.min(100, bat.level));
     bb.className = 'badge bat num ' + (bat.charging ? 'ok' : bat.level <= 20 ? 'bad' : bat.level <= 40 ? 'warn' : '');
@@ -949,7 +952,7 @@ function guess(dev, dp, m) {
   const code = (m.code || '').toLowerCase(), v = typeof m.values === 'string' ? (() => { try { return JSON.parse(m.values); } catch (e) { return {}; } })() : (m.values || {});
   const base = { cid: dev.cid, dp: +dp, code, open: 'open', stop: 'stop', close: 'close', scale: 1, unit: '', on_text: '', off_text: '', overlay: false };
   if (m.type === 'Boolean') {
-    if (/contact|pir|presence|motion|water|smoke|gas/.test(code)) return { ...base, kind: 'contact', on_text: code.includes('contact') ? 'Cửa đang mở' : 'Có', off_text: code.includes('contact') ? 'Cửa đóng' : 'Không', overlay: true };
+    if (/contact|pir|presence|motion|water|smoke|gas/.test(code)) return { ...base, kind: 'contact', on_text: code.includes('contact') ? 'Mở' : 'Có', off_text: code.includes('contact') ? 'Đóng' : 'Không', overlay: true };
     return { ...base, kind: 'switch' };
   }
   if (m.type === 'Integer' || m.type === 'Value') {
@@ -1066,7 +1069,7 @@ async function pickCamera(ch) {
 }
 function fillShowCam() {
   const on = cfg.show_cam !== 0;
-  $('show-cam').setAttribute('aria-checked', on);
+  $('show-cam').setAttribute('aria-checked', on); $('show-bat').setAttribute('aria-checked', cfg.show_bat !== 0);
   $('show-cam-h').textContent = on ? 'Tắt để thiết bị ngừng nhận hình (mát hơn), cả màn hình dành cho widget.'
     : 'Camera đang tắt: thiết bị không nhận hình, màn hình hiện các widget. Ảnh dưới đây vẫn xem được.';
 }
@@ -1077,6 +1080,16 @@ $('show-cam').onclick = async () => {
     const r = await postJSON('/api/tune', { show_cam: v });
     if (!r.ok) throw new Error(await r.text());
     cfg.show_cam = v; fillShowCam(); toast(v ? 'Đã bật camera trên thiết bị' : 'Đã tắt camera trên thiết bị');
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
+  b.disabled = false;
+};
+$('show-bat').onclick = async () => {
+  const b = $('show-bat'), v = cfg.show_bat !== 0 ? 0 : 1;
+  b.disabled = true;
+  try {
+    const r = await postJSON('/api/tune', { show_bat: v });
+    if (!r.ok) throw new Error(await r.text());
+    cfg.show_bat = v; b.setAttribute('aria-checked', v !== 0); toast(v ? 'Đã hiện pin trên thiết bị' : 'Đã ẩn pin trên thiết bị');
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
   b.disabled = false;
 };

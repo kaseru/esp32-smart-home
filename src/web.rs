@@ -34,7 +34,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 12] = ["heat_auto", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 13] = ["show_bat", "heat_auto", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -165,6 +165,7 @@ fn status_json() -> String {
         "key_int": (cam::key_interval() * 10.0).round() / 10.0,
         "wifi_txp": c.wifi_txp,
         "show_cam": c.show_cam != 0,
+        "show_bat": c.show_bat != 0,
         "charging": m.charging,
         "heap_int_largest": m.ram_largest,
         // null when no battery is fitted; mv = -1 if the ADC calibration is unavailable

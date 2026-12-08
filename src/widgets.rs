@@ -160,8 +160,8 @@ fn migrate(c: &Config) -> Vec<Widget> {
             name: "Cảm biến cửa".into(),
             kind: Kind::Contact,
             cid: c.tuya_door_cid.clone(),
-            on_text: "Cửa đang mở".into(),
-            off_text: "Cửa đóng".into(),
+            on_text: "Mở".into(),
+            off_text: "Đóng".into(),
             overlay: true,
             ..base
         });

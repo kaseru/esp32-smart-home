@@ -57,6 +57,8 @@ pub struct Config {
     pub wifi_txp: u8,
     /// 1 = stream the camera, 0 = camera hidden (no stream, the screen shows the widgets).
     pub show_cam: u8,
+    /// 1 = show the battery icon on the screen.
+    pub show_bat: u8,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -96,6 +98,7 @@ impl Default for Config {
             cpu_mhz: 240,
             wifi_txp: 20,
             show_cam: 1,
+            show_bat: 1,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -113,7 +116,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 32] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 33] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -144,6 +147,7 @@ impl Config {
             ("cpu_mhz", U16(&mut self.cpu_mhz)),
             ("wifi_txp", U8(&mut self.wifi_txp)),
             ("show_cam", U8(&mut self.show_cam)),
+            ("show_bat", U8(&mut self.show_bat)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),
