@@ -88,6 +88,9 @@ fn task() {
     let mut flaps: Vec<bool> = Vec::with_capacity(FLAP_WINDOW);
     let mut last_pin = unsafe { gpio_get_level(PIN_CHARGING) } != 0;
     let mut logged = Battery::default();
+    // Level shown to the user; None until a battery has been seen.
+    let mut shown: Option<u8> = None;
+    let mut prev_present = false;
     loop {
         // 8 samples per tick to smooth out Wi-Fi / backlight noise.
         let mut sum = 0;
@@ -122,7 +125,27 @@ fn task() {
                 if unsafe { adc_cali_raw_to_voltage(cali, raw, &mut v) } == ESP_OK { v * 2 } else { -1 }
             };
             let present = raw >= RAW_ABSENT && flaps.iter().filter(|&&f| f).count() < FLAPS_ABSENT;
-            let b = Battery { present, level: if present { level_of(raw + RAW_OFFSET) } else { 0 }, mv, charging: pin };
+            if present != prev_present {
+                // battery plugged / removed: old samples belong to another circuit state
+                prev_present = present;
+                shown = None;
+                hist.clear();
+                hist.push(raw);
+            }
+            let level = if present {
+                let target = level_of(raw + RAW_OFFSET);
+                // Voltage sags under load and rises on the charger: only move the % the way the
+                // battery really goes (up while charging, down otherwise), 1 % per tick.
+                let cur = shown.unwrap_or(target);
+                let next = if target > cur && pin { cur + 1 } else if target < cur && !pin { cur - 1 } else { cur };
+                let next = if shown.is_none() { target } else { next };
+                shown = Some(next);
+                next
+            } else {
+                shown = None;
+                0
+            };
+            let b = Battery { present, level, mv, charging: pin };
             *BAT.lock().unwrap() = b;
             if b.present != logged.present || b.charging != logged.charging || b.level.abs_diff(logged.level) >= 5 {
                 log::info!("battery: raw {raw} {} mV {}% present {} charging {}", b.mv, b.level, b.present, b.charging);
