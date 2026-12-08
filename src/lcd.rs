@@ -145,12 +145,21 @@ pub fn init() -> Result<(), EspError> {
 }
 
 impl Screen {
-    /// Rotate the picture 180° (the 240x240 glass sits at the bottom of the controller's 240x320
-    /// RAM, so mirroring both axes needs an 80-row offset). Redraws the whole frame.
-    pub fn set_flip(&mut self, on: bool) {
+    /// Rotate the picture by `rot` x 90° and redraw. The 240x240 glass is the part of the
+    /// controller's 240x320 RAM that starts at row 0, so whenever the 320-long axis (rows, MY)
+    /// runs backwards the picture is 80 pixels in: that offset goes on x when x/y are swapped.
+    pub fn set_rotation(&mut self, rot: u8) {
+        let (swap, mx, my) = match rot {
+            1 => (true, true, false),
+            2 => (false, true, true),
+            3 => (true, false, true),
+            _ => (false, false, false),
+        };
+        let gap = if my { 80 } else { 0 };
         unsafe {
-            esp_lcd_panel_mirror(self.panel, on, on);
-            esp_lcd_panel_set_gap(self.panel, 0, if on { 80 } else { 0 });
+            esp_lcd_panel_swap_xy(self.panel, swap);
+            esp_lcd_panel_mirror(self.panel, mx, my);
+            if swap { esp_lcd_panel_set_gap(self.panel, gap, 0) } else { esp_lcd_panel_set_gap(self.panel, 0, gap) };
         }
         self.flush_all();
     }

@@ -59,8 +59,8 @@ pub struct Config {
     pub show_cam: u8,
     /// 1 = show the battery icon on the screen.
     pub show_bat: u8,
-    /// 1 = screen rotated 180° (charging port at the top).
-    pub lcd_flip: u8,
+    /// Screen rotation in 90° steps (0..=3).
+    pub lcd_rot: u8,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -101,7 +101,7 @@ impl Default for Config {
             wifi_txp: 20,
             show_cam: 1,
             show_bat: 1,
-            lcd_flip: 0,
+            lcd_rot: 0,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -151,7 +151,7 @@ impl Config {
             ("wifi_txp", U8(&mut self.wifi_txp)),
             ("show_cam", U8(&mut self.show_cam)),
             ("show_bat", U8(&mut self.show_bat)),
-            ("lcd_flip", U8(&mut self.lcd_flip)),
+            ("lcd_rot", U8(&mut self.lcd_rot)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),

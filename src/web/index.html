@@ -451,9 +451,14 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </div>
           <p class="hint" id="heat-h"></p>
         </div>
-        <div class="cam-opt">
-          <button id="lcd-flip" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Xoay ngược màn hình 180°</button>
-          <p class="muted small">Dùng khi thiết bị đặt cổng sạc ở phía trên.</p>
+        <div class="field narrow">
+          <span class="lbl" id="rot-l">Xoay màn hình</span>
+          <div class="seg" role="radiogroup" aria-labelledby="rot-l" id="rot">
+            <button type="button" role="radio" data-v="0">0°</button>
+            <button type="button" role="radio" data-v="1">90°</button>
+            <button type="button" role="radio" data-v="2">180°</button>
+            <button type="button" role="radio" data-v="3">270°</button>
+          </div>
         </div>
         <div class="field narrow">
           <label for="bl">Độ sáng màn hình <span class="muted num" id="bl-v"></span></label>
@@ -1087,16 +1092,6 @@ $('show-cam').onclick = async () => {
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
   b.disabled = false;
 };
-$('lcd-flip').onclick = async () => {
-  const b = $('lcd-flip'), v = cfg.lcd_flip ? 0 : 1;
-  b.disabled = true;
-  try {
-    const r = await postJSON('/api/tune', { lcd_flip: v });
-    if (!r.ok) throw new Error(await r.text());
-    cfg.lcd_flip = v; b.setAttribute('aria-checked', v === 1); toast(v ? 'Đã xoay ngược màn hình' : 'Đã xoay màn hình về mặc định');
-  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
-  b.disabled = false;
-};
 $('show-bat').onclick = async () => {
   const b = $('show-bat'), v = cfg.show_bat !== 0 ? 0 : 1;
   b.disabled = true;
@@ -1219,9 +1214,9 @@ const vmHint = (v) => {
     : keyInt ? `Chỉ giải mã khung chính: hình đổi khoảng ${keyInt.toLocaleString('vi-VN')} giây một lần, CPU nhẹ hơn nhiều.`
     : 'Chỉ giải mã khung chính: hình đổi theo nhịp khung chính của đầu thu, CPU nhẹ hơn nhiều.';
 };
-const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint);
+const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSeg = seg('rot');
 function fillTune() {
-  $('lcd-flip').setAttribute('aria-checked', !!cfg.lcd_flip); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
+  rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
@@ -1262,7 +1257,7 @@ function fillEff(s) {
 $('bl').oninput = () => ($('bl-v').textContent = $('bl').value + '%');
 function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
-  return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
+  return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
 }
 async function saveTune() {
