@@ -39,6 +39,10 @@ CONFIG_LWIP_TCP_WND_DEFAULT=65534
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
 CONFIG_LWIP_WND_SCALE=n
+# Socket budget (default 10 was full: snapshots failed with ENFILE / "TooManyOpenFiles"):
+# web server 1 listen + 1 ctrl + up to 4 browser connections, RTSP 2, Tuya 1, NVR snapshot /
+# config 1-2, plus overlap while a connection is replaced. Each unused slot costs a few bytes.
+CONFIG_LWIP_MAX_SOCKETS=16
 
 # HTTP server (config page + OTA)
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
