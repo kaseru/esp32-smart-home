@@ -194,6 +194,10 @@ dialog.wide{width:min(92vw,560px)}
 .cam .thumb .badge{position:absolute;top:8px;left:8px;z-index:1;background:var(--card);box-shadow:var(--shadow)}
 .col{display:grid;gap:16px;min-width:0}
 .reset-note{margin-top:4px;color:var(--warning)}
+.log-h{margin:16px 0 8px;font-size:14px;line-height:20px;font-weight:600}
+.logbox{max-height:320px;overflow:auto;padding:8px 12px;border-radius:8px;background:var(--muted);
+  font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.logbox .e{color:var(--destructive)}.logbox .w{color:var(--warning)}
 .scr{display:grid;justify-items:center;gap:8px}
 .scr .frame{position:relative;width:240px;max-width:100%;aspect-ratio:1;display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:var(--muted-fg);border:1px solid var(--border)}
@@ -366,6 +370,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   </div>
   <div id="warn-net" class="alert bad hidden" role="alert">
     <svg class="i"><use href="#i-alert"/></svg><div class="t"><p>Mất kết nối tới thiết bị, đang thử lại…</p></div>
+  </div>
+  <div id="stuck" class="alert bad hidden" role="alert">
+    <svg class="i"><use href="#i-alert"/></svg><div class="t"><p><b>Thiết bị đang kẹt.</b> <span id="stuck-t"></span></p>
+      <p class="muted small">Chi tiết ở Cài đặt › Chẩn đoán › Nhật ký thiết bị.</p></div>
   </div>
 
   <div class="row">
@@ -623,12 +631,15 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 
       <details class="group" id="g-diag">
         <summary><div class="ico"><svg class="i"><use href="#i-mem"/></svg></div>
-          <div class="t"><h3>Chẩn đoán</h3><p class="muted small">CPU và bộ nhớ của từng tác vụ, cập nhật mỗi 5 giây</p></div>
+          <div class="t"><h3>Chẩn đoán</h3><p class="muted small">CPU, bộ nhớ của từng tác vụ và nhật ký thiết bị, cập nhật mỗi 5 giây</p></div>
           <span class="val" data-sum="diag"></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
         <div class="body">
           <dl class="kv" id="diag-ram"></dl>
           <div class="tblwrap"><table class="tbl"><thead><tr><th>Tác vụ</th><th class="r">CPU</th><th class="r">Stack còn trống</th><th>Stack nằm ở</th></tr></thead><tbody id="diag-tb"><tr><td colspan="4" class="muted">Đang tải…</td></tr></tbody></table></div>
           <p class="hint">CPU tính theo % của một nhân. Stack còn trống là mức thấp nhất từng xuống; dưới 512 byte là sắp tràn.</p>
+          <h4 class="log-h">Nhật ký thiết bị</h4>
+          <div class="logbox" id="diag-log" role="log" aria-label="Nhật ký thiết bị"><p class="muted">Đang tải…</p></div>
+          <p class="hint">120 dòng gần nhất, mới nhất ở dưới. Số trong ngoặc là mili giây từ lúc khởi động.</p>
         </div>
       </details>
 
@@ -808,6 +819,7 @@ async function poll() {
   $('f-psram').textContent = `${(s.heap_psram / 1048576).toFixed(1)} / ${(s.heap_psram_total / 1048576).toFixed(1)} MB`;
   $('f-up').textContent = fmtUp(s.uptime);
   $('f-reset').textContent = s.last_reset || ''; show('f-reset', !!s.last_reset);
+  $('stuck-t').textContent = s.stuck || ''; show('stuck', !!s.stuck);
   fillRam(s);
   if (!poll.lastHist || Date.now() - poll.lastHist > 60000) { poll.lastHist = Date.now(); loadDiag(); }
 
@@ -1366,7 +1378,13 @@ async function loadDiag() {
   let d;
   try { d = await (await api('/api/diag')).json(); } catch (e) { return; }
   hist = d.history.filter((h) => h[1] > 0);
-  drawChart(); fillHistTable(); fillDiag(d.tasks);
+  drawChart(); fillHistTable(); fillDiag(d.tasks); fillLog(d.log || []);
+}
+function fillLog(lines) {
+  const box = $('diag-log'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  if (!lines.length) return box.replaceChildren(el('p', 'muted', 'Chưa có dòng nào.'));
+  box.replaceChildren(...lines.map((l) => el('div', l[0] === 'E' ? 'e' : l[0] === 'W' ? 'w' : '', l)));
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 function svgEl(tag, attrs, text) {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);

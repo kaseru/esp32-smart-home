@@ -138,6 +138,7 @@ fn status_json() -> String {
         "rssi": net::rssi(),
         "uptime": unsafe { esp_timer_get_time() } / 1_000_000,
         "last_reset": crate::last_reset(),
+        "stuck": crate::stuck(),
         "heap_int": unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL) },
         "heap_psram": unsafe { heap_caps_get_free_size(MALLOC_CAP_SPIRAM) },
         "cam_state": st as u8,
@@ -323,7 +324,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             .iter()
             .map(|h| json!([h.t, if h.temp.is_nan() { -1.0 } else { (h.temp * 10.0).round() / 10.0 }, h.cpu[0], h.cpu[1], h.ram_min_kb, h.level]))
             .collect();
-        let body = json!({ "tasks": tasks, "history": hist }).to_string();
+        let body = json!({ "tasks": tasks, "history": hist, "log": crate::weblog::lines() }).to_string();
         send(req, 200, "application/json", body.as_bytes())
     })?;
 

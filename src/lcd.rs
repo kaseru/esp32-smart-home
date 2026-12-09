@@ -5,7 +5,7 @@
 
 use core::ffi::c_void;
 use core::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, TryLockError};
 use std::time::Duration;
 
@@ -32,10 +32,47 @@ unsafe impl Send for Screen {}
 
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 
+// Who holds the screen and what it is doing, so a hang can be located from the web page.
+/// FreeRTOS handle of the task holding the screen (0 = free).
+static HOLDER: AtomicUsize = AtomicUsize::new(0);
+/// When it took the screen (cam::now_ms).
+static HELD_SINCE: AtomicU32 = AtomicU32::new(0);
+/// What it is doing: see `STAGES`.
+static STAGE: AtomicU8 = AtomicU8::new(0);
+const STAGES: [&str; 5] = [
+    "đang vẽ (chưa gửi ra màn hình)",
+    "vẽ xong, chờ bộ đệm DMA",
+    "gửi lệnh SPI (esp_lcd_panel_draw_bitmap)",
+    "chờ SPI truyền xong",
+    "đổi hướng xoay màn hình",
+];
+fn stage(s: u8) {
+    STAGE.store(s, Ordering::Relaxed);
+}
+
 /// Run `f` with exclusive access to the screen (framebuffer + panel).
 pub fn with<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     let mut g = SCREEN.lock().unwrap();
-    f(g.as_mut().expect("lcd::init not called"))
+    stage(0);
+    HELD_SINCE.store(crate::cam::now_ms(), Ordering::Relaxed);
+    HOLDER.store(unsafe { xTaskGetCurrentTaskHandle() } as usize, Ordering::Relaxed);
+    let r = f(g.as_mut().expect("lcd::init not called"));
+    HOLDER.store(0, Ordering::Relaxed);
+    r
+}
+
+/// The screen has been held for more than `min_ms`: (task name, ms held, what it is doing).
+pub fn held_too_long(min_ms: u32) -> Option<(String, u32, &'static str)> {
+    let h = HOLDER.load(Ordering::Relaxed);
+    if h == 0 {
+        return None;
+    }
+    let ms = crate::cam::now_ms().wrapping_sub(HELD_SINCE.load(Ordering::Relaxed));
+    if ms <= min_ms {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(pcTaskGetName(h as TaskHandle_t)) }.to_string_lossy().into_owned();
+    Some((name, ms, STAGES.get(STAGE.load(Ordering::Relaxed) as usize).copied().unwrap_or("?")))
 }
 
 /// Set by `screenshot_bmp`: the next `flush` (done by whoever is drawing, under the lock) copies
@@ -217,6 +254,7 @@ impl Screen {
             _ => (false, false, false),
         };
         let gap = if my { 80 } else { 0 };
+        stage(4);
         unsafe {
             esp_lcd_panel_swap_xy(self.panel, swap);
             esp_lcd_panel_mirror(self.panel, mx, my);
@@ -258,6 +296,7 @@ impl Screen {
         let mut r = 0;
         while r < h {
             let n = (h - r).min(rows_per);
+            stage(1);
             if !sem_take(self.free) {
                 log::warn!("lcd: DMA strip not released after {SEM_WAIT_MS} ms");
             }
@@ -268,6 +307,7 @@ impl Screen {
                     ptr::copy_nonoverlapping(self.fb.as_ptr().add(src), dst.add((k * w) as usize), w as usize);
                 }
             }
+            stage(2);
             let e = unsafe { esp_lcd_panel_draw_bitmap(self.panel, x, y + r, x + w, y + r + n, dst as *const c_void) };
             if e != ESP_OK {
                 // nothing was queued, so no transfer-done will hand this strip back
@@ -277,6 +317,7 @@ impl Screen {
             bi = (bi + 1) % NBUF;
             r += n;
         }
+        stage(3);
         // Wait until every strip has gone out, then hand the tokens back (a give beyond the
         // count of NBUF is refused, so a lost token can't leave the count short or too high).
         for _ in 0..NBUF {
@@ -291,5 +332,6 @@ impl Screen {
             *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.clone());
             SHOT_CV.notify_all();
         }
+        stage(0);
     }
 }

@@ -22,10 +22,12 @@ mod tune;
 mod tuya;
 mod ui;
 mod web;
+mod weblog;
 mod widgets;
 
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
@@ -70,40 +72,29 @@ fn spawn_with(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, psr
 //
 // Every drawing thread can block inside the LCD driver while holding the screen, and then the
 // other drawing thread blocks on the screen lock too: the picture freezes and the buttons stop.
-// The check therefore runs on the sysmon thread, which never draws.
+// The check runs on the sysmon thread, which never draws. It only reports (web page + log):
+// where the hang is, so it can be fixed.
 
 /// Last pass of the main loop (cam::now_ms).
 static MAIN_BEAT: AtomicU32 = AtomicU32::new(0);
 /// Main loop silent this long = stuck (it passes at least every 50 ms).
 const MAIN_STUCK_MS: u32 = 15_000;
+/// Screen held this long by one task = stuck (a frame takes tens of ms).
+const LCD_STUCK_MS: u32 = 5_000;
 /// Still "playing" with no picture this long = the cam task is stuck (it reconnects after 20 s).
 const CAM_STUCK_MS: u32 = 60_000;
-/// Why the last restart was ours, kept across esp_restart() in RTC memory: magic | code.
-const STUCK_MAGIC: u32 = 0x5717_0000;
-#[link_section = ".rtc_noinit.stuck"]
-static mut STUCK_NOTE: u32 = 0;
-/// Code read at boot: 0 none, 1 main loop stuck, 2 cam task stuck.
-static BOOT_NOTE: AtomicU8 = AtomicU8::new(0);
+/// What is stuck right now ("" = nothing).
+static STUCK: Mutex<String> = Mutex::new(String::new());
 
-fn read_stuck_note() {
-    unsafe {
-        let v = core::ptr::read_volatile(core::ptr::addr_of!(STUCK_NOTE));
-        if v & 0xFFFF_0000 == STUCK_MAGIC {
-            BOOT_NOTE.store((v & 0xFF) as u8, Ordering::Relaxed);
-        }
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(STUCK_NOTE), 0);
-    }
+/// What is stuck right now, in Vietnamese ("" = all fine). Shown on the web page.
+pub fn stuck() -> String {
+    STUCK.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
 /// Why the device restarted last time, when it was not a normal power-on / requested reboot
 /// ("" otherwise). Shown on the web page.
 #[allow(non_upper_case_globals)]
 pub fn last_reset() -> &'static str {
-    match BOOT_NOTE.load(Ordering::Relaxed) {
-        1 => return "Lần trước tự khởi động lại vì màn hình bị treo",
-        2 => return "Lần trước tự khởi động lại vì camera không ra hình",
-        _ => {}
-    }
     match unsafe { esp_reset_reason() } {
         esp_reset_reason_t_ESP_RST_PANIC => "Lần trước khởi động lại vì lỗi phần mềm",
         esp_reset_reason_t_ESP_RST_INT_WDT | esp_reset_reason_t_ESP_RST_TASK_WDT | esp_reset_reason_t_ESP_RST_WDT => {
@@ -114,26 +105,33 @@ pub fn last_reset() -> &'static str {
     }
 }
 
-/// Called once a second by the sysmon thread: restart when the main loop or the cam task is stuck.
+/// Called once a second by the sysmon thread: find out what hangs, log it once and keep it for
+/// the web page until it recovers. Never restarts anything.
 pub fn check_stuck() {
     if web::ota_progress() >= 0 {
         return; // flash erase / write stalls every task now and then: not a hang
     }
-    let why = if cam::now_ms().wrapping_sub(MAIN_BEAT.load(Ordering::Relaxed)) > MAIN_STUCK_MS {
-        1
-    } else if cam::state() == cam::CamState::Playing && cam::frame_age_ms() > CAM_STUCK_MS {
-        2
-    } else {
-        return;
-    };
-    log::error!(
-        "stuck: {}, restarting",
-        if why == 1 { "main loop (screen)" } else { "cam task (no picture)" }
-    );
-    unsafe {
-        core::ptr::write_volatile(core::ptr::addr_of_mut!(STUCK_NOTE), STUCK_MAGIC | why);
-        esp_restart();
+    let mut what: Vec<String> = Vec::new();
+    if let Some((task, ms, doing)) = lcd::held_too_long(LCD_STUCK_MS) {
+        what.push(format!("Màn hình bị giữ {} s bởi tác vụ \"{task}\", đang {doing}", ms / 1000));
     }
+    let main_ms = cam::now_ms().wrapping_sub(MAIN_BEAT.load(Ordering::Relaxed));
+    if main_ms > MAIN_STUCK_MS {
+        what.push(format!("Vòng lặp chính (nút bấm, màn hình trạng thái) đứng {} s", main_ms / 1000));
+    }
+    if cam::state() == cam::CamState::Playing && cam::frame_age_ms() > CAM_STUCK_MS {
+        what.push(format!("Camera báo đang xem nhưng {} s không ra hình", cam::frame_age_ms() / 1000));
+    }
+    let now = what.join("; ");
+    let Ok(mut s) = STUCK.lock() else { return };
+    if now.is_empty() != s.is_empty() {
+        if now.is_empty() {
+            log::warn!("stuck: recovered");
+        } else {
+            log::error!("stuck: {now}");
+        }
+    }
+    *s = now;
 }
 
 fn power_latch() {
@@ -158,9 +156,8 @@ fn power_latch() {
 
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
-    esp_idf_svc::log::EspLogger::initialize_default();
+    weblog::init();
 
-    read_stuck_note();
     MAIN_BEAT.store(cam::now_ms(), Ordering::Relaxed);
     power_latch();
     lcd::init()?;
