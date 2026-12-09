@@ -178,8 +178,18 @@ vào mục "Kết quả" ở cuối plan này.
     `spi_device_get_trans_result(..., portMAX_DELAY)`.
   - Một lần truyền DMA không bao giờ xong, nên lệnh `draw_bitmap` tiếp theo chờ mãi. Giới hạn 500 ms ở
     `src/lcd.rs` không cứu được vì chỗ chờ nằm trong driver.
-- Đang thử **1a** từ 2026-12-09 ~19:55: qua `/api/tune` đặt `cpu_mhz=240` và `heat_auto=0`, đã lưu NVS. Cần
-  người dùng tắt/bật nguồn để thoát lần treo này, sau đó chạy ít nhất 12 giờ.
+- Đã thử đặt 1a (`cpu_mhz=240`, `heat_auto=0`) nhưng trả lại "Tự động" ngay. Người dùng không muốn bỏ giảm
+  xung. Ngoài ra driver SPI vốn đã giữ khoá APB trong lúc truyền, nên khả năng lỗi do đổi xung CPU là thấp.
+- Nghi phạm mới:
+  - Commit 741d1c5 (2026-12-08) bật `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y`.
+  - Theo Kconfig của `esp_driver_spi`, tuỳ chọn này làm `SPI_MASTER_ISR_IN_IRAM` bị tắt. Ngắt báo "SPI truyền
+    xong" và phần khoá bus vì thế không còn nằm trong IRAM.
+- **Đã sửa ở v0.7.8**, gộp hướng (c) với việc bỏ hẳn chỗ chờ vô hạn:
+  - `src/lcd.rs` không dùng esp_lcd nữa. Panel được điều khiển bằng `spi_device` giữ bus vĩnh viễn và chỉ dùng
+    giao dịch polling, nên không cần ngắt, không cần hàng đợi.
+  - Mỗi lần chờ tối đa 50 ms. Nếu bus thật sự kẹt thì bỏ qua khung đó, nhả khoá màn hình và báo lỗi trong
+    `stuck`, ghi rõ "Bus SPI màn hình không truyền xong".
+  - Log `tuya: rx cmd 10` hạ xuống mức debug để giữ được bằng chứng lâu hơn.
 - Ghi nhận thêm:
   - Khi màn hình bị giữ, `/api/reboot`, OTA và lưu config đều không khởi động lại được. Lý do: vòng lặp chính gọi
     `ui::splash` trước `esp_restart` (`src/main.rs:216`), mà `ui::splash` cần khoá màn hình.

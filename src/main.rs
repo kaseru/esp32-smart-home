@@ -115,6 +115,9 @@ pub fn check_stuck() {
     if let Some((task, ms, doing)) = lcd::held_too_long(LCD_STUCK_MS) {
         what.push(format!("Màn hình bị giữ {} s bởi tác vụ \"{task}\", đang {doing}", ms / 1000));
     }
+    if let Some(n) = lcd::spi_hung() {
+        what.push(format!("Bus SPI màn hình không truyền xong (lần thứ {n} từ khi khởi động), đang tạm dừng vẽ"));
+    }
     let main_ms = cam::now_ms().wrapping_sub(MAIN_BEAT.load(Ordering::Relaxed));
     if main_ms > MAIN_STUCK_MS {
         what.push(format!("Vòng lặp chính (nút bấm, màn hình trạng thái) đứng {} s", main_ms / 1000));

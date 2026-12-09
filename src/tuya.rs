@@ -148,7 +148,13 @@ impl Session {
     }
 
     fn handle_json(&self, cmd: u32, js: &str) {
-        log::info!("rx cmd {cmd}: {}", js.get(..200).unwrap_or(js));
+        // cmd 10 = answer to the status poll every few seconds: at info level it pushed every
+        // other line out of the 120-line web log within minutes.
+        if cmd == 10 {
+            log::debug!("rx cmd {cmd}: {}", js.get(..200).unwrap_or(js));
+        } else {
+            log::info!("rx cmd {cmd}: {}", js.get(..200).unwrap_or(js));
+        }
         let Ok(j) = serde_json::from_str::<Value>(js) else { return };
         let src = match j.get("data") {
             Some(d) if d.is_object() => d,

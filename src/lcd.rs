@@ -1,7 +1,8 @@
-//! ST7789 240x240 over SPI (esp_lcd) with a PSRAM framebuffer.
+//! ST7789 240x240 over SPI with a PSRAM framebuffer.
 //!
 //! The framebuffer is RGB565 byte-swapped; `flush` copies a rectangle into two internal-RAM
-//! DMA strip buffers (ping-pong) and queues them to the panel.
+//! DMA strip buffers (ping-pong: one goes out while the next is filled) and sends them with
+//! polling SPI transactions that always give up after SPI_WAIT_MS.
 
 use core::ffi::c_void;
 use core::ptr;
@@ -21,10 +22,17 @@ const STRIP_BYTES: usize = (LCD_W * STRIP_ROWS * 2) as usize;
 
 pub struct Screen {
     fb: Vec<u16>,
-    panel: esp_lcd_panel_handle_t,
+    dev: spi_device_handle_t,
     dma: [*mut u16; NBUF],
-    /// Counting semaphore: DMA strip buffers available.
-    free: QueueHandle_t,
+    /// Internal-RAM DMA buffer for command parameters.
+    cmd_buf: *mut u8,
+    /// Descriptor of the transfer on the bus; the driver reads it until polling_end.
+    trans: spi_transaction_t,
+    /// A transfer was started and polling_end has not succeeded yet.
+    in_flight: bool,
+    madctl: u8,
+    /// Offset of the 240x240 glass in the controller's RAM (x, y).
+    gap: (i32, i32),
 }
 
 // The raw handles are only touched while holding the SCREEN mutex.
@@ -42,7 +50,7 @@ static STAGE: AtomicU8 = AtomicU8::new(0);
 const STAGES: [&str; 5] = [
     "đang vẽ (chưa gửi ra màn hình)",
     "vẽ xong, chờ bộ đệm DMA",
-    "gửi lệnh SPI (esp_lcd_panel_draw_bitmap)",
+    "gửi lệnh SPI",
     "chờ SPI truyền xong",
     "đổi hướng xoay màn hình",
 ];
@@ -129,28 +137,40 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
     Some(b)
 }
 
-unsafe extern "C" fn on_trans_done(
-    _io: esp_lcd_panel_io_handle_t,
-    _e: *mut esp_lcd_panel_io_event_data_t,
-    ctx: *mut c_void,
-) -> bool {
-    let mut woken: BaseType_t = 0;
-    xQueueGiveFromISR(ctx as QueueHandle_t, &mut woken);
-    woken != 0
+// ---- SPI transfers. The panel is driven with polling transactions on a device that owns the
+// bus for good: no transfer-done interrupt, no transaction queue, and every wait has a time
+// limit. (v0.7.7 froze for hours inside esp_lcd: a queued transfer never reported done and
+// esp_lcd waits for that with TickType_t::MAX, while holding the screen.)
+
+/// A strip takes < 1 ms on the wire; this long means the bus is not moving.
+const SPI_WAIT_MS: u32 = 50;
+/// A transfer is still on the bus after SPI_WAIT_MS: drawing is skipped until it finishes.
+static SPI_HUNG: AtomicBool = AtomicBool::new(false);
+/// How many times that happened since boot.
+static SPI_TIMEOUTS: AtomicU32 = AtomicU32::new(0);
+
+/// The panel's SPI bus stopped (a transfer did not finish): number of times since boot, when
+/// it is stuck right now.
+pub fn spi_hung() -> Option<u32> {
+    SPI_HUNG.load(Ordering::Relaxed).then(|| SPI_TIMEOUTS.load(Ordering::Relaxed))
 }
 
-/// A strip takes < 2 ms on the wire; waiting longer means a transfer-done was lost. Never wait
-/// forever: that would freeze every thread that draws (the screen stays on the last picture).
-const SEM_WAIT_MS: u32 = 500;
-
-fn sem_take(q: QueueHandle_t) -> bool {
-    let ticks = (SEM_WAIT_MS * configTICK_RATE_HZ / 1000).max(1);
-    unsafe { xQueueSemaphoreTake(q, ticks) != 0 }
+fn ms_to_ticks(ms: u32) -> TickType_t {
+    (ms * configTICK_RATE_HZ / 1000).max(1)
 }
 
-fn sem_give(q: QueueHandle_t) {
-    unsafe { xQueueGenericSend(q, ptr::null(), 0, 0 /* queueSEND_TO_BACK */) };
-}
+const CMD_SLPOUT: u8 = 0x11;
+const CMD_INVON: u8 = 0x21;
+const CMD_DISPON: u8 = 0x29;
+const CMD_CASET: u8 = 0x2A;
+const CMD_RASET: u8 = 0x2B;
+const CMD_RAMWR: u8 = 0x2C;
+const CMD_MADCTL: u8 = 0x36;
+const CMD_COLMOD: u8 = 0x3A;
+const CMD_RAMCTRL: u8 = 0xB0;
+const MADCTL_MY: u8 = 0x80;
+const MADCTL_MX: u8 = 0x40;
+const MADCTL_MV: u8 = 0x20;
 
 pub fn backlight(percent: u8) {
     let p = percent.min(100) as u32;
@@ -194,47 +214,57 @@ pub fn init() -> Result<(), EspError> {
         bus.max_transfer_sz = STRIP_BYTES as i32;
         esp!(spi_bus_initialize(spi_host_device_t_SPI3_HOST, &bus, spi_common_dma_t_SPI_DMA_CH_AUTO))?;
 
-        let free = xQueueCreateCountingSemaphore(NBUF as u32, NBUF as u32);
-        assert!(!free.is_null());
-
-        let mut io: esp_lcd_panel_io_handle_t = ptr::null_mut();
-        let io_cfg = esp_lcd_panel_io_spi_config_t {
-            cs_gpio_num: PIN_LCD_CS,
-            dc_gpio_num: PIN_LCD_DC,
-            spi_mode: 3,
-            pclk_hz: 80 * 1000 * 1000,
-            trans_queue_depth: NBUF + 2,
-            on_color_trans_done: Some(on_trans_done),
-            user_ctx: free as *mut c_void,
-            lcd_cmd_bits: 8,
-            lcd_param_bits: 8,
+        for pin in [PIN_LCD_DC, PIN_LCD_RST] {
+            let io = gpio_config_t { pin_bit_mask: 1u64 << pin, mode: gpio_mode_t_GPIO_MODE_OUTPUT, ..Default::default() };
+            esp!(gpio_config(&io))?;
+        }
+        let dev_cfg = spi_device_interface_config_t {
+            flags: SPI_DEVICE_HALFDUPLEX,
+            clock_speed_hz: 80 * 1000 * 1000,
+            mode: 3,
+            spics_io_num: PIN_LCD_CS,
+            queue_size: 1,
             ..Default::default()
         };
-        esp!(esp_lcd_new_panel_io_spi(
-            spi_host_device_t_SPI3_HOST as esp_lcd_spi_bus_handle_t,
-            &io_cfg,
-            &mut io
-        ))?;
-
-        let mut pcfg: esp_lcd_panel_dev_config_t = Default::default();
-        pcfg.reset_gpio_num = PIN_LCD_RST;
-        pcfg.__bindgen_anon_1.rgb_ele_order = lcd_rgb_element_order_t_LCD_RGB_ELEMENT_ORDER_RGB;
-        pcfg.bits_per_pixel = 16;
-        let mut panel: esp_lcd_panel_handle_t = ptr::null_mut();
-        esp!(esp_lcd_new_panel_st7789(io, &pcfg, &mut panel))?;
-        esp!(esp_lcd_panel_reset(panel))?;
-        esp!(esp_lcd_panel_init(panel))?;
-        esp!(esp_lcd_panel_invert_color(panel, true))?;
-        esp!(esp_lcd_panel_disp_on_off(panel, true))?;
+        let mut dev: spi_device_handle_t = ptr::null_mut();
+        esp!(spi_bus_add_device(spi_host_device_t_SPI3_HOST, &dev_cfg, &mut dev))?;
+        // The panel is the only device on SPI3: keep the bus for good (also needed to hold CS low
+        // across a command and its data).
+        esp!(spi_device_acquire_bus(dev, TickType_t::MAX))?;
 
         let mut dma = [ptr::null_mut(); NBUF];
         for d in dma.iter_mut() {
             *d = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u16;
             assert!(!d.is_null());
         }
+        let cmd_buf = heap_caps_malloc(8, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
+        assert!(!cmd_buf.is_null());
         // > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, so this lands in PSRAM.
         let fb = vec![0u16; (LCD_W * LCD_H) as usize];
-        let mut s = Screen { fb, panel, dma, free };
+        let mut s = Screen {
+            fb,
+            dev,
+            dma,
+            cmd_buf,
+            trans: Default::default(),
+            in_flight: false,
+            madctl: 0,
+            gap: (0, 0),
+        };
+
+        // Same sequence as esp_lcd's ST7789 driver: hardware reset, sleep out, 16-bit colour,
+        // big-endian pixels, inverted colours, display on.
+        gpio_set_level(PIN_LCD_RST, 0);
+        vTaskDelay(ms_to_ticks(10));
+        gpio_set_level(PIN_LCD_RST, 1);
+        vTaskDelay(ms_to_ticks(10));
+        s.cmd(CMD_SLPOUT, &[]);
+        vTaskDelay(ms_to_ticks(100));
+        s.cmd(CMD_MADCTL, &[0]);
+        s.cmd(CMD_COLMOD, &[0x55]);
+        s.cmd(CMD_RAMCTRL, &[0x00, 0xF0]);
+        s.cmd(CMD_INVON, &[]);
+        s.cmd(CMD_DISPON, &[]);
         s.flush_all();
         *SCREEN.lock().unwrap() = Some(s);
     }
@@ -243,6 +273,68 @@ pub fn init() -> Result<(), EspError> {
 }
 
 impl Screen {
+    /// Wait for the transfer on the bus (if any). False = it did not finish in time; it stays
+    /// pending and is checked again before the next transfer.
+    fn finish(&mut self) -> bool {
+        if !self.in_flight {
+            return true;
+        }
+        let hung = SPI_HUNG.load(Ordering::Relaxed);
+        // Once hung, only peek (1 tick) so callers are not held up on every frame.
+        let wait = if hung { 1 } else { ms_to_ticks(SPI_WAIT_MS) };
+        if unsafe { spi_device_polling_end(self.dev, wait) } != ESP_OK {
+            if !hung {
+                let n = SPI_TIMEOUTS.fetch_add(1, Ordering::Relaxed) + 1;
+                SPI_HUNG.store(true, Ordering::Relaxed);
+                log::error!("lcd: SPI transfer not finished after {SPI_WAIT_MS} ms (#{n}), drawing paused");
+            }
+            return false;
+        }
+        self.in_flight = false;
+        if hung {
+            SPI_HUNG.store(false, Ordering::Relaxed);
+            log::warn!("lcd: SPI transfer finished late, drawing resumed");
+        }
+        true
+    }
+
+    /// Start sending `len` bytes at `buf` (DMA-capable) with D/C = `data`; CS stays low
+    /// afterwards when `keep_cs`. False = the previous transfer is still stuck.
+    fn start(&mut self, data: bool, buf: *const u8, len: usize, keep_cs: bool) -> bool {
+        if !self.finish() {
+            return false;
+        }
+        self.trans = spi_transaction_t {
+            flags: if keep_cs { SPI_TRANS_CS_KEEP_ACTIVE } else { 0 },
+            length: len * 8,
+            ..Default::default()
+        };
+        self.trans.__bindgen_anon_1.tx_buffer = buf as *const c_void;
+        unsafe {
+            gpio_set_level(PIN_LCD_DC, data as u32);
+            let e = spi_device_polling_start(self.dev, &mut self.trans, TickType_t::MAX);
+            if e != ESP_OK {
+                log::warn!("lcd: spi_device_polling_start failed ({e})");
+                return false;
+            }
+        }
+        self.in_flight = true;
+        true
+    }
+
+    /// Send a command and its parameters (up to 8 bytes) and wait for it.
+    fn cmd(&mut self, c: u8, params: &[u8]) -> bool {
+        unsafe { *self.cmd_buf = c };
+        if !self.start(false, self.cmd_buf, 1, !params.is_empty()) || !self.finish() {
+            return false;
+        }
+        if params.is_empty() {
+            return true;
+        }
+        unsafe { ptr::copy_nonoverlapping(params.as_ptr(), self.cmd_buf, params.len()) };
+        self.start(true, self.cmd_buf, params.len(), false) && self.finish()
+    }
+
     /// Rotate the picture by `rot` x 90° and redraw. The 240x240 glass is the part of the
     /// controller's 240x320 RAM that starts at row 0, so whenever the 320-long axis (rows, MY)
     /// runs backwards the picture is 80 pixels in: that offset goes on x when x/y are swapped.
@@ -255,11 +347,9 @@ impl Screen {
         };
         let gap = if my { 80 } else { 0 };
         stage(4);
-        unsafe {
-            esp_lcd_panel_swap_xy(self.panel, swap);
-            esp_lcd_panel_mirror(self.panel, mx, my);
-            if swap { esp_lcd_panel_set_gap(self.panel, gap, 0) } else { esp_lcd_panel_set_gap(self.panel, 0, gap) };
-        }
+        self.madctl = if swap { MADCTL_MV } else { 0 } | if mx { MADCTL_MX } else { 0 } | if my { MADCTL_MY } else { 0 };
+        self.cmd(CMD_MADCTL, &[self.madctl]);
+        self.gap = if swap { (gap, 0) } else { (0, gap) };
         self.flush_all();
     }
 
@@ -276,7 +366,17 @@ impl Screen {
         self.flush(0, 0, LCD_W, LCD_H);
     }
 
-    /// Push a rectangle of the framebuffer to the panel (blocks until transferred).
+    /// Copy rows `r..r + n` of the rectangle into DMA strip `bi`.
+    fn fill_strip(&mut self, bi: usize, x: i32, y: i32, w: i32, r: i32, n: i32) {
+        let dst = self.dma[bi];
+        for k in 0..n {
+            let src = ((y + r + k) * LCD_W + x) as usize;
+            unsafe { ptr::copy_nonoverlapping(self.fb.as_ptr().add(src), dst.add((k * w) as usize), w as usize) };
+        }
+    }
+
+    /// Push a rectangle of the framebuffer to the panel. Returns when it is out, or at once
+    /// when the bus is stuck (the rectangle is dropped; the next flush tries again).
     pub fn flush(&mut self, mut x: i32, mut y: i32, mut w: i32, mut h: i32) {
         if x < 0 {
             w += x;
@@ -291,47 +391,59 @@ impl Screen {
         if w <= 0 || h <= 0 {
             return;
         }
-        let rows_per = (LCD_W * STRIP_ROWS) / w;
-        let mut bi = 0;
-        let mut r = 0;
-        while r < h {
-            let n = (h - r).min(rows_per);
-            stage(1);
-            if !sem_take(self.free) {
-                log::warn!("lcd: DMA strip not released after {SEM_WAIT_MS} ms");
-            }
-            let dst = self.dma[bi];
-            for k in 0..n {
-                let src = ((y + r + k) * LCD_W + x) as usize;
-                unsafe {
-                    ptr::copy_nonoverlapping(self.fb.as_ptr().add(src), dst.add((k * w) as usize), w as usize);
-                }
-            }
-            stage(2);
-            let e = unsafe { esp_lcd_panel_draw_bitmap(self.panel, x, y + r, x + w, y + r + n, dst as *const c_void) };
-            if e != ESP_OK {
-                // nothing was queued, so no transfer-done will hand this strip back
-                log::warn!("lcd: draw_bitmap failed ({e})");
-                sem_give(self.free);
-            }
-            bi = (bi + 1) % NBUF;
-            r += n;
-        }
-        stage(3);
-        // Wait until every strip has gone out, then hand the tokens back (a give beyond the
-        // count of NBUF is refused, so a lost token can't leave the count short or too high).
-        for _ in 0..NBUF {
-            if !sem_take(self.free) {
-                log::warn!("lcd: flush not finished after {SEM_WAIT_MS} ms");
-            }
-        }
-        for _ in 0..NBUF {
-            sem_give(self.free);
-        }
+        self.send_rect(x, y, w, h);
         if SHOT_REQ.swap(false, Ordering::AcqRel) {
             *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.clone());
             SHOT_CV.notify_all();
         }
         stage(0);
+    }
+
+    fn send_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        stage(2);
+        let (x0, y0) = (x + self.gap.0, y + self.gap.1);
+        let (x1, y1) = (x0 + w - 1, y0 + h - 1);
+        if !self.cmd(CMD_CASET, &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8])
+            || !self.cmd(CMD_RASET, &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8])
+        {
+            return;
+        }
+        unsafe { *self.cmd_buf = CMD_RAMWR };
+        if !self.start(false, self.cmd_buf, 1, true) {
+            return;
+        }
+        // The pixels follow RAMWR in strips, CS held low until the last one.
+        let rows_per = (LCD_W * STRIP_ROWS) / w;
+        let mut bi = 0;
+        let mut r = 0;
+        let mut n = h.min(rows_per);
+        stage(1);
+        self.fill_strip(bi, x, y, w, r, n);
+        loop {
+            let last = r + n >= h;
+            let len = (n * w * 2) as usize;
+            stage(2);
+            if !self.start(true, self.dma[bi] as *const u8, len, !last) {
+                return;
+            }
+            if last {
+                break;
+            }
+            // fill the other strip while this one goes out
+            let next_r = r + n;
+            let next_n = (h - next_r).min(rows_per);
+            bi = (bi + 1) % NBUF;
+            stage(1);
+            self.fill_strip(bi, x, y, w, next_r, next_n);
+            r = next_r;
+            n = next_n;
+            // A full strip takes ~0.8 ms on the wire: sleep to the next tick instead of
+            // spinning in polling_end for most of it.
+            if len >= STRIP_BYTES / 2 {
+                unsafe { vTaskDelay(1) };
+            }
+        }
+        stage(3);
+        self.finish();
     }
 }
