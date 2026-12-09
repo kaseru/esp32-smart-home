@@ -5,7 +5,9 @@
 
 use core::ffi::c_void;
 use core::ptr;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, TryLockError};
+use std::time::Duration;
 
 use esp_idf_svc::sys::*;
 
@@ -36,22 +38,38 @@ pub fn with<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     f(g.as_mut().expect("lcd::init not called"))
 }
 
+/// Set by `screenshot_bmp`: the next `flush` (done by whoever is drawing, under the lock) copies
+/// the framebuffer into SHOT and wakes the waiter.
+static SHOT_REQ: AtomicBool = AtomicBool::new(false);
+static SHOT: Mutex<Option<Vec<u16>>> = Mutex::new(None);
+static SHOT_CV: Condvar = Condvar::new();
+
 /// The picture on the panel as a 16-bit BMP (RGB565 bit fields, top-down), for the web page.
-/// None when the screen stays busy for ~0.5 s (a frame takes tens of ms, so that means the
-/// drawing thread is stuck): the web server must not hang on it.
+/// While video plays the cam task holds the screen most of the time, so instead of grabbing the
+/// lock the request is handed to the next frame drawn. Nothing drawn for 1 s = the screen is
+/// idle, so the lock is free then. None only when the drawing thread really is stuck (the web
+/// server must not hang on it).
 pub fn screenshot_bmp() -> Option<Vec<u8>> {
-    let mut px: Option<Vec<u16>> = None;
-    for _ in 0..20 {
-        match SCREEN.try_lock() {
-            Ok(g) => px = g.as_ref().map(|s| s.fb.clone()),
-            Err(std::sync::TryLockError::Poisoned(p)) => px = p.into_inner().as_ref().map(|s| s.fb.clone()),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-                continue;
+    let mut g = SHOT.lock().unwrap_or_else(|e| e.into_inner());
+    *g = None;
+    SHOT_REQ.store(true, Ordering::Release);
+    let (mut g, _) = SHOT_CV
+        .wait_timeout_while(g, Duration::from_secs(1), |s| s.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    SHOT_REQ.store(false, Ordering::Release);
+    let shot = g.take();
+    drop(g); // a drawer may be waiting for SHOT while it holds SCREEN
+    let px = match shot {
+        Some(px) => Some(px),
+        None => match SCREEN.try_lock() {
+            Ok(s) => s.as_ref().map(|s| s.fb.clone()),
+            Err(TryLockError::Poisoned(p)) => p.into_inner().as_ref().map(|s| s.fb.clone()),
+            Err(TryLockError::WouldBlock) => {
+                log::warn!("lcd: screenshot timed out, screen locked by a stuck draw");
+                None
             }
-        }
-        break;
-    }
+        },
+    };
     let px = px?;
     let (w, h) = (LCD_W as u32, LCD_H as u32);
     let data = w * h * 2;
@@ -268,6 +286,10 @@ impl Screen {
         }
         for _ in 0..NBUF {
             sem_give(self.free);
+        }
+        if SHOT_REQ.swap(false, Ordering::AcqRel) {
+            *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.clone());
+            SHOT_CV.notify_all();
         }
     }
 }
