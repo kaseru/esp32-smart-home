@@ -62,7 +62,8 @@ static LAST_FRAME_MS: AtomicU32 = AtomicU32::new(0);
 /// seconds even in the "Tiết kiệm" view mode).
 const STALL_MS: u32 = 20_000;
 
-fn now_ms() -> u32 {
+/// Milliseconds since boot (wrapping).
+pub fn now_ms() -> u32 {
     (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
 }
 /// Milliseconds since the last decoded picture.

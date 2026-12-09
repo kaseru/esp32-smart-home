@@ -151,6 +151,7 @@ fn task() {
         }
         *MON.lock().unwrap() = m;
         crate::tune::on_temp(m.temp_c); // heat governor runs on this same 1 s sample
+        crate::check_stuck();
 
         tick += 1;
         if tick % 5 == 0 {

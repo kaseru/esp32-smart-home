@@ -137,6 +137,7 @@ fn status_json() -> String {
         "ip": net::ip(),
         "rssi": net::rssi(),
         "uptime": unsafe { esp_timer_get_time() } / 1_000_000,
+        "last_reset": crate::last_reset(),
         "heap_int": unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL) },
         "heap_psram": unsafe { heap_caps_get_free_size(MALLOC_CAP_SPIRAM) },
         "cam_state": st as u8,

@@ -193,6 +193,7 @@ dialog.wide{width:min(92vw,560px)}
 .cam .thumb:has(img){padding:0}
 .cam .thumb .badge{position:absolute;top:8px;left:8px;z-index:1;background:var(--card);box-shadow:var(--shadow)}
 .col{display:grid;gap:16px;min-width:0}
+.reset-note{margin-top:4px;color:var(--warning)}
 .scr{display:grid;justify-items:center;gap:8px}
 .scr .frame{position:relative;width:240px;max-width:100%;aspect-ratio:1;display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:var(--muted-fg);border:1px solid var(--border)}
@@ -388,7 +389,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div><dt>Wi‑Fi</dt><dd class="num" id="f-rssi">–</dd></div>
         <div><dt>Địa chỉ IP</dt><dd class="num" id="f-ip">–</dd></div>
         <div><dt>PSRAM trống</dt><dd class="num" id="f-psram">–</dd></div>
-        <div><dt>Đã chạy</dt><dd class="num" id="f-up">–</dd></div>
+        <div><dt>Đã chạy</dt><dd class="num" id="f-up">–</dd><p class="small reset-note hidden" id="f-reset"></p></div>
       </dl>
       <div class="card-b hidden" id="bat-opt">
         <div class="cam-opt"><button id="show-bat" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Hiện pin trên thiết bị</button></div>
@@ -806,6 +807,7 @@ async function poll() {
   $('f-ip').textContent = s.ip || '–';
   $('f-psram').textContent = `${(s.heap_psram / 1048576).toFixed(1)} / ${(s.heap_psram_total / 1048576).toFixed(1)} MB`;
   $('f-up').textContent = fmtUp(s.uptime);
+  $('f-reset').textContent = s.last_reset || ''; show('f-reset', !!s.last_reset);
   fillRam(s);
   if (!poll.lastHist || Date.now() - poll.lastHist > 60000) { poll.lastHist = Date.now(); loadDiag(); }
 
