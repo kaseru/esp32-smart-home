@@ -98,21 +98,44 @@ pub fn cameras(c: &Config) -> Result<Vec<(u8, String)>, String> {
 }
 
 /// Open a JPEG snapshot of channel `ch` (1-based); the caller streams the body.
+/// `snapshot.cgi` first; some NVRs refuse it with 403 "Authorization Failed" (account without
+/// the snapshot right, or the NVR forwarding it to a camera that rejects it) while the ONVIF
+/// snapshot URL of the same box works, so that one is tried next.
 pub fn snapshot(c: &Config, ch: u8) -> Result<http::Response, String> {
     if c.nvr_host.is_empty() {
         return Err("Chưa cấu hình đầu thu".into());
     }
     let port = if c.nvr_port != 0 { c.nvr_port } else { 80 };
     let cred = http::Credentials { user: &c.nvr_user, pass: &c.nvr_pass };
-    let path = format!("/cgi-bin/snapshot.cgi?channel={ch}");
-    let mut r = http::get(&c.nvr_host, port, &path, &cred, Duration::from_secs(8), true)
-        .map_err(|e| format!("Không kết nối được đầu thu ({e:?})"))?;
-    match r.status {
-        200 => Ok(r),
-        401 => Err("Sai tài khoản/mật khẩu đầu thu".into()),
-        s => {
-            let body = r.read_to_string(512).unwrap_or_default();
-            Err(format!("Đầu thu trả lỗi HTTP {s}: {}", body.trim()))
+    let paths = [
+        format!("/cgi-bin/snapshot.cgi?channel={ch}"),
+        format!("/onvifsnapshot/media_service/snapshot?channel={ch}&subtype=0"),
+    ];
+    let mut first_err = String::new();
+    for path in &paths {
+        let mut r = http::get(&c.nvr_host, port, path, &cred, Duration::from_secs(8), true)
+            .map_err(|e| format!("Không kết nối được đầu thu ({e:?})"))?;
+        match r.status {
+            200 => return Ok(r),
+            401 => return Err("Sai tài khoản/mật khẩu đầu thu".into()),
+            s => {
+                let body = r.read_to_string(512).unwrap_or_default();
+                log::warn!("snapshot {path}: HTTP {s}: {}", body.trim());
+                if first_err.is_empty() {
+                    first_err = if s == 403 {
+                        format!(
+                            "Đầu thu từ chối chụp ảnh (HTTP 403) dù đăng nhập đúng. Cấp quyền xem/chụp kênh cho tài khoản \"{}\" trên đầu thu, hoặc dùng tài khoản admin.",
+                            c.nvr_user
+                        )
+                    } else {
+                        format!("Đầu thu trả lỗi HTTP {s}: {}", body.trim())
+                    };
+                }
+                if s != 403 && s != 404 {
+                    break;
+                }
+            }
         }
     }
+    Err(first_err)
 }
