@@ -161,4 +161,26 @@ vào mục "Kết quả" ở cuối plan này.
 
 ## Kết quả
 
-(agent điền sau giai đoạn 5 và 6)
+### Lần treo 1 (2026-12-09, v0.7.7)
+
+- Giai đoạn 1–2: build v0.7.7 không lỗi; thiết bị đã chạy sẵn v0.7.7 (`last_reset` rỗng).
+- Giai đoạn 4, lúc uptime 4258 s:
+  - `stuck` = `Màn hình bị giữ 4067 s bởi tác vụ "cam", đang gửi lệnh SPI (esp_lcd_panel_draw_bitmap); Camera
+    báo đang xem nhưng 4067 s không ra hình`. Sau 30 s vẫn y nguyên, tức treo từ giây ~190 sau khi khởi động.
+  - `tasks`: `cam` 0 %, `h264FilterTask` 0 %, `main` 0,2 %, `sysmon` 0,1 %, `httpd` 0 %. Tác vụ cam bị chặn chứ
+    không chạy vòng vô hạn.
+  - `/api/screen` trả 503 cả hai lần chụp, nghĩa là màn hình đang bị giữ.
+  - `log`: cả 120 dòng đều là `tuya: rx cmd 10`, mỗi 5 giây có 2 dòng, nên các dòng `lcd:` / `stuck:` đã bị đẩy
+    mất.
+  - Lúc treo: CPU "Tự động" (80–240 MHz), mức nhiệt 0, nhiệt độ 61 °C và đang giảm.
+- **Dòng đã chọn: 1** (driver esp_lcd/SPI kẹt).
+  - Trong IDF 5.5, `esp_lcd_panel_io_spi.c:330`, hàm `tx_color` chờ các lần truyền màu còn dở bằng
+    `spi_device_get_trans_result(..., portMAX_DELAY)`.
+  - Một lần truyền DMA không bao giờ xong, nên lệnh `draw_bitmap` tiếp theo chờ mãi. Giới hạn 500 ms ở
+    `src/lcd.rs` không cứu được vì chỗ chờ nằm trong driver.
+- Đang thử **1a** từ 2026-12-09 ~19:55: qua `/api/tune` đặt `cpu_mhz=240` và `heat_auto=0`, đã lưu NVS. Cần
+  người dùng tắt/bật nguồn để thoát lần treo này, sau đó chạy ít nhất 12 giờ.
+- Ghi nhận thêm:
+  - Khi màn hình bị giữ, `/api/reboot`, OTA và lưu config đều không khởi động lại được. Lý do: vòng lặp chính gọi
+    `ui::splash` trước `esp_restart` (`src/main.rs:216`), mà `ui::splash` cần khoá màn hình.
+  - Log tuya quá nhiều, đẩy mất bằng chứng chỉ sau khoảng 5 phút.
