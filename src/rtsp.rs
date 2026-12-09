@@ -17,8 +17,10 @@ use base64::Engine;
 use crate::http::{self, Credentials};
 
 /// Content-Length announced for the POST body. When the requests sent so far would exceed it,
-/// a new POST connection is opened (same cookie).
-const POST_CL: usize = 32767;
+/// a new POST connection is opened (same cookie) - but the Dahua NVR drops the GET side (the
+/// video) when that happens: with 32767 the picture broke off every ~39 min of keep-alives.
+/// So announce as much as a 32-bit length allows; at ~15 B/s of keep-alives that lasts years.
+const POST_CL: usize = 0x7FFF_FFFF;
 /// No video RTP for this long while the tunnel is still up: treat the stream as lost.
 const NO_VIDEO: Duration = Duration::from_secs(15);
 
