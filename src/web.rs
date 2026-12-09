@@ -196,7 +196,10 @@ static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
 fn snapshot(req: Req<'_, '_>, ch: u8) -> HResult {
     let mut r = match nvr::snapshot(&config::get(), ch) {
         Ok(r) => r,
-        Err(e) => return send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        Err(e) => {
+            log::warn!("snapshot ch{ch}: {e}");
+            return send(req, 502, "text/plain; charset=utf-8", e.as_bytes());
+        }
     };
     let ctype = r.header("Content-Type").unwrap_or("image/jpeg").to_string();
     let ctype = if ctype.starts_with("image/") { ctype } else { "image/jpeg".to_string() };

@@ -1054,15 +1054,24 @@ function markCamera() {
     if (on) b.querySelector('.thumb').append(badge('Đang xem', 'ok'));
   });
 }
-function loadThumb(tile, ch, run) {
-  return new Promise((res) => {
-    if (run !== camRun) return res();
-    const th = tile.querySelector('.thumb'), img = new Image();
+// fetched (not <img src>) so the reason the NVR gave is shown instead of a bare "failed"
+async function loadThumb(tile, ch, run) {
+  if (run !== camRun) return;
+  const th = tile.querySelector('.thumb'), badges = () => th.querySelectorAll('.badge');
+  try {
+    const r = await api(`/api/snapshot?ch=${ch}&t=${Date.now()}`);
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob()), img = new Image();
     img.alt = `Ảnh camera kênh ${ch}`;
-    img.onload = () => { th.replaceChildren(img, ...th.querySelectorAll('.badge')); res(); };
-    img.onerror = () => { th.replaceChildren('Không tải được ảnh', ...th.querySelectorAll('.badge')); res(); };
-    img.src = `/api/snapshot?ch=${ch}&t=${Date.now()}`;
-  });
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Đầu thu trả về ảnh hỏng')); img.src = url; });
+    const old = th.querySelector('img');
+    if (old) URL.revokeObjectURL(old.src);
+    th.replaceChildren(img, ...badges());
+  } catch (e) {
+    if (e.message === 'login') return;
+    const m = e.message || 'Không tải được ảnh';
+    th.title = m; th.replaceChildren(m.length > 90 ? m.slice(0, 88) + '…' : m, ...badges());
+  }
 }
 async function loadCameras() {
   const run = ++camRun, grid = $('cam-grid'), btn = $('cam-reload');
