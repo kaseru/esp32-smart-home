@@ -23,6 +23,7 @@ mod tuya;
 mod ui;
 mod web;
 mod weblog;
+mod flashlog;
 mod widgets;
 
 use std::ffi::CStr;
@@ -89,6 +90,22 @@ static STUCK: Mutex<String> = Mutex::new(String::new());
 /// What is stuck right now, in Vietnamese ("" = all fine). Shown on the web page.
 pub fn stuck() -> String {
     STUCK.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// Reset reason of this boot, for the flash log.
+#[allow(non_upper_case_globals)]
+fn reset_reason() -> &'static str {
+    match unsafe { esp_reset_reason() } {
+        esp_reset_reason_t_ESP_RST_POWERON => "bật nguồn",
+        esp_reset_reason_t_ESP_RST_SW => "khởi động lại bằng phần mềm (web/OTA)",
+        esp_reset_reason_t_ESP_RST_PANIC => "LỖI PHẦN MỀM (panic)",
+        esp_reset_reason_t_ESP_RST_INT_WDT => "WATCHDOG ngắt",
+        esp_reset_reason_t_ESP_RST_TASK_WDT => "WATCHDOG tác vụ",
+        esp_reset_reason_t_ESP_RST_WDT => "WATCHDOG",
+        esp_reset_reason_t_ESP_RST_BROWNOUT => "SỤT NGUỒN (brownout)",
+        esp_reset_reason_t_ESP_RST_EXT => "chân reset",
+        _ => "khác",
+    }
 }
 
 /// Why the device restarted last time, when it was not a normal power-on / requested reboot
@@ -160,6 +177,8 @@ fn power_latch() {
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     weblog::init();
+    flashlog::start();
+    log::warn!("=== khởi động v{}, lý do: {} ===", env!("CARGO_PKG_VERSION"), reset_reason());
 
     MAIN_BEAT.store(cam::now_ms(), Ordering::Relaxed);
     power_latch();

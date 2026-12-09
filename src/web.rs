@@ -351,6 +351,22 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         send(req, 200, "application/json", body.as_bytes())
     })?;
 
+    // Debug log kept in flash across resets (flashlog.rs): read / wipe.
+    s.fn_handler("/api/log", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let t = crate::flashlog::text();
+        req.into_response(200, None, &[("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store")])?
+            .write_all(t.as_bytes())?;
+        Ok(())
+    })?;
+
+    s.fn_handler("/api/log/clear", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        crate::flashlog::clear();
+        log::warn!("flash log cleared");
+        send(req, 200, "text/plain; charset=utf-8", "Đã xoá log".as_bytes())
+    })?;
+
     s.fn_handler("/api/session", Method::Get, |req| -> HResult {
         let c = config::get();
         let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c) });
