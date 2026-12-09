@@ -85,6 +85,7 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 Cần toolchain Xtensa Rust (`espup install --targets esp32s3 --std`; trên macOS Intel bản cuối có
 sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) và ESP-IDF 5.5
 (mặc định `/Volumes/MDATA/esp/esp-idf` nếu có, không thì `~/esp/esp-idf`; đổi bằng `IDF_PATH`).
+`tools/build.sh` tự cài những phần còn thiếu ở lần chạy đầu (`tools/setup.sh`; gói hệ thống như cmake, ninja thì nó in lệnh `apt` để tự chạy).
 
 ```sh
 tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,nvr-panel}.bin

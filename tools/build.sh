@@ -3,6 +3,7 @@
 #   bootloader.bin  partition-table.bin  ota_data_initial.bin  nvr-panel.bin (app, also for OTA)
 set -e
 cd "$(dirname "$0")/.."
+bash tools/setup.sh # installs the toolchain on first run
 . tools/env.sh
 cargo build --release "$@"
 T=target/xtensa-esp32s3-espidf/release
