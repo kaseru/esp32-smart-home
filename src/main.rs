@@ -146,6 +146,12 @@ fn main() -> anyhow::Result<()> {
             std::thread::sleep(Duration::from_millis(800));
             unsafe { esp_restart() };
         }
+        // The cam task reconnects by itself after 20 s without a picture; still "playing" with no
+        // picture long after that means the task itself is stuck (the screen would stay frozen).
+        if cam::state() == cam::CamState::Playing && cam::frame_age_ms() > 60_000 {
+            log::error!("cam task stuck ({} ms without a picture), restarting", cam::frame_age_ms());
+            unsafe { esp_restart() };
+        }
         // redraw the bar on button changes and when widgets / their reported values change
         let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;
         if dirty || bar_sig != ui::bar_sig() || video != was_video {

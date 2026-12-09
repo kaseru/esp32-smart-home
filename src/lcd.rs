@@ -36,6 +36,44 @@ pub fn with<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     f(g.as_mut().expect("lcd::init not called"))
 }
 
+/// The picture on the panel as a 16-bit BMP (RGB565 bit fields, top-down), for the web page.
+/// None when the screen stays busy for ~0.5 s (a frame takes tens of ms, so that means the
+/// drawing thread is stuck): the web server must not hang on it.
+pub fn screenshot_bmp() -> Option<Vec<u8>> {
+    let mut px: Option<Vec<u16>> = None;
+    for _ in 0..20 {
+        match SCREEN.try_lock() {
+            Ok(g) => px = g.as_ref().map(|s| s.fb.clone()),
+            Err(std::sync::TryLockError::Poisoned(p)) => px = p.into_inner().as_ref().map(|s| s.fb.clone()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                continue;
+            }
+        }
+        break;
+    }
+    let px = px?;
+    let (w, h) = (LCD_W as u32, LCD_H as u32);
+    let data = w * h * 2;
+    let off = 14 + 40 + 12;
+    let mut b = Vec::with_capacity((off + data) as usize);
+    b.extend_from_slice(b"BM");
+    for v in [off + data, 0, off, 40, w] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(&(-(h as i32)).to_le_bytes()); // negative height = top-down rows
+    b.extend_from_slice(&1u16.to_le_bytes()); // planes
+    b.extend_from_slice(&16u16.to_le_bytes()); // bits per pixel
+    for v in [3u32 /* BI_BITFIELDS */, data, 2835, 2835, 0, 0, 0xF800, 0x07E0, 0x001F] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    // the framebuffer holds byte-swapped RGB565; BMP wants it little-endian
+    for p in px {
+        b.extend_from_slice(&p.to_be_bytes());
+    }
+    Some(b)
+}
+
 unsafe extern "C" fn on_trans_done(
     _io: esp_lcd_panel_io_handle_t,
     _e: *mut esp_lcd_panel_io_event_data_t,
@@ -46,8 +84,13 @@ unsafe extern "C" fn on_trans_done(
     woken != 0
 }
 
-fn sem_take(q: QueueHandle_t) {
-    unsafe { xQueueSemaphoreTake(q, TickType_t::MAX) };
+/// A strip takes < 2 ms on the wire; waiting longer means a transfer-done was lost. Never wait
+/// forever: that would freeze every thread that draws (the screen stays on the last picture).
+const SEM_WAIT_MS: u32 = 500;
+
+fn sem_take(q: QueueHandle_t) -> bool {
+    let ticks = (SEM_WAIT_MS * configTICK_RATE_HZ / 1000).max(1);
+    unsafe { xQueueSemaphoreTake(q, ticks) != 0 }
 }
 
 fn sem_give(q: QueueHandle_t) {
@@ -197,7 +240,9 @@ impl Screen {
         let mut r = 0;
         while r < h {
             let n = (h - r).min(rows_per);
-            sem_take(self.free);
+            if !sem_take(self.free) {
+                log::warn!("lcd: DMA strip not released after {SEM_WAIT_MS} ms");
+            }
             let dst = self.dma[bi];
             for k in 0..n {
                 let src = ((y + r + k) * LCD_W + x) as usize;
@@ -205,15 +250,21 @@ impl Screen {
                     ptr::copy_nonoverlapping(self.fb.as_ptr().add(src), dst.add((k * w) as usize), w as usize);
                 }
             }
-            unsafe {
-                esp_lcd_panel_draw_bitmap(self.panel, x, y + r, x + w, y + r + n, dst as *const c_void);
+            let e = unsafe { esp_lcd_panel_draw_bitmap(self.panel, x, y + r, x + w, y + r + n, dst as *const c_void) };
+            if e != ESP_OK {
+                // nothing was queued, so no transfer-done will hand this strip back
+                log::warn!("lcd: draw_bitmap failed ({e})");
+                sem_give(self.free);
             }
             bi = (bi + 1) % NBUF;
             r += n;
         }
-        // Wait until every strip has gone out, then hand the tokens back.
+        // Wait until every strip has gone out, then hand the tokens back (a give beyond the
+        // count of NBUF is refused, so a lost token can't leave the count short or too high).
         for _ in 0..NBUF {
-            sem_take(self.free);
+            if !sem_take(self.free) {
+                log::warn!("lcd: flush not finished after {SEM_WAIT_MS} ms");
+            }
         }
         for _ in 0..NBUF {
             sem_give(self.free);

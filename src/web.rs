@@ -443,6 +443,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         res
     })?;
 
+    // What the device screen shows right now (BMP of the framebuffer).
+    s.fn_handler("/api/screen", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match crate::lcd::screenshot_bmp() {
+            Some(bmp) => {
+                req.into_response(200, None, &[("Content-Type", "image/bmp"), ("Cache-Control", "no-store")])?.write_all(&bmp)?;
+                Ok(())
+            }
+            None => send(req, 503, "text/plain; charset=utf-8", "Màn hình đang bị khoá (có thể bị treo)".as_bytes()),
+        }
+    })?;
+
     // Switch the channel shown on the panel, live (no reboot).  body: {"ch": N}
     s.fn_handler("/api/camera", Method::Post, |req| -> HResult {
         let Some(mut req) = authorized(req)? else { return Ok(()) };

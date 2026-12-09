@@ -19,6 +19,8 @@ use crate::http::{self, Credentials};
 /// Content-Length announced for the POST body. When the requests sent so far would exceed it,
 /// a new POST connection is opened (same cookie).
 const POST_CL: usize = 32767;
+/// No video RTP for this long while the tunnel is still up: treat the stream as lost.
+const NO_VIDEO: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 #[allow(dead_code)] // payloads are only used for logging via Debug
@@ -79,6 +81,9 @@ pub struct Session<'a> {
     last_keep: Instant,
     keep_method: &'static str,
     keep_cseq: u32,
+    /// Last video RTP packet: the NVR can keep the tunnel (RTCP, keep-alive replies) alive while
+    /// the picture has stopped, which no socket timeout catches.
+    last_video: Instant,
     /// RTP payload type of the video track (None = accept any).
     pub pt: Option<u8>,
     /// SPS + PPS from the SDP, Annex-B (may be empty).
@@ -296,6 +301,7 @@ impl<'a> Session<'a> {
             last_keep: Instant::now(),
             keep_method: "GET_PARAMETER",
             keep_cseq: 0,
+            last_video: Instant::now(),
             pt: None,
             sps_pps: Vec::new(),
         };
@@ -329,6 +335,7 @@ impl<'a> Session<'a> {
         let play_url = s.url.clone();
         s.request("PLAY", &play_url, "Range: npt=0.000-\r\n")?;
         s.last_keep = Instant::now();
+        s.last_video = Instant::now();
         Ok(s)
     }
 
@@ -463,8 +470,14 @@ impl<'a> Session<'a> {
                 let (m, url) = (self.keep_method, self.url.clone());
                 self.keep_cseq = self.send(m, &url, "")?;
             }
+            if self.last_video.elapsed() > NO_VIDEO {
+                return Err(Error::Io(ErrorKind::TimedOut.into()));
+            }
             match self.next_item()? {
-                Item::Rtp { ch: 0, at, len } => return Ok((at, len)),
+                Item::Rtp { ch: 0, at, len } => {
+                    self.last_video = Instant::now();
+                    return Ok((at, len));
+                }
                 Item::Rtp { .. } => {} // RTCP
                 Item::Rtsp { status, head, .. } => {
                     let n = header(&head, "CSeq").and_then(|v| v.parse::<u32>().ok());

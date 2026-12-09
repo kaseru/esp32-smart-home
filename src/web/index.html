@@ -192,6 +192,12 @@ dialog.wide{width:min(92vw,560px)}
 .cam .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cam .thumb:has(img){padding:0}
 .cam .thumb .badge{position:absolute;top:8px;left:8px;z-index:1;background:var(--card);box-shadow:var(--shadow)}
+.col{display:grid;gap:16px;min-width:0}
+.scr{display:grid;justify-items:center;gap:8px}
+.scr .frame{position:relative;width:240px;max-width:100%;aspect-ratio:1;display:grid;place-items:center;border-radius:10px;overflow:hidden;
+  background:#000;color:var(--muted-fg);border:1px solid var(--border)}
+.scr .frame img{position:absolute;inset:0;width:100%;height:100%}
+.scr .frame .spin{position:relative;z-index:1}
 .cam .cap{display:flex;min-width:0;align-items:center;gap:8px;padding:10px 12px;min-height:40px}
 .cam .cap .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .cam.skel-t .cap .n{color:transparent;background:var(--muted);border-radius:6px;flex:0 1 60%}
@@ -317,6 +323,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
   <symbol id="i-chev-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
 </svg>
@@ -388,6 +395,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
+    <div class="col">
     <!-- tuya widgets -->
     <section class="card" aria-labelledby="h-wg">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-door"/></svg></div>
@@ -402,6 +410,18 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         </div>
       </div>
     </section>
+
+    <!-- what the device screen shows -->
+    <section class="card" aria-labelledby="h-scr">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-screen"/></svg></div>
+        <div class="t"><h2 id="h-scr">Màn hình thiết bị</h2><p class="muted small" id="scr-sub">Hình đang hiện trên thiết bị</p></div>
+        <button id="scr-reload" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Chụp lại</button></div>
+      <div class="card-b scr">
+        <div class="frame" id="scr-frame" aria-busy="true"><div class="spin sm"></div></div>
+        <div id="scr-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
+      </div>
+    </section>
+    </div>
   </div>
 
   <!-- cameras -->
@@ -754,7 +774,7 @@ async function startApp() {
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadCameras(); loadWidgets();
+  poll(); loadCameras(); loadWidgets(); loadScreen();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }
 
@@ -1102,6 +1122,28 @@ $('show-bat').onclick = async () => {
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
   b.disabled = false;
 };
+// ---------- device screen (one shot on open / "Chụp lại", never on a timer)
+async function loadScreen() {
+  const btn = $('scr-reload'), fr = $('scr-frame');
+  btn.disabled = true; show('scr-err', false); fr.setAttribute('aria-busy', 'true');
+  if (!fr.querySelector('.spin')) fr.append(Object.assign(document.createElement('div'), { className: 'spin sm' }));
+  try {
+    const r = await api('/api/screen');
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob()), img = new Image();
+    img.alt = 'Ảnh màn hình thiết bị';
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Ảnh màn hình bị lỗi, thử chụp lại.')); img.src = url; });
+    if (loadScreen.url) URL.revokeObjectURL(loadScreen.url);
+    loadScreen.url = url; fr.replaceChildren(img);
+    $('scr-sub').textContent = `Chụp lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+  } catch (e) {
+    if (e.message === 'login') return;
+    fr.querySelector('.spin')?.remove();
+    $('scr-err').querySelector('.t').textContent = e.message || 'Không chụp được màn hình, thử lại.';
+    show('scr-err');
+  } finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
+}
+$('scr-reload').onclick = loadScreen;
 $('cam-reload').onclick = loadCameras;
 $('cam-retry').onclick = loadCameras;
 

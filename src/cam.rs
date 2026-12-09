@@ -56,6 +56,23 @@ const RTSP_RB: usize = 80 * 1024;
 static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
 /// The cam task, woken by `restart()` while the camera is hidden.
 static TASK: OnceLock<Thread> = OnceLock::new();
+/// Time of the last decoded picture, ms since boot (wrapping).
+static LAST_FRAME_MS: AtomicU32 = AtomicU32::new(0);
+/// Decoded pictures stopped this long while connected: reconnect (key frames come every few
+/// seconds even in the "Tiết kiệm" view mode).
+const STALL_MS: u32 = 20_000;
+
+fn now_ms() -> u32 {
+    (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
+}
+/// Milliseconds since the last decoded picture.
+pub fn frame_age_ms() -> u32 {
+    now_ms().wrapping_sub(LAST_FRAME_MS.load(Ordering::Relaxed))
+}
+/// Playing, but no picture decoded for a while.
+fn stalled() -> bool {
+    state() == CamState::Playing && frame_age_ms() > STALL_MS
+}
 
 pub fn state() -> CamState {
     match STATE.load(Ordering::Relaxed) {
@@ -326,6 +343,7 @@ impl Decoder {
                     }
                     self.frames += 1;
                     self.fps_n += 1;
+                    LAST_FRAME_MS.store(now_ms(), Ordering::Relaxed);
                     if self.frames == 1 {
                         set_state(CamState::Playing, format!("{w}x{h}"));
                         log::info!("first frame {w}x{h}");
@@ -488,6 +506,12 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
             sess.close();
             return false;
         }
+        if stalled() {
+            log::warn!("rtsp: no picture for {} ms, reconnecting", frame_age_ms());
+            set_state(CamState::Error, "Đầu thu ngừng gửi hình, kết nối lại…".into());
+            sess.close();
+            return false;
+        }
         if !shown && state() == CamState::Playing {
             shown = true;
             RTSP_FAILS.store(0, Ordering::Relaxed);
@@ -571,6 +595,11 @@ fn stream_once(d: &mut Decoder, rx: &mut [u8], cfg: &Config) -> bool {
                 return false;
             }
             pos = body + clen;
+        }
+        if stalled() {
+            log::warn!("mjpg: no picture for {} ms, reconnecting", frame_age_ms());
+            set_state(CamState::Error, "Đầu thu ngừng gửi hình, kết nối lại…".into());
+            return false;
         }
         if pos > 0 {
             rx.copy_within(pos..have, 0);
