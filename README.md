@@ -84,12 +84,12 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 
 Cần toolchain Xtensa Rust (`espup install --targets esp32s3 --std`; trên macOS Intel bản cuối có
 sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) và ESP-IDF 5.5
-(mặc định `/Volumes/MDATA/esp/esp-idf`, đổi bằng `IDF_PATH`).
+(mặc định `/Volumes/MDATA/esp/esp-idf` nếu có, không thì `~/esp/esp-idf`; đổi bằng `IDF_PATH`).
 
 ```sh
 tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,nvr-panel}.bin
 tools/flash_serial.sh          # nạp qua CH340 (bật nguồn ở chế độ download, giữ BOOT)
-tools/ota.sh [host]            # nạp qua Wi-Fi; OTA_AUTH=<admin_pass> nếu có đặt mật khẩu
+tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<admin_pass> nếu có đặt mật khẩu
 python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial
 ```
 

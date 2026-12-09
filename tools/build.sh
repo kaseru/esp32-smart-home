@@ -1,8 +1,8 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 # Build the firmware and produce flashable images in build/:
 #   bootloader.bin  partition-table.bin  ota_data_initial.bin  nvr-panel.bin (app, also for OTA)
 set -e
-cd "$(dirname $0)/.."
+cd "$(dirname "$0")/.."
 . tools/env.sh
 cargo build --release "$@"
 T=target/xtensa-esp32s3-espidf/release
