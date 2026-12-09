@@ -195,14 +195,37 @@ fn query_param<'a>(uri: &'a str, key: &str) -> Option<&'a str> {
 /// One snapshot at a time: the NVR is slow to encode them and each one holds a socket.
 static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
 
+/// snapshot.cgi was refused and a frame grab worked instead: go straight to the grab until reboot.
+static SNAPSHOT_CGI_REFUSED: AtomicBool = AtomicBool::new(false);
+
 fn snapshot(req: Req<'_, '_>, ch: u8) -> HResult {
-    let mut r = match nvr::snapshot(&config::get(), ch) {
-        Ok(r) => r,
-        Err(e) => {
-            log::warn!("snapshot ch{ch}: {e}");
-            return send(req, 502, "text/plain; charset=utf-8", e.as_bytes());
+    let mut cgi_err = None;
+    if !SNAPSHOT_CGI_REFUSED.load(Ordering::Relaxed) {
+        match nvr::snapshot(&config::get(), ch) {
+            Ok(r) => return snapshot_stream(req, r, ch),
+            Err(e) => {
+                log::warn!("snapshot ch{ch}: {e}; grabbing a frame of the stream instead");
+                cgi_err = Some(e);
+            }
         }
-    };
+    }
+    // The NVR's own snapshot didn't work: take a key frame of the channel's sub-stream (RTSP).
+    match cam::grab_bmp(ch) {
+        Ok(bmp) => {
+            if cgi_err.is_some() {
+                SNAPSHOT_CGI_REFUSED.store(true, Ordering::Relaxed);
+            }
+            req.into_response(200, None, &[("Content-Type", "image/bmp"), ("Cache-Control", "no-store")])?.write_all(&bmp)?;
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("snapshot ch{ch}: grab: {e}");
+            send(req, 502, "text/plain; charset=utf-8", e.as_bytes())
+        }
+    }
+}
+
+fn snapshot_stream(req: Req<'_, '_>, mut r: crate::http::Response, ch: u8) -> HResult {
     let ctype = r.header("Content-Type").unwrap_or("image/jpeg").to_string();
     let ctype = if ctype.starts_with("image/") { ctype } else { "image/jpeg".to_string() };
     let mut resp = req.into_response(200, None, &[("Content-Type", &ctype), ("Cache-Control", "no-store")])?;

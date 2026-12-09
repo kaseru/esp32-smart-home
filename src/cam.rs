@@ -262,28 +262,13 @@ impl Decoder {
     fn feed(&mut self, au: &mut [u8]) -> bool {
         // Find the first NAL; wait for an SPS before feeding anything.
         if !self.have_sps {
-            let len = au.len();
-            for i in 0..len.saturating_sub(4) {
-                if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 && au[i + 3] & 0x1f == 7 {
-                    let profile = au[i + 4];
-                    let cflags = if i + 5 < len { au[i + 5] } else { 0 };
-                    // tinyH264 only does (constrained) Baseline: profile 66, or any profile
-                    // flagged with constraint_set0/1 (= decodable by a Baseline decoder).
-                    if profile != 66 && cflags & 0xC0 == 0 {
-                        let p = match profile {
-                            77 => "Main",
-                            100 => "High",
-                            _ => "?",
-                        };
-                        set_state(CamState::Error, format!("Luồng là H.264 {p}, cần đổi sang H.264B"));
-                        return false;
-                    }
-                    self.have_sps = true;
-                    break;
+            match sps_profile(au) {
+                None => return true,
+                Some(Err(p)) => {
+                    set_state(CamState::Error, format!("Luồng là H.264 {p}, cần đổi sang H.264B"));
+                    return false;
                 }
-            }
-            if !self.have_sps {
-                return true;
+                Some(Ok(())) => self.have_sps = true,
             }
         }
 
@@ -333,6 +318,7 @@ impl Decoder {
                 if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
                     // Every frame must be decoded (P-frames depend on it), but converting and
                     // pushing it to the panel can be skipped to save CPU / SPI time.
+                    hand_over(unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) }, w, h);
                     let cap = tune::view_fps();
                     let due = cap == 0
                         || self.frames == 0
@@ -369,6 +355,24 @@ impl Drop for Decoder {
             esp_h264_dec_del(self.dec);
         }
     }
+}
+
+/// The SPS in `au`, if any: Ok when tinyH264 can decode the stream, else the profile name.
+/// tinyH264 only does (constrained) Baseline: profile 66, or any profile flagged with
+/// constraint_set0/1 (= decodable by a Baseline decoder).
+fn sps_profile(au: &[u8]) -> Option<Result<(), &'static str>> {
+    let len = au.len();
+    let i = (0..len.saturating_sub(4)).find(|&i| au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 && au[i + 3] & 0x1f == 7)?;
+    let profile = au[i + 4];
+    let cflags = if i + 5 < len { au[i + 5] } else { 0 };
+    if profile != 66 && cflags & 0xC0 == 0 {
+        return Some(Err(match profile {
+            77 => "Main",
+            100 => "High",
+            _ => "?",
+        }));
+    }
+    Some(Ok(()))
 }
 
 /// NAL type of the first slice in an access unit: 5 = key frame (IDR), 1..=4 = other picture.
@@ -671,6 +675,119 @@ fn task() {
             backoff *= 2;
         }
     }
+}
+
+// ---------------------------------------------------------------- picture of a channel
+//
+// The NVR refuses snapshot.cgi to an account that may still watch the stream, so the web page's
+// camera thumbnails come from the stream itself:
+// - the channel on screen: the next picture the live decoder puts out, handed over like
+//   lcd::screenshot_bmp (no second connection, no second decoder);
+// - any other channel: it would need a second esp_h264 decoder, and a second instance next to
+//   the live one froze the live view for good (the dual-task filter is shared; seen on v0.7.9).
+//   So only the stream description is read, to say why there is no picture.
+
+/// Set by `grab_bmp`: the live decoder converts its next picture into GRAB.
+static GRAB_REQ: AtomicBool = AtomicBool::new(false);
+static GRAB: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+static GRAB_CV: std::sync::Condvar = std::sync::Condvar::new();
+/// One probe of another channel at a time (each holds an RTSP session).
+static PROBE_BUSY: AtomicBool = AtomicBool::new(false);
+/// Width of the picture returned (scaled down, aspect kept).
+const GRAB_W: usize = 320;
+
+/// Called by the live decoder for every picture.
+fn hand_over(pic: &[u8], w: i32, h: i32) {
+    if GRAB_REQ.swap(false, Ordering::AcqRel) {
+        *GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some(i420_to_bmp(pic, w as usize, h as usize));
+        GRAB_CV.notify_all();
+    }
+}
+
+/// A picture of channel `ch` (1-based) as a 24-bit BMP, at most GRAB_W wide.
+pub fn grab_bmp(ch: u8) -> Result<Vec<u8>, String> {
+    let cfg = config::get();
+    if ch == cfg.nvr_channel && cfg.show_cam != 0 {
+        if state() != CamState::Playing {
+            return Err(format!("Kênh {ch} đang xem nhưng chưa có hình ({})", message()));
+        }
+        let mut g = GRAB.lock().unwrap_or_else(|e| e.into_inner());
+        *g = None;
+        GRAB_REQ.store(true, Ordering::Release);
+        let (mut g, _) = GRAB_CV
+            .wait_timeout_while(g, Duration::from_secs(5), |b| b.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        GRAB_REQ.store(false, Ordering::Release);
+        return g.take().ok_or_else(|| "Không lấy được khung hình đang xem".into());
+    }
+    if PROBE_BUSY.swap(true, Ordering::Acquire) {
+        return Err("Đang kiểm tra kênh khác".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    // own thread with a PSRAM stack: the RTSP client is too deep for the web server's stack
+    crate::spawn_psram(c"probe", 8 * 1024, 4, None, move || {
+        let r = probe(&cfg, ch);
+        PROBE_BUSY.store(false, Ordering::Release);
+        let _ = tx.send(r);
+    });
+    Err(rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| "Hết thời gian chờ đầu thu".into()))
+}
+
+/// Why there is no picture of channel `ch` (not on screen): what its sub-stream is.
+fn probe(cfg: &Config, ch: u8) -> String {
+    let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
+    let path = format!("/cam/realmonitor?channel={ch}&subtype=1");
+    let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
+    let mut rb = vec![0u8; RTSP_RB]; // PSRAM
+    let why = match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, &mut rb, Duration::from_secs(6)) {
+        Ok(sess) => {
+            let r = match sps_profile(&sess.sps_pps) {
+                Some(Err(p)) => format!("luồng phụ là H.264 {p}, thiết bị chỉ giải mã được H.264B"),
+                _ => "chỉ xem trước được camera đang chiếu trên màn hình thiết bị".to_string(),
+            };
+            sess.close();
+            r
+        }
+        Err(rtsp::Error::Rtsp(_, 401)) | Err(rtsp::Error::Http(401)) => "sai tài khoản/mật khẩu đầu thu".into(),
+        Err(rtsp::Error::Io(_)) => "đầu thu không trả lời luồng phụ của kênh này (camera mất kết nối?)".into(),
+        Err(e) => format!("không mở được luồng phụ ({e:?})"),
+    };
+    log::info!("probe ch{ch}: {why}");
+    format!("Đầu thu không cho chụp ảnh (HTTP 403); {why}.")
+}
+
+/// I420 picture -> 24-bit top-down BMP, scaled (nearest) to at most GRAB_W wide.
+fn i420_to_bmp(pic: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let ow = w.min(GRAB_W);
+    let oh = (h * ow / w).max(1);
+    let stride = (ow * 3 + 3) & !3;
+    let data = stride * oh;
+    let mut b = Vec::with_capacity(54 + data);
+    b.extend_from_slice(b"BM");
+    for v in [(54 + data) as u32, 0, 54, 40, ow as u32] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(&(-(oh as i32)).to_le_bytes()); // negative height = top-down rows
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&24u16.to_le_bytes());
+    for v in [0u32, data as u32, 2835, 2835, 0, 0] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    let (y_pl, rest) = pic.split_at(w * h);
+    let (u_pl, v_pl) = rest.split_at((w / 2) * (h / 2));
+    let clamp = |v: i32| (v >> 8).clamp(0, 255) as u8;
+    for y in 0..oh {
+        let sy = y * h / oh;
+        for x in 0..ow {
+            let sx = x * w / ow;
+            let c = 298 * (y_pl[sy * w + sx] as i32 - 16) + 128;
+            let ci = (sy / 2) * (w / 2) + sx / 2;
+            let (u, v) = (u_pl[ci] as i32 - 128, v_pl[ci] as i32 - 128);
+            b.extend_from_slice(&[clamp(c + 516 * u), clamp(c - 100 * u - 208 * v), clamp(c + 409 * v)]);
+        }
+        b.resize(b.len() + stride - ow * 3, 0);
+    }
+    b
 }
 
 pub fn start() {

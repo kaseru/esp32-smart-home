@@ -24,8 +24,8 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
   API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
-  `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ đầu thu, 1 lượt
-  một lúc, bận thì 429), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
+  `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ `snapshot.cgi` của đầu thu, 1 lượt
+  một lúc, bận thì 429; đầu thu từ chối (403) thì kênh đang xem trả ảnh BMP lấy từ bộ giải mã đang chạy, kênh khác báo lý do), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
   áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}`; `/api/door` gửi cho widget
   cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`),
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
