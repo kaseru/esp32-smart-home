@@ -11,6 +11,8 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 
+# run from $HOME: the repo's rust-toolchain.toml asks for the "esp" toolchain, not installed yet
+cd ~
 [ -f ~/.cargo/env ] && . ~/.cargo/env
 if ! command -v rustup >/dev/null; then
   echo "== Cài Rust (rustup)"
