@@ -247,6 +247,34 @@ impl Decoder {
         Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, last_key: None })
     }
 
+    /// Decode another channel's key frame for a thumbnail. Only one esp_h264 decoder may exist
+    /// at a time (a second one froze the live view), so the live one is closed, the picture
+    /// decoded, and the live one reopened; it then waits for the next key frame of its own
+    /// stream. False = the live decoder could not be reopened.
+    fn decode_foreign(&mut self, mut key: Vec<u8>) -> bool {
+        unsafe {
+            esp_h264_dec_close(self.dec);
+            esp_h264_dec_del(self.dec);
+        }
+        let r = decode_bmp(&mut key);
+        *FOREIGN_RES.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        FOREIGN_CV.notify_all();
+        match Decoder::open() {
+            Some(mut d) => {
+                self.dec = d.dec;
+                d.dec = core::ptr::null_mut();
+                core::mem::forget(d);
+                self.have_sps = false;
+                self.skip_p = false;
+                true
+            }
+            None => {
+                self.dec = core::ptr::null_mut();
+                false
+            }
+        }
+    }
+
     fn resolution(&self) -> (i32, i32) {
         let mut ph: esp_h264_dec_param_sw_handle_t = core::ptr::null_mut();
         let mut res = esp_h264_resolution_t { width: 0, height: 0 };
@@ -260,6 +288,14 @@ impl Decoder {
 
     /// Returns false on a fatal stream problem (message already set).
     fn feed(&mut self, au: &mut [u8]) -> bool {
+        // (taken out first: the lock must not be held while decoding)
+        let foreign = FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(key) = foreign {
+            if !self.decode_foreign(key) {
+                set_state(CamState::Error, "Không mở lại được bộ giải mã".into());
+                return false;
+            }
+        }
         // Find the first NAL; wait for an SPS before feeding anything.
         if !self.have_sps {
             match sps_profile(au) {
@@ -350,6 +386,9 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
+        if self.dec.is_null() {
+            return;
+        }
         unsafe {
             esp_h264_dec_close(self.dec);
             esp_h264_dec_del(self.dec);
@@ -645,7 +684,9 @@ fn task() {
             continue;
         }
         set_state(CamState::Connecting, "Đang kết nối camera…".into());
+        let slot = DEC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
         let Some(mut d) = Decoder::open() else {
+            drop(slot);
             set_state(CamState::Error, "Không mở được bộ giải mã".into());
             sleep_ms(5000);
             continue;
@@ -653,6 +694,7 @@ fn task() {
         let t0 = Instant::now();
         let again = stream_once(&mut d, &mut rx, &cfg);
         drop(d);
+        drop(slot);
         set_fps(0.0);
         if restarting() || again {
             backoff = 1000;
@@ -681,20 +723,31 @@ fn task() {
 //
 // The NVR refuses snapshot.cgi to an account that may still watch the stream, so the web page's
 // camera thumbnails come from the stream itself:
-// - the channel on screen: the next picture the live decoder puts out, handed over like
-//   lcd::screenshot_bmp (no second connection, no second decoder);
-// - any other channel: it would need a second esp_h264 decoder, and a second instance next to
-//   the live one froze the live view for good (the dual-task filter is shared; seen on v0.7.9).
-//   So only the stream description is read, to say why there is no picture.
+// - the channel on screen: the next picture the live decoder puts out (handed over like
+//   lcd::screenshot_bmp);
+// - any other channel: the first key frame of its sub-stream over RTSP. Only one esp_h264
+//   decoder may exist at a time (a second instance next to the live one froze the live view
+//   for good, v0.7.9), so whoever holds DEC_SLOT decodes it: the cam task between two of its
+//   own frames, or the grab thread itself when no live decoder is open.
 
+/// Held for as long as a decoder instance exists.
+static DEC_SLOT: Mutex<()> = Mutex::new(());
 /// Set by `grab_bmp`: the live decoder converts its next picture into GRAB.
 static GRAB_REQ: AtomicBool = AtomicBool::new(false);
 static GRAB: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 static GRAB_CV: std::sync::Condvar = std::sync::Condvar::new();
-/// One probe of another channel at a time (each holds an RTSP session).
-static PROBE_BUSY: AtomicBool = AtomicBool::new(false);
+/// Another channel's key frame waiting for the cam task, and the result.
+static FOREIGN: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+static FOREIGN_RES: Mutex<Option<Result<Vec<u8>, String>>> = Mutex::new(None);
+static FOREIGN_CV: std::sync::Condvar = std::sync::Condvar::new();
+/// One grab of another channel at a time (each holds an RTSP session and ~0.3 MB of PSRAM).
+static GRAB_BUSY: AtomicBool = AtomicBool::new(false);
+/// Access-unit buffer of a grab: a sub-stream key frame is well under this.
+const GRAB_AU: usize = 192 * 1024;
 /// Width of the picture returned (scaled down, aspect kept).
 const GRAB_W: usize = 320;
+/// Give up when no key frame has arrived by then (they come every 1-4 s).
+const GRAB_WAIT: Duration = Duration::from_secs(8);
 
 /// Called by the live decoder for every picture.
 fn hand_over(pic: &[u8], w: i32, h: i32) {
@@ -720,40 +773,107 @@ pub fn grab_bmp(ch: u8) -> Result<Vec<u8>, String> {
         GRAB_REQ.store(false, Ordering::Release);
         return g.take().ok_or_else(|| "Không lấy được khung hình đang xem".into());
     }
-    if PROBE_BUSY.swap(true, Ordering::Acquire) {
-        return Err("Đang kiểm tra kênh khác".into());
+    if GRAB_BUSY.swap(true, Ordering::Acquire) {
+        return Err("Đang chụp kênh khác".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    // own thread with a PSRAM stack: the RTSP client is too deep for the web server's stack
-    crate::spawn_psram(c"probe", 8 * 1024, 4, None, move || {
-        let r = probe(&cfg, ch);
-        PROBE_BUSY.store(false, Ordering::Release);
+    // own thread with a PSRAM stack: the RTSP client and the decoder are too deep for the web
+    // server's stack
+    crate::spawn_psram(c"grab", 12 * 1024, 4, None, move || {
+        let r = grab_other(&cfg, ch);
+        if let Err(e) = &r {
+            log::warn!("grab ch{ch}: {e}");
+        }
+        GRAB_BUSY.store(false, Ordering::Release);
         let _ = tx.send(r);
     });
-    Err(rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| "Hết thời gian chờ đầu thu".into()))
+    rx.recv_timeout(GRAB_WAIT + Duration::from_secs(15))
+        .unwrap_or_else(|_| Err("Hết thời gian chờ ảnh".into()))
 }
 
-/// Why there is no picture of channel `ch` (not on screen): what its sub-stream is.
-fn probe(cfg: &Config, ch: u8) -> String {
+fn grab_other(cfg: &Config, ch: u8) -> Result<Vec<u8>, String> {
+    let key = key_frame(cfg, ch)?;
+    // No live decoder open: decode here.
+    if let Ok(_slot) = DEC_SLOT.try_lock() {
+        let mut key = key;
+        return decode_bmp(&mut key);
+    }
+    // The live decoder takes it between two of its own frames.
+    let mut res = FOREIGN_RES.lock().unwrap_or_else(|e| e.into_inner());
+    *res = None;
+    *FOREIGN.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+    let (mut res, _) = FOREIGN_CV
+        .wait_timeout_while(res, Duration::from_secs(8), |r| r.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).take(); // not picked up: withdraw it
+    res.take().unwrap_or_else(|| Err("Bộ giải mã đang bận, thử lại sau".into()))
+}
+
+/// The first key frame (with SPS/PPS) of channel `ch`'s sub-stream, Annex-B.
+fn key_frame(cfg: &Config, ch: u8) -> Result<Vec<u8>, String> {
     let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
     let path = format!("/cam/realmonitor?channel={ch}&subtype=1");
     let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
-    let mut rb = vec![0u8; RTSP_RB]; // PSRAM
-    let why = match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, &mut rb, Duration::from_secs(6)) {
-        Ok(sess) => {
-            let r = match sps_profile(&sess.sps_pps) {
-                Some(Err(p)) => format!("luồng phụ là H.264 {p}, thiết bị chỉ giải mã được H.264B"),
-                _ => "chỉ xem trước được camera đang chiếu trên màn hình thiết bị".to_string(),
-            };
-            sess.close();
-            r
+    let mut buf = vec![0u8; RTSP_RB + GRAB_AU]; // PSRAM
+    let (rb, au) = buf.split_at_mut(RTSP_RB);
+    let mut sess = rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)).map_err(|e| match e {
+        rtsp::Error::Rtsp(_, 401) | rtsp::Error::Http(401) => "Sai tài khoản/mật khẩu đầu thu".to_string(),
+        rtsp::Error::Io(_) => format!("Đầu thu không trả lời luồng phụ kênh {ch} (camera mất kết nối?)"),
+        e => format!("Không mở được luồng phụ kênh {ch} ({e:?})"),
+    })?;
+    if let Some(Err(p)) = sps_profile(&sess.sps_pps) {
+        sess.close();
+        return Err(format!("Luồng phụ kênh {ch} là H.264 {p}; thiết bị chỉ giải mã được H.264B (đổi trên đầu thu)"));
+    }
+    let t0 = Instant::now();
+    let mut dep = rtsp::Depack::new();
+    let res = loop {
+        if t0.elapsed() > GRAB_WAIT {
+            break Err(format!("Kênh {ch}: không nhận được khung hình chính sau {} s", GRAB_WAIT.as_secs()));
         }
-        Err(rtsp::Error::Rtsp(_, 401)) | Err(rtsp::Error::Http(401)) => "sai tài khoản/mật khẩu đầu thu".into(),
-        Err(rtsp::Error::Io(_)) => "đầu thu không trả lời luồng phụ của kênh này (camera mất kết nối?)".into(),
-        Err(e) => format!("không mở được luồng phụ ({e:?})"),
+        let (at, len) = match sess.next_rtp() {
+            Ok(p) => p,
+            Err(e) => break Err(format!("Mất luồng phụ kênh {ch} ({e:?})")),
+        };
+        if dep.push(sess.packet(at, len), au, sess.pt, &sess.sps_pps) && first_slice(&au[..dep.len]) == Some(5) {
+            break Ok(au[..dep.len].to_vec());
+        }
     };
-    log::info!("probe ch{ch}: {why}");
-    format!("Đầu thu không cho chụp ảnh (HTTP 403); {why}.")
+    sess.close();
+    res
+}
+
+/// Decode one key frame (the caller holds DEC_SLOT) and turn it into a BMP.
+fn decode_bmp(au: &mut [u8]) -> Result<Vec<u8>, String> {
+    if let Some(Err(p)) = sps_profile(au) {
+        return Err(format!("Luồng phụ là H.264 {p}; thiết bị chỉ giải mã được H.264B (đổi trên đầu thu)"));
+    }
+    let d = Decoder::open().ok_or("Không mở được bộ giải mã")?;
+    let mut inp = esp_h264_dec_in_frame_t {
+        raw_data: esp_h264_pkt_t { buffer: au.as_mut_ptr(), len: au.len() as u32 },
+        consume: 0,
+        dts: 0,
+        pts: 0,
+    };
+    while inp.raw_data.len > 0 {
+        let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
+        if unsafe { esp_h264_dec_process(d.dec, &mut inp, &mut out) } != esp_h264_err_t_ESP_H264_ERR_OK {
+            return Err("Khung hình chính bị lỗi, không giải mã được".into());
+        }
+        if out.out_size > 0 {
+            let (w, h) = d.resolution();
+            if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
+                let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                return Ok(i420_to_bmp(pic, w as usize, h as usize));
+            }
+        }
+        if inp.consume == 0 {
+            break;
+        }
+        unsafe { inp.raw_data.buffer = inp.raw_data.buffer.add(inp.consume as usize) };
+        inp.raw_data.len -= inp.consume;
+    }
+    Err("Bộ giải mã không trả ra hình".into())
 }
 
 /// I420 picture -> 24-bit top-down BMP, scaled (nearest) to at most GRAB_W wide.
