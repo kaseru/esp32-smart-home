@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "nvr-panel"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "aes",
  "anyhow",

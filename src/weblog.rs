@@ -67,6 +67,18 @@ fn clock() -> String {
     format!("{d:02}/{m:02} {:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
 }
 
+/// "HH:MM:SS" in Vietnam time once SNTP has set the clock, else the time since boot (it still
+/// ticks, which is what the on-screen clock is for).
+pub fn hms() -> String {
+    let t = unsafe { esp_idf_svc::sys::time(core::ptr::null_mut()) } as i64;
+    let s = if t >= 1_700_000_000 {
+        (t + 7 * 3600) % 86400
+    } else {
+        (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1_000_000) % 360_000
+    };
+    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+}
+
 /// Install as the `log` logger (instead of EspLogger).
 pub fn init() {
     if log::set_logger(&LOGGER).is_ok() {

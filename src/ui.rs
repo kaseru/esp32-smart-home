@@ -157,12 +157,24 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     }
     if video {
         draw_video_buttons(c);
+        clock_pill(c);
     }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
         if Instant::now() < t.until {
             c.pill(&FONT_16, -1, if video { LCD_H - 32 } else { CAM_VIEW_H - 32 }, &t.msg, t.col, BLACK);
         }
     }
+}
+
+/// Clock in the bottom-left corner of the video. It is drawn by the cam task with every frame,
+/// so when the picture hangs the clock stops too: easy to tell a frozen screen from a still
+/// scene on the small panel.
+fn clock_pill(c: &mut Canvas) {
+    let t = crate::weblog::hms();
+    let w = FONT_16.text_width(&t) + 14;
+    let (x, y) = (6, LCD_H - 30);
+    c.round_rect_a(x, y, w, 24, 12, BLACK, 9);
+    c.text(&FONT_16, x + 7, y + 3, &t, WHITE);
 }
 
 /// `t` cut with "…" so it fits in `max` px.
