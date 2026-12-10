@@ -208,3 +208,27 @@ vào mục "Kết quả" ở cuối plan này.
 - Chưa tắt dual-task: cam đang dùng 83 % một nhân và filter 31 % nhân kia, gộp lại một nhân thì khả năng cao
   không giải mã kịp 15 hình/giây.
 - Ghi nhận thêm: `sysmon` chỉ còn 280 B stack trống, nên tăng từ 6 lên 8 KB.
+
+### Lần treo 3 (2026-12-10 09:04, v0.7.15)
+
+- Log flash: `stuck: … (tác vụ cam đang: giải mã H.264 (esp_h264_dec_process), đã 60 s)`, lúc uptime khoảng
+  2711 s. Đồng hồ trên hình đứng theo. `cam` và `h264FilterTask` cùng 0 %. Không có lỗi RTSP, không có ai lấy
+  ảnh kênh khác.
+- Đã xác nhận nguyên nhân nằm trong `libtinyh264.a` (esp_h264 1.5.1, `h264bsd_slice_data.c`), đọc bằng
+  objdump:
+  - `h264bsdDecodeSliceDataMultiTask` mở đầu bằng `xTaskGenericNotify(filter, 0, -1, eSetValueWithoutOverwrite)`.
+    Nếu thất bại thì chỉ in `Fail to sync decoder` (ESP_LOGE, chỉ ra UART) rồi vẫn chạy tiếp.
+  - Ở hàng macroblock đầu tiên, hàm đó chờ `xEventGroupWaitBits(bit 2, portMAX_DELAY)`. Bit 2 chỉ được
+    `filterThread` bật khi nhận được -1.
+  - Việc gửi -1 thất bại khi filter còn một thông báo cũ chưa đọc. Thông báo cũ này sót lại khi một ảnh trước
+    thoát giữa chừng vì lỗi macroblock mà không chờ filter. Filter có ưu tiên 4 ở nhân 0 nên dễ đọc chậm.
+    Kết quả là cả hai tác vụ cùng chờ mãi.
+- Sửa ở v0.7.16, không khởi động lại gì:
+  - `cam::unstick_decoder()` được sysmon gọi mỗi giây. Nếu tác vụ cam ở trong `esp_h264_dec_process` quá 2 s
+    thì gửi lại -1 cho `h264FilterTask` bằng `eSetValueWithOverwrite`, nhiều nhất 2 s một lần.
+  - Mỗi lần gửi đều ghi log `bộ giải mã H.264 kẹt … ms, gửi lại tín hiệu cho h264FilterTask (lần n)`.
+  - Bước của tác vụ cam được đặt lại ngay sau khi `esp_h264_dec_process` trả về, nên không bao giờ gửi tín
+    hiệu lúc đang đóng hay mở bộ giải mã.
+- Cần theo dõi:
+  - Có dòng log trên mà hình vẫn chạy tiếp: đã sửa đúng.
+  - Dòng log lặp lại mà hình không chạy: kẹt ở chỗ chờ khác (bit 1 ở cuối ảnh), cần xem lại.

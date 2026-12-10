@@ -89,6 +89,37 @@ pub fn step_info() -> (&'static str, u32) {
     (s, now_ms().wrapping_sub(STEP_SINCE.load(Ordering::Relaxed)))
 }
 
+static LAST_KICK_MS: AtomicU32 = AtomicU32::new(0);
+static KICKS: AtomicU32 = AtomicU32::new(0);
+/// Called once a second by sysmon. The dual-task tinyh264 decoder starts every slice by sending
+/// h264FilterTask the value -1 with eSetValueWithoutOverwrite and then waits forever for its
+/// answer. When a notification from an earlier, broken picture is still pending, that send fails
+/// (it only logs "Fail to sync decoder" on the UART) and both tasks sleep forever. Re-sending the
+/// lost -1 with overwrite lets the filter answer and the decoder carries on.
+pub fn unstick_decoder() {
+    let s = STEP.load(Ordering::Relaxed);
+    let (_, ms) = step_info();
+    if s != 3 || ms < 2000 || now_ms().wrapping_sub(LAST_KICK_MS.load(Ordering::Relaxed)) < 2000 {
+        return;
+    }
+    LAST_KICK_MS.store(now_ms(), Ordering::Relaxed);
+    let t = unsafe { esp_idf_svc::sys::xTaskGetHandle(c"h264FilterTask".as_ptr()) };
+    if t.is_null() {
+        return;
+    }
+    unsafe {
+        esp_idf_svc::sys::xTaskGenericNotify(
+            t,
+            0,
+            u32::MAX, // -1: "new picture"
+            esp_idf_svc::sys::eNotifyAction_eSetValueWithOverwrite,
+            core::ptr::null_mut(),
+        );
+    }
+    let n = KICKS.fetch_add(1, Ordering::Relaxed) + 1;
+    log::warn!("bộ giải mã H.264 kẹt {} ms, gửi lại tín hiệu cho h264FilterTask (lần {n})", ms);
+}
+
 /// Milliseconds since boot (wrapping).
 pub fn now_ms() -> u32 {
     (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
@@ -368,6 +399,7 @@ impl Decoder {
             let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
             step(3);
             let r = unsafe { esp_h264_dec_process(self.dec, &mut inp, &mut out) };
+            step(2); // out of the decoder (unstick_decoder only acts inside it)
             if r != esp_h264_err_t_ESP_H264_ERR_OK {
                 log::warn!("decode err {r}");
                 self.have_sps = false; // resync on next IDR
