@@ -1,8 +1,10 @@
 # Plan Hub Zigbee (ESP32-C6) thay gateway Tuya
 
+> Trạng thái: chờ hàng (ESP32-C6-DevKitC-1-N16). Chưa triển khai; anh sẽ báo khi có mạch.
+
 ## Mục tiêu
 
-1. Một mạch **ESP32-C6-DevKitC-1-N8** làm hub Zigbee riêng: tự tạo mạng Zigbee, ghép công tắc, cảm biến cửa, cảm
+1. Một mạch **ESP32-C6-DevKitC-1-N16** làm hub Zigbee riêng: tự tạo mạng Zigbee, ghép công tắc, cảm biến cửa, cảm
    biến cháy, cảm biến nhiệt độ/độ ẩm mà **không cần app Tuya, gateway Tuya hay cloud**.
 2. Hub có trang web riêng: ghép thiết bị, đặt tên, xem trạng thái, bật/tắt.
 3. Màn hình S3 hiện tại (firmware trong repo này) hiện và điều khiển thiết bị của hub như widget hiện nay, nhận
@@ -14,7 +16,7 @@ rút điện router 5 phút rồi cắm lại → hub vẫn giữ mạng Zigbee,
 
 ## Đã chốt
 
-- Phần cứng hub: ESP32-C6-DevKitC-1-N8 (Wi-Fi + Zigbee trong 1 chip, 8 MB flash, không PSRAM).
+- Phần cứng hub: ESP32-C6-DevKitC-1-N16 (Wi-Fi + Zigbee trong 1 chip, 16 MB flash, không PSRAM).
 - Firmware hub viết bằng **C / ESP-IDF** + thư viện Zigbee của Espressif (`esp-zigbee-lib`), đặt trong thư mục
   `hub/` của repo này (dự án ESP-IDF riêng, không đụng build Rust của S3).
 - S3 giữ vai màn hình, nói chuyện với hub qua Wi-Fi nhà bằng WebSocket.
@@ -50,7 +52,7 @@ rút điện router 5 phút rồi cắm lại → hub vẫn giữ mạng Zigbee,
 ### Giai đoạn 0 — 👤 Người làm: chuẩn bị
 
 **Việc làm**
-- Mua ESP32-C6-DevKitC-1-N8 (bản hàn sẵn chân), cáp USB-C, cục sạc 5V.
+- Mua ESP32-C6-DevKitC-1-N16 (bản hàn sẵn chân), cáp USB-C, cục sạc 5V.
 - Cài ESP-IDF v5.3+ trên máy build.
 - Liệt kê thiết bị đang có trong app Tuya: tên, loại, model (mục "Thông tin thiết bị"), gửi agent để làm bảng
   thiết bị ở giai đoạn 3.
@@ -62,7 +64,7 @@ rút điện router 5 phút rồi cắm lại → hub vẫn giữ mạng Zigbee,
 ### Giai đoạn 1 — Khung firmware hub
 
 **Việc làm**
-- Tạo dự án ESP-IDF trong `hub/`: bảng phân vùng cho 8 MB (2 khu OTA, NVS, 2 vùng lưu của Zigbee), bật chung sóng
+- Tạo dự án ESP-IDF trong `hub/`: bảng phân vùng cho 16 MB (2 khu OTA, NVS, 2 vùng lưu của Zigbee), bật chung sóng
   Wi-Fi + Zigbee (coexistence).
 - Wi-Fi: như S3 (nối lại tự động; chưa cấu hình hoặc mất Wi-Fi 45 s thì phát AP `Zigbee-Hub-XXXX` để cài đặt tại
   192.168.4.1), mDNS `zigbee-hub.local`.
