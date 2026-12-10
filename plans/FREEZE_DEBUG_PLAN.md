@@ -194,3 +194,17 @@ vào mục "Kết quả" ở cuối plan này.
   - Khi màn hình bị giữ, `/api/reboot`, OTA và lưu config đều không khởi động lại được. Lý do: vòng lặp chính gọi
     `ui::splash` trước `esp_restart` (`src/main.rs:216`), mà `ui::splash` cần khoá màn hình.
   - Log tuya quá nhiều, đẩy mất bằng chứng chỉ sau khoảng 5 phút.
+
+### Lần treo 2 (2026-12-09 23:17, v0.7.13)
+
+- Log flash: `E (6661396) stuck: Camera báo đang xem nhưng 60 s không ra hình`. Không có dòng lỗi RTSP hay
+  `reconnect` nào, và không có tác vụ nào giữ màn hình (ảnh `/api/screen` vẫn đổi).
+- `tasks`: `cam` 0 %, `h264FilterTask` 0 %. Cơ chế tự kết nối lại sau 20 s không chạy, vì tác vụ cam bị chặn
+  luôn chứ không còn quay vòng.
+- Nghi phạm: bộ giải mã esp_h264 kẹt trong lúc đồng bộ với `h264FilterTask` (`CONFIG_ESP_H264_DUAL_TASK`). Lần
+  treo 1 cũng có đúng dấu hiệu hai tác vụ này cùng 0 %. Chưa chứng minh được.
+- v0.7.14 thêm `cam::step_info()`, ghi tác vụ cam đang ở bước nào. Lần treo sau, dòng `stuck` sẽ có "tác vụ cam
+  đang: …", nhờ đó biết chắc treo ở bước giải mã hay ở bước khác.
+- Chưa tắt dual-task: cam đang dùng 83 % một nhân và filter 31 % nhân kia, gộp lại một nhân thì khả năng cao
+  không giải mã kịp 15 hình/giây.
+- Ghi nhận thêm: `sysmon` chỉ còn 280 B stack trống, nên tăng từ 6 lên 8 KB.

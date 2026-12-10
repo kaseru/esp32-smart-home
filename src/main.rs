@@ -140,7 +140,12 @@ pub fn check_stuck() {
         what.push(format!("Vòng lặp chính (nút bấm, màn hình trạng thái) đứng {} s", main_ms / 1000));
     }
     if cam::state() == cam::CamState::Playing && cam::frame_age_ms() > CAM_STUCK_MS {
-        what.push(format!("Camera báo đang xem nhưng {} s không ra hình", cam::frame_age_ms() / 1000));
+        let (doing, ms) = cam::step_info();
+        what.push(format!(
+            "Camera báo đang xem nhưng {} s không ra hình (tác vụ cam đang: {doing}, đã {} s)",
+            cam::frame_age_ms() / 1000,
+            ms / 1000
+        ));
     }
     let now = what.join("; ");
     let Ok(mut s) = STUCK.lock() else { return };

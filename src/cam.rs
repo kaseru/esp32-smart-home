@@ -62,6 +62,33 @@ static LAST_FRAME_MS: AtomicU32 = AtomicU32::new(0);
 /// seconds even in the "Tiết kiệm" view mode).
 const STALL_MS: u32 = 20_000;
 
+/// What the cam task is doing right now, so a hang can be located from /api/status and the
+/// flash log (like lcd::STAGE for the screen).
+static STEP: AtomicU8 = AtomicU8::new(0);
+static STEP_SINCE: AtomicU32 = AtomicU32::new(0);
+const STEPS: [&str; 10] = [
+    "nghỉ / chờ thử lại",
+    "chờ gói RTSP từ đầu thu",
+    "ráp gói RTP thành khung",
+    "giải mã H.264 (esp_h264_dec_process)",
+    "đổi màu và vẽ ra màn hình",
+    "chuyển ảnh cho trang web",
+    "giải mã ảnh của kênh khác",
+    "chờ quyền dùng bộ giải mã",
+    "mở kết nối RTSP",
+    "mở bộ giải mã",
+];
+fn step(s: u8) {
+    if STEP.swap(s, Ordering::Relaxed) != s {
+        STEP_SINCE.store(now_ms(), Ordering::Relaxed);
+    }
+}
+/// (what the cam task is doing, for how many ms).
+pub fn step_info() -> (&'static str, u32) {
+    let s = STEPS.get(STEP.load(Ordering::Relaxed) as usize).copied().unwrap_or("?");
+    (s, now_ms().wrapping_sub(STEP_SINCE.load(Ordering::Relaxed)))
+}
+
 /// Milliseconds since boot (wrapping).
 pub fn now_ms() -> u32 {
     (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
@@ -291,6 +318,7 @@ impl Decoder {
         // (taken out first: the lock must not be held while decoding)
         let foreign = FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(key) = foreign {
+            step(6);
             if !self.decode_foreign(key) {
                 set_state(CamState::Error, "Không mở lại được bộ giải mã".into());
                 return false;
@@ -338,6 +366,7 @@ impl Decoder {
         };
         while inp.raw_data.len > 0 {
             let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
+            step(3);
             let r = unsafe { esp_h264_dec_process(self.dec, &mut inp, &mut out) };
             if r != esp_h264_err_t_ESP_H264_ERR_OK {
                 log::warn!("decode err {r}");
@@ -354,6 +383,7 @@ impl Decoder {
                 if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
                     // Every frame must be decoded (P-frames depend on it), but converting and
                     // pushing it to the panel can be skipped to save CPU / SPI time.
+                    step(5);
                     hand_over(unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) }, w, h);
                     let cap = tune::view_fps();
                     let due = cap == 0
@@ -361,6 +391,7 @@ impl Decoder {
                         || self.last_show.map_or(true, |t| t.elapsed() >= Duration::from_micros((1_000_000 / cap as u64).saturating_sub(5_000)));
                     if due {
                         let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                        step(4);
                         show_i420(pic, w, h);
                         self.last_show = Some(Instant::now());
                     }
@@ -511,6 +542,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
     let path = format!("/cam/realmonitor?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
     let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
     let (rb, au) = rx.split_at_mut(RTSP_RB);
+    step(8);
     let mut sess = match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)) {
         Ok(s) => s,
         Err(rtsp::Error::Connect(e)) => {
@@ -532,6 +564,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
     let mut dep = rtsp::Depack::new();
     let mut shown = false;
     while !restarting() {
+        step(1);
         let (at, len) = match sess.next_rtp() {
             Ok(p) => p,
             Err(e) => {
@@ -543,6 +576,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
                 return false;
             }
         };
+        step(2);
         if !dep.push(sess.packet(at, len), au, sess.pt, &sess.sps_pps) {
             continue;
         }
@@ -684,7 +718,9 @@ fn task() {
             continue;
         }
         set_state(CamState::Connecting, "Đang kết nối camera…".into());
+        step(7);
         let slot = DEC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        step(9);
         let Some(mut d) = Decoder::open() else {
             drop(slot);
             set_state(CamState::Error, "Không mở được bộ giải mã".into());
@@ -695,6 +731,7 @@ fn task() {
         let again = stream_once(&mut d, &mut rx, &cfg);
         drop(d);
         drop(slot);
+        step(0);
         set_fps(0.0);
         if restarting() || again {
             backoff = 1000;

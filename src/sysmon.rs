@@ -194,5 +194,5 @@ fn task() {
 
 pub fn start() {
     // 6 KB (PSRAM): the heat governor in tune.rs runs on this task and logs level changes
-    crate::spawn_psram(c"sysmon", 6144, 2, Some(0), task);
+    crate::spawn_psram(c"sysmon", 8192, 2, Some(0), task); // 6 KB left only 280 B free (v0.7.13)
 }
