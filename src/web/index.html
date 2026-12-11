@@ -514,6 +514,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           <p class="hint eff hidden" id="txp-eff"></p>
         </div>
         <div class="field narrow">
+          <button id="wifi-roam" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Tự chuyển sang điểm phát mạnh hơn</button>
+          <p class="hint" id="roam-h"></p>
+        </div>
+        <div class="field narrow">
           <span class="lbl" id="vm-l">Chế độ xem</span>
           <div class="seg" role="radiogroup" aria-labelledby="vm-l" id="vm">
             <button type="button" role="radio" data-v="0">Mượt</button>
@@ -1281,7 +1285,7 @@ const vmHint = (v) => {
 };
 const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSeg = seg('rot');
 function fillTune() {
-  rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat();
+  rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
@@ -1302,6 +1306,23 @@ $('heat-auto').onclick = async () => {
     const r = await postJSON('/api/tune', { heat_auto: v });
     if (!r.ok) throw new Error(await r.text());
     cfg.heat_auto = v; fillHeat(); poll(); toast(v ? 'Đã bật tự động giảm nhiệt' : 'Đã tắt tự động giảm nhiệt');
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
+  b.disabled = false;
+};
+// ---- roaming between access points of the same network: switch saves at once
+function fillRoam() {
+  const on = (cfg.wifi_roam ?? 1) !== 0;
+  $('wifi-roam').setAttribute('aria-checked', on);
+  $('roam-h').textContent = on ? 'Mạng có nhiều điểm phát cùng tên: khi sóng yếu hơn −70 dBm quá 2 phút, thiết bị dò lại và chuyển sang điểm phát mạnh hơn hẳn. Lúc chuyển, hình mất vài giây.'
+    : 'Đang tắt: thiết bị giữ điểm phát đã nối cho tới khi mất kết nối.';
+}
+$('wifi-roam').onclick = async () => {
+  const b = $('wifi-roam'), v = (cfg.wifi_roam ?? 1) !== 0 ? 0 : 1;
+  b.disabled = true;
+  try {
+    const r = await postJSON('/api/tune', { wifi_roam: v });
+    if (!r.ok) throw new Error(await r.text());
+    cfg.wifi_roam = v; fillRoam(); toast(v ? 'Đã bật tự chuyển điểm phát' : 'Đã tắt tự chuyển điểm phát');
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được, thử lại.', true); }
   b.disabled = false;
 };

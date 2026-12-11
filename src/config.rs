@@ -55,6 +55,8 @@ pub struct Config {
     pub cpu_mhz: u16,
     /// Max Wi-Fi transmit power in dBm: 20, 14 or 8.
     pub wifi_txp: u8,
+    /// 1 = move to a much stronger access point of the same network when the signal stays weak.
+    pub wifi_roam: u8,
     /// 1 = stream the camera, 0 = camera hidden (no stream, the screen shows the widgets).
     pub show_cam: u8,
     /// 1 = show the battery icon on the screen.
@@ -99,6 +101,7 @@ impl Default for Config {
             view_mode: 0,
             cpu_mhz: 240,
             wifi_txp: 20,
+            wifi_roam: 1,
             show_cam: 1,
             show_bat: 1,
             lcd_rot: 0,
@@ -119,7 +122,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 34] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 35] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -149,6 +152,7 @@ impl Config {
             ("view_mode", U8(&mut self.view_mode)),
             ("cpu_mhz", U16(&mut self.cpu_mhz)),
             ("wifi_txp", U8(&mut self.wifi_txp)),
+            ("wifi_roam", U8(&mut self.wifi_roam)),
             ("show_cam", U8(&mut self.show_cam)),
             ("show_bat", U8(&mut self.show_bat)),
             ("lcd_rot", U8(&mut self.lcd_rot)),

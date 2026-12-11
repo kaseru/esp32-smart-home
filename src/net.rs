@@ -214,3 +214,82 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
 
     Ok(Net { _wifi: wifi, _subs: (wifi_sub, ip_sub), _mdns: mdns })
 }
+
+// ---------------------------------------------------------------- roaming
+//
+// The driver picks the strongest access point only while connecting and then stays on it. With
+// several access points sharing one SSID the panel can end up on a far one (−75 dBm next to the
+// router) and keep it for days. When the signal stays weak, scan once; if an access point of the
+// same network is much stronger, drop the link and let the reconnect (complete scan, sorted by
+// signal) pick it.
+
+/// Signal at or below this counts as weak,
+const ROAM_WEAK_DBM: i32 = -70;
+/// for this many seconds in a row before a scan,
+const ROAM_WEAK_SECS: u32 = 120;
+/// a candidate must be at least this much stronger,
+const ROAM_GAIN_DB: i32 = 15;
+/// and scans are at least this far apart (each one stalls the video for ~2 s).
+const ROAM_SCAN_GAP: Duration = Duration::from_secs(600);
+
+static ROAM_WEAK_S: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static ROAM_LAST_SCAN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Called once a second by sysmon.
+pub fn roam_check() {
+    let cur = rssi();
+    if config::get().wifi_roam == 0 || cur == 0 || cur > ROAM_WEAK_DBM {
+        ROAM_WEAK_S.store(0, Ordering::Relaxed);
+        return;
+    }
+    if ROAM_WEAK_S.fetch_add(1, Ordering::Relaxed) + 1 < ROAM_WEAK_SECS {
+        return;
+    }
+    {
+        let mut last = ROAM_LAST_SCAN.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < ROAM_SCAN_GAP) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    ROAM_WEAK_S.store(0, Ordering::Relaxed);
+
+    let mut me: wifi_ap_record_t = Default::default();
+    if unsafe { esp_wifi_sta_get_ap_info(&mut me) } != ESP_OK {
+        return;
+    }
+    let mut sc: wifi_scan_config_t = Default::default();
+    sc.ssid = me.ssid.as_mut_ptr(); // only our network
+    sc.scan_type = wifi_scan_type_t_WIFI_SCAN_TYPE_ACTIVE;
+    sc.scan_time.active.min = 0;
+    sc.scan_time.active.max = 120;
+    if unsafe { esp_wifi_scan_start(&sc, true) } != ESP_OK {
+        log::warn!("roam: quét Wi-Fi không được");
+        return;
+    }
+    let mut n: u16 = 16;
+    let mut recs: Vec<wifi_ap_record_t> = vec![Default::default(); n as usize];
+    if unsafe { esp_wifi_scan_get_ap_records(&mut n, recs.as_mut_ptr()) } != ESP_OK {
+        return;
+    }
+    recs.truncate(n as usize);
+    let best = recs.iter().filter(|r| r.bssid != me.bssid).max_by_key(|r| r.rssi);
+    let mac = |b: &[u8; 6]| b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(":");
+    match best {
+        Some(b) if b.rssi as i32 >= cur + ROAM_GAIN_DB => {
+            log::warn!(
+                "roam: sóng {cur} dBm ({} kênh {}), có điểm phát {} kênh {} mạnh hơn ({} dBm), kết nối lại",
+                mac(&me.bssid),
+                me.primary,
+                mac(&b.bssid),
+                b.primary,
+                b.rssi
+            );
+            unsafe { esp_wifi_disconnect() }; // StaDisconnected -> reconnect picks the strongest
+        }
+        _ => log::info!(
+            "roam: sóng {cur} dBm, không có điểm phát nào mạnh hơn {ROAM_GAIN_DB} dB ({} điểm cùng mạng)",
+            recs.len()
+        ),
+    }
+}

@@ -153,6 +153,7 @@ fn task() {
         crate::tune::on_temp(m.temp_c); // heat governor runs on this same 1 s sample
         crate::cam::unstick_decoder();
         crate::check_stuck();
+        crate::net::roam_check(); // may block ~2 s while it scans (rarely)
 
         tick += 1;
         if tick % 5 == 0 {

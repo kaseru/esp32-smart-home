@@ -43,6 +43,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   fps hiển thị, xung CPU, công suất phát Wi-Fi (mức 1 từ 65°C, mức 2 từ 72°C) và chuyển sang chỉ giải mã khung
   chính (mức 3 từ 78°C), rồi trả lại khi nguội. Cài đặt đã lưu là mức trần, màn hình không bao giờ tắt. Ngưỡng là
   hằng số đầu `src/tune.rs`. `GET /api/status` có `heat_auto`, `heat_level`, `eff` (giá trị đang áp dụng), `key_int`.
+- **Tự chuyển sang điểm phát mạnh hơn** (công tắc trên trang web, `wifi_roam`, mặc định bật): ESP32 chỉ chọn điểm
+  phát mạnh nhất lúc kết nối rồi giữ luôn. Khi mạng có nhiều điểm phát cùng tên và sóng yếu hơn −70 dBm liên tục
+  2 phút, thiết bị quét một lần (cách nhau ít nhất 10 phút). Thấy điểm phát cùng mạng mạnh hơn ít nhất 15 dB thì
+  ngắt kết nối để kết nối lại vào điểm đó. Mỗi lần quét hoặc chuyển đều ghi log (`roam:`). Hằng số ở `src/net.rs`.
 - **Pin** (khi có lắp pin Li-ion): đo điện áp qua GPIO8 (ADC1 kênh 7, cầu chia 1:2), quy ra % theo bảng của
   firmware gốc, trung bình 20 s. Hiện biểu tượng + % ở màn hình trạng thái, dòng "Pin" trong bảng thông số,
   nhãn "Pin yếu" trên video khi ≤ 20% (không sạc), huy hiệu pin trên trang web; `GET /api/status` có
