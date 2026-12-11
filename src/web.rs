@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
@@ -198,7 +199,28 @@ static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
 /// snapshot.cgi was refused and a frame grab worked instead: go straight to the grab until reboot.
 static SNAPSHOT_CGI_REFUSED: AtomicBool = AtomicBool::new(false);
 
-fn snapshot(req: Req<'_, '_>, ch: u8) -> HResult {
+/// Channels whose snapshot failed because of the NVR (no answer, wrong codec...): (channel, when,
+/// message). Opening the page would otherwise wait ~6 s again for every dead camera; the
+/// "Tải lại ảnh" button (fresh=1) skips this.
+static GRAB_FAILS: Mutex<Vec<(u8, Instant, String)>> = Mutex::new(Vec::new());
+const GRAB_FAIL_KEEP: Duration = Duration::from_secs(600);
+
+/// Errors that come from the NVR or the camera, so asking again soon gives the same answer.
+fn lasting_grab_error(e: &str) -> bool {
+    e.starts_with("Đầu thu không trả lời")
+        || e.starts_with("Không mở được luồng phụ")
+        || e.starts_with("Luồng phụ kênh")
+        || e.contains("không nhận được khung hình chính")
+}
+
+fn snapshot(req: Req<'_, '_>, ch: u8, fresh: bool) -> HResult {
+    {
+        let mut f = GRAB_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|(c, t, _)| *c != ch || (!fresh && t.elapsed() < GRAB_FAIL_KEEP));
+        if let Some((_, _, e)) = f.iter().find(|(c, _, _)| *c == ch) {
+            return send(req, 502, "text/plain; charset=utf-8", e.as_bytes());
+        }
+    }
     let mut cgi_err = None;
     if !SNAPSHOT_CGI_REFUSED.load(Ordering::Relaxed) {
         match nvr::snapshot(&config::get(), ch) {
@@ -220,6 +242,9 @@ fn snapshot(req: Req<'_, '_>, ch: u8) -> HResult {
         }
         Err(e) => {
             log::warn!("snapshot ch{ch}: grab: {e}");
+            if lasting_grab_error(&e) {
+                GRAB_FAILS.lock().unwrap_or_else(|e| e.into_inner()).push((ch, Instant::now(), e.clone()));
+            }
             send(req, 502, "text/plain; charset=utf-8", e.as_bytes())
         }
     }
@@ -482,7 +507,8 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         if SNAPSHOT_BUSY.swap(true, Ordering::Acquire) {
             return send(req, 429, "text/plain; charset=utf-8", "Đang chụp ảnh kênh khác".as_bytes());
         }
-        let res = snapshot(req, ch);
+        let fresh = query_param(req.uri(), "fresh") == Some("1");
+        let res = snapshot(req, ch, fresh);
         SNAPSHOT_BUSY.store(false, Ordering::Release);
         res
     })?;

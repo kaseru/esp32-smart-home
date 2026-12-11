@@ -1073,11 +1073,11 @@ function markCamera() {
   });
 }
 // fetched (not <img src>) so the reason the NVR gave is shown instead of a bare "failed"
-async function loadThumb(tile, ch, run) {
+async function loadThumb(tile, ch, run, fresh) {
   if (run !== camRun) return;
   const th = tile.querySelector('.thumb'), badges = () => th.querySelectorAll('.badge');
   try {
-    const r = await api(`/api/snapshot?ch=${ch}&t=${Date.now()}`);
+    const r = await api(`/api/snapshot?ch=${ch}${fresh ? '&fresh=1' : ''}&t=${Date.now()}`);
     if (!r.ok) throw new Error(await r.text());
     const url = URL.createObjectURL(await r.blob()), img = new Image();
     img.alt = `Ảnh camera kênh ${ch}`;
@@ -1091,7 +1091,8 @@ async function loadThumb(tile, ch, run) {
     th.title = m; th.replaceChildren(m.length > 90 ? m.slice(0, 88) + '…' : m, ...badges());
   }
 }
-async function loadCameras() {
+// fresh: ask the NVR again even for channels that just failed (the device remembers those 10 min)
+async function loadCameras(fresh = false) {
   const run = ++camRun, grid = $('cam-grid'), btn = $('cam-reload');
   show('cam-err', false); show('cam-empty', !cfg.nvr_host); show('cam-grid', !!cfg.nvr_host); btn.disabled = !cfg.nvr_host;
   if (!cfg.nvr_host) return;
@@ -1104,7 +1105,7 @@ async function loadCameras() {
     cams = d.list; cfg.nvr_channel = d.current;
     $('cam-sub').textContent = `${cams.length} camera trên đầu thu. Chọn một camera để xem trên màn hình thiết bị.`;
     grid.replaceChildren(...cams.map(camTile)); markCamera();
-    for (const c of cams) await loadThumb(grid.querySelector(`[data-ch="${c.ch}"]`), c.ch, run);
+    for (const c of cams) await loadThumb(grid.querySelector(`[data-ch="${c.ch}"]`), c.ch, run, fresh);
   } catch (e) {
     if (e.message === 'login') return;
     cams = []; grid.replaceChildren(); show('cam-grid', false);
@@ -1171,7 +1172,7 @@ async function loadScreen() {
   } finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
 }
 $('scr-reload').onclick = loadScreen;
-$('cam-reload').onclick = loadCameras;
+$('cam-reload').onclick = () => loadCameras(true);
 $('cam-retry').onclick = loadCameras;
 
 // ---------- config form
