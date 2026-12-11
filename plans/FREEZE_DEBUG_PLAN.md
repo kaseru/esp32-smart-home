@@ -232,3 +232,19 @@ vào mục "Kết quả" ở cuối plan này.
 - Cần theo dõi:
   - Có dòng log trên mà hình vẫn chạy tiếp: đã sửa đúng.
   - Dòng log lặp lại mà hình không chạy: kẹt ở chỗ chờ khác (bit 1 ở cuối ảnh), cần xem lại.
+- Theo dõi v0.7.16, 2026-12-10 09:36 → 2026-12-11 11:25 (khoảng 26 giờ): không treo lần nào.
+  - 13:11:21 có một lần gỡ kẹt ("lần 1"), hình chạy tiếp ngay, không có dòng `stuck`.
+  - Từ 05:25 đến 07:51 Tuya (192.168.1.16) mất kết nối. Mỗi 10 s một dòng `connection timed out`, tổng 874
+    dòng, đẩy mất phần log flash trước 05:25, nên không đếm được số lần gỡ kẹt trong đêm.
+- Sửa gốc ở v0.7.17:
+  - `build.rs` thêm `-Wl,--wrap=xTaskGenericNotify`. `cam::__wrap_xTaskGenericNotify` gọi hàm thật như cũ.
+    Chỉ khi lời gửi -1 bằng `eSetValueWithoutOverwrite` tới `h264FilterTask` thất bại thì gửi lại bằng
+    `eSetValueWithOverwrite`, rồi tăng `SYNC_FIXES`. Mọi lời gọi khác đi thẳng qua.
+  - Đã soát ELF: cả 3 chỗ gọi trong `h264bsdDecodeSliceDataMultiTask` trỏ tới `__wrap_xTaskGenericNotify`.
+  - `unstick_decoder` vẫn giữ để phòng hờ. Sysmon ghi `đã chặn kẹt bộ giải mã H.264 ngay lúc gửi tín hiệu
+    (tổng n lần)` mỗi khi số lần tăng.
+  - Tuya chỉ ghi lần hỏng đầu tiên trong một chuỗi kết nối lỗi, để không đẩy mất log flash.
+- Kết quả 6 phút đầu của v0.7.17: lời gửi -1 thất bại khoảng 1 lần/phút, nhiều hơn số lần treo rất nhiều
+  (phần lớn trước đây thư viện tự vượt qua được). Hai lần trùng ngay sau `/api/screen`, tức là khi tác vụ cam
+  bị chậm lại. Ảnh chụp màn hình sạch, không vỡ hình.
+- Cần theo dõi: không còn dòng `gửi lại tín hiệu` (lớp phòng hờ) và không có `stuck`.

@@ -317,6 +317,8 @@ fn run_session(cfg: Config, rx: &Receiver<Cmd>) -> std::io::Result<()> {
 }
 
 fn task(rx: Receiver<Cmd>) {
+    // Failed connects in a row: only the first is logged (one every 10 s would flush the flash log).
+    let mut fails = 0u32;
     loop {
         CONNECTED.store(false, Ordering::Relaxed);
         let cfg = config::get();
@@ -328,10 +330,18 @@ fn task(rx: Receiver<Cmd>) {
         let was_up = match run_session(cfg, &rx) {
             Ok(()) => true,
             Err(e) => {
-                log::warn!("{ip}: {e}");
-                connected()
+                let up = connected();
+                if up {
+                    log::warn!("{ip}: {e}");
+                } else if fails == 0 {
+                    log::warn!("{ip}: {e} (lỗi lặp lại không ghi nữa)");
+                } else {
+                    log::debug!("{ip}: {e}");
+                }
+                up
             }
         };
+        fails = if was_up { 0 } else { fails + 1 };
         CONNECTED.store(false, Ordering::Relaxed);
         std::thread::sleep(if was_up { Duration::from_secs(2) } else { Duration::from_secs(5) });
     }

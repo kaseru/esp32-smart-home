@@ -91,12 +91,57 @@ pub fn step_info() -> (&'static str, u32) {
 
 static LAST_KICK_MS: AtomicU32 = AtomicU32::new(0);
 static KICKS: AtomicU32 = AtomicU32::new(0);
+static SYNC_FIXES: AtomicU32 = AtomicU32::new(0);
+static SYNC_FIXES_LOGGED: AtomicU32 = AtomicU32::new(0);
+
+extern "C" {
+    fn __real_xTaskGenericNotify(
+        t: esp_idf_svc::sys::TaskHandle_t,
+        index: esp_idf_svc::sys::UBaseType_t,
+        value: u32,
+        action: esp_idf_svc::sys::eNotifyAction,
+        prev: *mut u32,
+    ) -> esp_idf_svc::sys::BaseType_t;
+}
+
+/// Linked in place of xTaskGenericNotify (`--wrap`, see build.rs); every other caller passes
+/// straight through. libtinyh264 1.5.1 sends h264FilterTask "-1 = new picture" with
+/// eSetValueWithoutOverwrite and then waits forever for the answer, ignoring a failed send (a
+/// value from an earlier picture still pending). Here a failed send of exactly that is repeated
+/// with overwrite, so the start signal always arrives and the decoder never sleeps forever.
+#[no_mangle]
+pub unsafe extern "C" fn __wrap_xTaskGenericNotify(
+    t: esp_idf_svc::sys::TaskHandle_t,
+    index: esp_idf_svc::sys::UBaseType_t,
+    value: u32,
+    action: esp_idf_svc::sys::eNotifyAction,
+    prev: *mut u32,
+) -> esp_idf_svc::sys::BaseType_t {
+    let r = __real_xTaskGenericNotify(t, index, value, action, prev);
+    if r == 0
+        && value == u32::MAX
+        && index == 0
+        && action == esp_idf_svc::sys::eNotifyAction_eSetValueWithoutOverwrite
+        && !t.is_null()
+        && core::ffi::CStr::from_ptr(esp_idf_svc::sys::pcTaskGetName(t)) == c"h264FilterTask"
+    {
+        SYNC_FIXES.fetch_add(1, Ordering::Relaxed);
+        return __real_xTaskGenericNotify(t, index, value, esp_idf_svc::sys::eNotifyAction_eSetValueWithOverwrite, prev);
+    }
+    r
+}
 /// Called once a second by sysmon. The dual-task tinyh264 decoder starts every slice by sending
 /// h264FilterTask the value -1 with eSetValueWithoutOverwrite and then waits forever for its
 /// answer. When a notification from an earlier, broken picture is still pending, that send fails
 /// (it only logs "Fail to sync decoder" on the UART) and both tasks sleep forever. Re-sending the
 /// lost -1 with overwrite lets the filter answer and the decoder carries on.
+/// Since v0.7.17 `__wrap_xTaskGenericNotify` prevents that at the source; this stays as a backup
+/// and also logs how often the wrapper stepped in.
 pub fn unstick_decoder() {
+    let fixes = SYNC_FIXES.load(Ordering::Relaxed);
+    if fixes != SYNC_FIXES_LOGGED.swap(fixes, Ordering::Relaxed) {
+        log::warn!("đã chặn kẹt bộ giải mã H.264 ngay lúc gửi tín hiệu (tổng {fixes} lần)");
+    }
     let s = STEP.load(Ordering::Relaxed);
     let (_, ms) = step_info();
     if s != 3 || ms < 2000 || now_ms().wrapping_sub(LAST_KICK_MS.load(Ordering::Relaxed)) < 2000 {
