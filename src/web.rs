@@ -13,7 +13,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya, widgets};
+use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya, widgets, zgw};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -33,6 +33,9 @@ const FONTS: [(&str, &[u8]); 3] = [
     ("/f/500.woff2", include_bytes!("web/bvp-medium.woff2")),
     ("/f/600.woff2", include_bytes!("web/bvp-semibold.woff2")),
 ];
+
+/// Keys of /api/config applied without a reboot.
+const LIVE_KEYS: [&str; 2] = ["zgw_host", "zgw_key"];
 
 /// Keys accepted by /api/tune.
 const TUNE_KEYS: [&str; 15] = ["lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
@@ -176,6 +179,8 @@ fn status_json() -> String {
         "battery": bat,
         "tuya": tuya::connected(),
         "tuya_cfg": tuya::configured(),
+        // Zigbee gateway: {"cfg", "up", "error", "things"}
+        "zgw": zgw::status_json(),
         "ap": net::ap_active(),
         "ota": ota_progress(),
         "widgets": widgets::status_json(),
@@ -436,14 +441,29 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let Ok(j) = serde_json::from_slice::<serde_json::Value>(&body) else {
             return send(req, 400, "text/plain", b"bad json");
         };
+        let before = config::get().to_json(false);
         let (n, ok) = config::apply_and_save(&j);
-        cam::restart();
-        let msg = if ok { "Đã lưu, thiết bị đang khởi động lại…" } else { "Lỗi lưu NVS" };
-        send(req, 200, "text/plain; charset=utf-8", msg.as_bytes())?;
-        log::info!("config: {n} keys applied, saved={ok}");
-        if ok {
-            request_reboot();
+        let after = config::get().to_json(false);
+        let changed: Vec<String> = after
+            .as_object()
+            .map(|a| a.iter().filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k.clone()).collect())
+            .unwrap_or_default();
+        // Only the gateway changed: the zgw task reconnects with the new address / key, no reboot.
+        let live = ok && changed.iter().all(|k| LIVE_KEYS.contains(&k.as_str()));
+        log::info!("config: {n} keys applied, changed {changed:?}, saved={ok}, reboot={}", ok && !live);
+        if !ok {
+            return send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes());
         }
+        if live {
+            if !changed.is_empty() {
+                zgw::reconnect();
+            }
+            let body = json!({ "reboot": false, "msg": "Đã lưu, áp dụng ngay" }).to_string();
+            return send(req, 200, "application/json", body.as_bytes());
+        }
+        cam::restart();
+        send(req, 200, "application/json", json!({ "reboot": true, "msg": "Đã lưu, thiết bị đang khởi động lại…" }).to_string().as_bytes())?;
+        request_reboot();
         Ok(())
     })?;
 
@@ -560,6 +580,36 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         match widgets::parse(&j).and_then(widgets::set) {
             Ok(()) => send(req, 200, "application/json", widgets::to_json(&widgets::get()).to_string().as_bytes()),
             Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Zigbee gateway (zgw.rs): things it reported (live copy, no request to the gateway).
+    s.fn_handler("/api/zgw/things", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let body = json!({ "status": zgw::status_json(), "things": zgw::things() }).to_string();
+        send(req, 200, "application/json", body.as_bytes())
+    })?;
+
+    // Command to a gateway thing, passed through:  {"id": "<thing id>", "cmd": "on|off|toggle|open|close|stop|position",
+    // "position": 0..100}. 202 + the gateway's answer once sent over Zigbee; the new state shows in
+    // /api/zgw/things and /api/status after the device reports it.
+    s.fn_handler("/api/zgw/command", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some(cmd) = j.get("cmd").and_then(|v| v.as_str()) else {
+            return send(req, 400, "text/plain; charset=utf-8", "Thiếu cmd".as_bytes());
+        };
+        let mut b = json!({ "cmd": cmd });
+        if let Some(p) = j.get("position") {
+            b["position"] = p.clone();
+        }
+        match zgw::command(&id, &b) {
+            Ok(r) => send(req, 202, "application/json", r.to_string().as_bytes()),
+            Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 

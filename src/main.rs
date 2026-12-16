@@ -25,6 +25,7 @@ mod web;
 mod weblog;
 mod flashlog;
 mod widgets;
+mod zgw;
 
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -204,6 +205,7 @@ fn main() -> anyhow::Result<()> {
     let _web = web::start()?;
     cam::start();
     tuya::start();
+    zgw::start();
     sysmon::start();
     battery::start();
     tune::wifi_started();

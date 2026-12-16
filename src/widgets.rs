@@ -1,4 +1,5 @@
-//! Widgets: the Tuya devices shown on the panel and the web page (shutter, switch, sensors).
+//! Widgets: the devices shown on the panel and the web page (shutter, switch, sensors), either a
+//! Tuya DP (Tuya LAN) or a "thing" of the Zigbee gateway (`src = "zgw"`, see zgw.rs).
 //! Configured from the web page, stored as one JSON string in NVS ("app"/"widgets"), applied live.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -69,6 +70,16 @@ pub struct Widget {
     /// Sensors: show as floating text over the video.
     #[serde(default)]
     pub overlay: bool,
+    /// "" = Tuya (cid + dp), "zgw" = Zigbee gateway (thing + field).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub src: String,
+    /// Gateway thing id `<ieee hex>-<ep>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thing: String,
+    /// Gateway sensors: key of the thing's `state` shown (`temperature`, `humidity`, `power`…;
+    /// `battery` = the thing's battery %). Contacts: default `active`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub field: String,
 }
 
 /// At most `max` bytes, cut on a char boundary.
@@ -108,10 +119,30 @@ impl Widget {
                 self.off_text = "Tắt".into();
             }
         }
+        self.src = if self.src == "zgw" { "zgw".into() } else { String::new() };
+        self.thing = clip(&self.thing, 23);
+        self.field = clip(&self.field, 15);
+        if self.is_zgw() {
+            if self.field.is_empty() {
+                self.field = match self.kind {
+                    Kind::Sensor => "temperature",
+                    Kind::Contact => "active",
+                    _ => "",
+                }
+                .into();
+            }
+        } else {
+            self.thing.clear();
+            self.field.clear();
+        }
         if self.name.is_empty() {
-            self.name = format!("DP {}", self.dp);
+            self.name = if self.is_zgw() { self.thing.clone() } else { format!("DP {}", self.dp) };
         }
         self
+    }
+
+    pub fn is_zgw(&self) -> bool {
+        self.src == "zgw"
     }
 }
 
@@ -145,6 +176,9 @@ fn migrate(c: &Config) -> Vec<Widget> {
         on_text: String::new(),
         off_text: String::new(),
         overlay: false,
+        src: String::new(),
+        thing: String::new(),
+        field: String::new(),
     };
     v.push(Widget {
         name: "Cửa cuốn".into(),
@@ -195,9 +229,13 @@ pub fn parse(j: &Value) -> Result<Vec<Widget>, String> {
     arr.iter()
         .enumerate()
         .map(|(i, w)| {
-            serde_json::from_value::<Widget>(w.clone())
+            let w = serde_json::from_value::<Widget>(w.clone())
                 .map(Widget::sanitize)
-                .map_err(|e| format!("Widget thứ {}: {e}", i + 1))
+                .map_err(|e| format!("Widget thứ {}: {e}", i + 1))?;
+            if w.is_zgw() && w.thing.is_empty() {
+                return Err(format!("Widget thứ {}: chưa chọn thiết bị của gateway Zigbee", i + 1));
+            }
+            Ok(w)
         })
         .collect()
 }
@@ -222,9 +260,81 @@ pub fn to_json(list: &[Widget]) -> Value {
 
 // ---------------------------------------------------------------- live state / commands
 
-/// Raw value last reported for this widget's DP.
+/// Raw value last reported for this widget (Tuya DP, or the gateway thing's state field).
+/// None while its source is disconnected, so the panel never shows stale values as live.
 pub fn raw(w: &Widget) -> Option<Value> {
-    crate::tuya::value(&w.cid, w.dp)
+    if !w.is_zgw() {
+        return crate::tuya::value(&w.cid, w.dp);
+    }
+    if !crate::zgw::connected() {
+        return None;
+    }
+    let t = crate::zgw::thing(&w.thing)?;
+    let v = match (w.kind, w.field.as_str()) {
+        (_, "battery") => t.get("battery"),
+        (Kind::Switch, _) => t["state"].get("on"),
+        (Kind::Shutter, _) => t["state"].get("position"),
+        (_, f) => t["state"].get(f),
+    };
+    v.filter(|v| !v.is_null()).cloned()
+}
+
+/// Gateway thing behind the widget reported offline (a mains device stopped answering).
+fn zgw_offline(w: &Widget) -> bool {
+    w.is_zgw() && crate::zgw::connected() && crate::zgw::thing(&w.thing).is_some_and(|t| t["online"] == false)
+}
+
+/// Counter that changes whenever any shown value may have changed (panel redraw).
+pub fn values_gen() -> u32 {
+    crate::tuya::values_gen().wrapping_add(crate::zgw::gen())
+}
+
+/// Some widget uses Tuya / the gateway.
+fn uses(zgw: bool) -> bool {
+    get().iter().any(|w| w.is_zgw() == zgw)
+}
+
+/// Widgets need a source that is not configured or not connected: short text for the panel
+/// ("Tuya: mất kết nối"), None when every used source is fine.
+pub fn link_problem() -> Option<&'static str> {
+    if uses(false) {
+        if !crate::tuya::configured() {
+            return Some("Chưa cài Tuya");
+        }
+        if !crate::tuya::connected() {
+            return Some("Tuya: mất kết nối");
+        }
+    }
+    if uses(true) {
+        if !crate::zgw::configured() {
+            return Some("Chưa cài gateway");
+        }
+        if !crate::zgw::connected() {
+            return Some("Gateway: mất kết nối");
+        }
+    }
+    None
+}
+
+/// The source of widget `w` is connected (buttons usable).
+pub fn link_up(w: &Widget) -> bool {
+    if w.is_zgw() {
+        crate::zgw::connected()
+    } else {
+        crate::tuya::connected()
+    }
+}
+
+/// Number with up to 2 decimals depending on its size, Vietnamese decimal comma ("23,5", "0,27", "228").
+fn plain(n: f64) -> String {
+    let dec = match n.abs() {
+        a if a >= 100.0 => 0,
+        a if a >= 10.0 => 1,
+        _ => 2,
+    };
+    let s = format!("{n:.dec$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    s.replace('.', ",")
 }
 
 fn as_bool(v: &Value) -> Option<bool> {
@@ -261,8 +371,17 @@ fn scaled(raw: f64, scale: u16) -> String {
 
 /// Short state text shown on the panel and the web page ("23,5°C", "Bật", "Cửa đóng", "–").
 pub fn text(w: &Widget) -> String {
+    if zgw_offline(w) {
+        return "Mất kết nối".into();
+    }
     let Some(v) = raw(w) else { return "–".into() };
     match w.kind {
+        Kind::Shutter if w.is_zgw() => match v.as_f64() {
+            Some(p) if p <= 0.0 => "Đã đóng".into(),
+            Some(p) if p >= 100.0 => "Đã mở".into(),
+            Some(p) => format!("Mở {}%", p.round()),
+            None => "–".into(),
+        },
         Kind::Shutter => match v.as_str() {
             Some(s) if s == w.open => "Đang mở".into(),
             Some(s) if s == w.close => "Đang đóng".into(),
@@ -287,9 +406,24 @@ pub fn text(w: &Widget) -> String {
                 _ => None,
             };
             let Some(n) = n else { return "–".into() };
-            let sep = if w.unit.is_empty() || w.unit.starts_with('°') || w.unit.starts_with('%') { "" } else { " " };
-            format!("{}{sep}{}", scaled(n, w.scale), w.unit)
+            let num = if w.is_zgw() && w.scale <= 1 { plain(n) } else { scaled(n, w.scale) };
+            let unit = if w.is_zgw() && w.unit.is_empty() { default_unit(&w.field) } else { w.unit.as_str() };
+            let sep = if unit.is_empty() || unit.starts_with('°') || unit.starts_with('%') { "" } else { " " };
+            format!("{num}{sep}{unit}")
         }
+    }
+}
+
+/// Unit of a gateway state field when the widget has none.
+fn default_unit(field: &str) -> &'static str {
+    match field {
+        "temperature" => "°C",
+        "humidity" | "battery" | "position" => "%",
+        "power" => "W",
+        "voltage" => "V",
+        "current" => "A",
+        "energy" => "kWh",
+        _ => "",
     }
 }
 
@@ -331,6 +465,24 @@ pub fn run(i: usize, a: Act) -> Result<(), &'static str> {
         (Kind::Switch, Act::Toggle) => Value::Bool(!is_on(w).unwrap_or(false)),
         _ => return Err("Widget không hỗ trợ lệnh này"),
     };
+    if w.is_zgw() {
+        let body = match (w.kind, a) {
+            (Kind::Shutter, Act::Open) => serde_json::json!({ "cmd": "open" }),
+            (Kind::Shutter, Act::Stop) => serde_json::json!({ "cmd": "stop" }),
+            (Kind::Shutter, Act::Close) => serde_json::json!({ "cmd": "close" }),
+            (Kind::Switch, Act::On) => serde_json::json!({ "cmd": "on" }),
+            (Kind::Switch, Act::Off) => serde_json::json!({ "cmd": "off" }),
+            (Kind::Switch, Act::Toggle) => serde_json::json!({ "cmd": "toggle" }),
+            _ => return Err("Widget không hỗ trợ lệnh này"),
+        };
+        if !crate::zgw::configured() {
+            return Err("Chưa cài gateway Zigbee");
+        }
+        if !crate::zgw::send(&w.thing, body) {
+            return Err("Chưa kết nối gateway Zigbee");
+        }
+        return Ok(());
+    }
     if !crate::tuya::configured() {
         return Err("Chưa cài kết nối Tuya");
     }
@@ -353,6 +505,7 @@ pub fn status_json() -> Value {
             .map(|w| {
                 serde_json::json!({
                     "name": w.name, "kind": w.kind, "text": text(w), "on": is_on(w), "overlay": w.overlay,
+                    "src": if w.is_zgw() { "zgw" } else { "tuya" }, "up": link_up(w),
                 })
             })
             .collect(),

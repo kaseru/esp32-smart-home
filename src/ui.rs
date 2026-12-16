@@ -9,7 +9,6 @@ use crate::buttons::BTN_COUNT;
 use crate::cam::{self, CamState, CAM_VIEW_H};
 use crate::font::{FONT_16, FONT_22};
 use crate::gfx::*;
-use crate::tuya;
 use crate::widgets::{self, Act, Kind, Widget};
 use crate::{battery, config, lcd, net, sysmon, web};
 
@@ -152,7 +151,7 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     if video && !stats {
         battery_pill(c);
     }
-    if video && tuya::configured() {
+    if video && !widgets::get().is_empty() {
         draw_sensor_pills(c);
     }
     if video {
@@ -195,12 +194,13 @@ fn fit(t: &str, max: i32) -> String {
 
 /// Sensors marked "hiện nổi": value pills down the top-left corner of the video.
 fn draw_sensor_pills(c: &mut Canvas) {
-    if !tuya::connected() {
-        return c.pill(&FONT_16, 6, 6, "Tuya: mất kết nối", RED, WHITE);
-    }
     // keep clear of the battery pill (top-right) and the toast (bottom)
     let max = if battery::get().present { 120 } else { LCD_W - 28 };
     let mut y = 6;
+    if let Some(p) = widgets::link_problem() {
+        c.pill(&FONT_16, 6, y, &fit(p, max), RED, WHITE);
+        y += 28;
+    }
     for w in widgets::get().iter().filter(|w| w.overlay && matches!(w.kind, Kind::Sensor | Kind::Contact)) {
         if y + 24 > CAM_VIEW_H - 36 {
             break;
@@ -257,7 +257,7 @@ fn page_index(n: usize) -> usize {
 
 /// Changes whenever the bar must be redrawn (widget list, reported values, page).
 pub fn bar_sig() -> (u32, u32, usize) {
-    (widgets::gen(), tuya::values_gen(), PAGE.load(Ordering::Relaxed))
+    (widgets::gen(), widgets::values_gen(), PAGE.load(Ordering::Relaxed))
 }
 
 fn run(i: usize, a: Act, msg: String, col: u16) {
@@ -455,12 +455,9 @@ fn draw_board(c: &mut Canvas) {
     let list = widgets::get();
     let mine = on_page(&pages(&list));
     c.fill(0, 0, LCD_W, CAM_VIEW_H, BG);
-    let (head, col) = if !tuya::configured() {
-        ("Chưa cài Tuya", AMBER)
-    } else if !tuya::connected() {
-        ("Tuya: mất kết nối", AMBER)
-    } else {
-        ("Thiết bị", WHITE)
+    let (head, col) = match widgets::link_problem() {
+        Some(p) => (p, AMBER),
+        None => ("Thiết bị", WHITE),
     };
     c.text(&FONT_16, 8, 4, head, col);
     draw_battery(c, LCD_W - 8, 4);
@@ -556,10 +553,11 @@ pub fn draw_info() {
                 None => line(&mut c, &mut y, &cam_msg, col, 22),
             }
         }
-        if tuya::configured() && y < CAM_VIEW_H - 44 {
-            if !tuya::connected() {
-                line(&mut c, &mut y, "Tuya: chưa kết nối", AMBER, 22);
-            } else {
+        if !widgets::get().is_empty() && y < CAM_VIEW_H - 44 {
+            if let Some(p) = widgets::link_problem() {
+                line(&mut c, &mut y, p, AMBER, 22);
+            }
+            {
                 for w in widgets::get().iter().filter(|w| w.overlay && !w.kind.is_control()) {
                     if y >= CAM_VIEW_H - 44 {
                         break;

@@ -1,6 +1,8 @@
 # Plan Hub Zigbee (ESP32-C6) thay gateway Tuya
 
-> Trạng thái: chờ hàng (ESP32-C6-DevKitC-1-N16). Chưa triển khai; anh sẽ báo khi có mạch.
+> Trạng thái: firmware hub làm ở repo riêng `kaseru/esp32-zigbee-router` (Rust, API `/api/v1` + khoá API, xem
+> `docs/API.md` bên đó) thay cho thư mục `hub/` dự kiến dưới đây. Giai đoạn 6 (S3 dùng hub) đã làm ở v0.7.20:
+> `src/zgw.rs`, widget nguồn `zgw`, `/api/zgw/things`, `/api/zgw/command`. Còn thử với mạch thật.
 
 ## Mục tiêu
 

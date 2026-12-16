@@ -39,6 +39,10 @@ pub struct Config {
     pub tuya_cid: String,
     /// Optional door contact sensor node id (DP1 true = open).
     pub tuya_door_cid: String,
+    /// Zigbee gateway (kaseru/esp32-zigbee-router): `host[:port]`, e.g. zgw.local; empty = not used.
+    pub zgw_host: String,
+    /// API key created on the gateway's page (`zgw_` + 64 hex).
+    pub zgw_key: String,
 
     // ---- power / heat tuning (applied live, see tune.rs)
     /// Backlight %, 5..100.
@@ -94,6 +98,8 @@ impl Default for Config {
             tuya_close: "close".into(),
             tuya_cid: String::new(),
             tuya_door_cid: String::new(),
+            zgw_host: String::new(),
+            zgw_key: String::new(),
             bl_level: 60,
             wifi_ps: 1,
             view_fps: 12,
@@ -122,7 +128,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 35] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 37] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -145,6 +151,8 @@ impl Config {
             ("tuya_close", Str(&mut self.tuya_close, 11, false)),
             ("tuya_cid", Str(&mut self.tuya_cid, 23, false)),
             ("tuya_door_cid", Str(&mut self.tuya_door_cid, 23, false)),
+            ("zgw_host", Str(&mut self.zgw_host, 63, false)),
+            ("zgw_key", Str(&mut self.zgw_key, 80, true)),
             ("bl_level", U8(&mut self.bl_level)),
             ("wifi_ps", U8(&mut self.wifi_ps)),
             ("view_fps", U8(&mut self.view_fps)),

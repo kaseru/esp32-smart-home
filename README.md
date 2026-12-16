@@ -14,6 +14,13 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   hiện 1 widget rèm (Mở/Dừng/Đóng) hoặc tối đa 3 công tắc mỗi trang; bấm trái/giữa/phải = bấm ô tương ứng,
   **giữ phải 1 s** = sang trang kế (chỉ có 1 trang rèm thì vẫn là Đóng). Cảm biến bật "hiện nổi" hiện giá trị ở góc
   trên trái video.
+- **Gateway Zigbee** ([kaseru/esp32-zigbee-router](https://github.com/kaseru/esp32-zigbee-router), API `docs/API.md`
+  bên đó): Cài đặt › Gateway Zigbee nhập địa chỉ (IP hoặc tên mDNS, `:cổng` nếu khác 80; để trống = `zgw.local`) + khoá API tạo trên trang
+  gateway (Settings › API keys). Thiết bị giữ 1 WebSocket tới `/api/v1/events` (ảnh chụp đầu + mỗi thay đổi, không hỏi
+  định kỳ; rớt thì nối lại sau 1, 2, 5, 10, 30 s; khoá sai thì thử lại sau 60 s), lệnh gửi bằng
+  `POST /api/v1/things/<id>/command`. Widget chọn nguồn "Gateway Zigbee": công tắc (`on/off/toggle`), rèm
+  (`open/stop/close`, hiện vị trí %), cảm biến số (chọn giá trị: nhiệt độ, độ ẩm, công suất, pin…), cảm biến bật/tắt
+  (cửa, khói, nước… theo `active`). Widget Tuya vẫn chạy song song.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
@@ -27,7 +34,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ `snapshot.cgi` của đầu thu, 1 lượt
   một lúc, bận thì 429; đầu thu từ chối (403) thì kênh đang xem trả ảnh BMP lấy từ bộ giải mã đang chạy, kênh khác báo lý do; lỗi do đầu thu như không trả lời hay sai chuẩn nén được nhớ 10 phút và trả lại ngay, `&fresh=1` (nút "Tải lại ảnh") hỏi lại đầu thu), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
   áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}`; `/api/door` gửi cho widget
-  cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`),
+  cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`, và `zgw` = `{cfg, up, error, things}`),
+  `GET /api/zgw/things` (thiết bị của gateway Zigbee, bản sao đang giữ, không hỏi lại gateway),
+  `POST /api/zgw/command` (`{"id":"<thing id>","cmd":"on|off|toggle|open|close|stop|position","position":0..100}`,
+  chuyển tiếp sang gateway; 202 khi đã gửi qua Zigbee, trạng thái mới hiện ở `/api/zgw/things` khi thiết bị báo về),
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
@@ -82,7 +92,8 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/battery.rs` | đo pin (ADC GPIO8) + trạng thái sạc |
 | `src/tune.rs` | độ sáng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
 | `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu, danh sách kênh, ảnh chụp |
-| `src/widgets.rs` | danh sách widget Tuya (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
+| `src/widgets.rs` | danh sách widget Tuya / gateway Zigbee (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
+| `src/zgw.rs` | client gateway Zigbee: WebSocket `/api/v1/events` + lệnh HTTP, khoá API |
 
 ## Build
 
