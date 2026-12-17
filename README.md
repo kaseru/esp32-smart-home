@@ -61,12 +61,15 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   Widget thành phụ kiện: công tắc → công tắc / ổ cắm; rèm Zigbee → rèm kéo được vị trí; cửa cuốn Tuya → rèm chỉ mở /
   đóng (không có dừng); cảm biến bật/tắt → cảm biến cửa / rò nước / khói / chuyển động / có người (bật = mở / phát
   hiện); cảm biến số → nhiệt độ / độ ẩm (tự nhận khi đơn vị °C hoặc trường `temperature` / `humidity` của gateway,
-  giá trị khác không hiện). Chọn trong hộp sửa widget, mục "Apple Home" (`"hk"`: `off`, `outlet`, `leak`, `smoke`,
+  giá trị khác không hiện). Thiết bị của gateway Zigbee chưa là widget (ổ cắm, công tắc
+  không dây…) bật riêng ở thẻ Apple Home, không cần thêm lên màn hình panel (`"zgw"` trong `app`/`hk`); công tắc không
+  dây (TS0041…TS0044: 1…4 nút) thành công tắc lập trình, mỗi nút gán được việc cho bấm 1 lần / 2 lần / giữ theo sự kiện
+  `button` của gateway (`on`, `toggle` = bấm 1 lần, `off` = bấm 2 lần). Kiểu của widget chọn trong hộp sửa widget, mục "Apple Home" (`"hk"`: `off`, `outlet`, `leak`, `smoke`,
   `motion`, `occupancy`, `temp`, `humid`). Mỗi widget giữ một số phụ kiện (AID) cố định theo `id`, nên đổi thứ tự /
   sửa widget không làm Apple Home tạo phụ kiện mới. Nguồn mất kết nối hoặc chưa có giá trị thì phụ kiện báo "Không
   phản hồi". Lệnh từ ứng dụng Nhà đi qua đường điều khiển widget như nút bấm, nên kịch bản Tự động vẫn nghe thấy.
   Máy chủ HomeKit chạy cổng 51827 (trang web vẫn cổng 80), dịch vụ mDNS `_hap._tcp` trên `nvr-panel.local`; tốn thêm
-  ~16 KB RAM trong (stack tác vụ HAP) khi bật. API: `GET|POST /api/homekit` (`{"on":true}`; trả `on`, `running`,
+  ~16 KB RAM trong (stack tác vụ HAP) khi bật. API: `GET|POST /api/homekit` (`{"on":true}`, `{"zgw":["<thing id>",…]}`; trả `on`, `running`,
   `paired`, `conns`, `error`, `code`, `uri` = chuỗi trong mã QR, `port`, `accessories`), `POST /api/homekit/reset`
   (xoá mọi ghép đôi, đổi mã, panel khởi động lại); `/api/status` có `hk` = `{on, running, paired, conns, error}`.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP

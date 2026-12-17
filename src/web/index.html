@@ -343,6 +343,9 @@ dialog.rule .df{margin-top:0}
 .hk-acc .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hk-acc .off{color:var(--muted-fg);flex:none}.hk-acc .chip{flex:none}
 #g-hk .facts+.card-b{border-top:1px solid var(--border)}
+.hk-sub{padding:16px 20px 4px;border-top:1px solid var(--border)}.hk-sub p{margin-top:2px}
+.hk-sub+.hk-acc{border-top:0}
+.hk-acc .d{min-width:0;display:flex;flex-direction:column}
 .savebar{position:fixed;left:240px;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:12px;padding:12px 32px;
   background:var(--card);border-top:1px solid var(--border);box-shadow:0 -4px 12px rgb(16 24 40/.06)}
 .savebar .t{flex:1;min-width:0}
@@ -402,7 +405,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   .card-h .t{flex:1 1 calc(100% - 44px)}
   .card-h>.t+*{margin-left:44px}.card-h>.val{justify-content:flex-start}
   .metric{padding:14px 16px}.facts{padding:14px 16px}
-  .hk-pair{flex-direction:column;align-items:flex-start;padding:14px 16px}.hk-acc{padding:0 16px}
+  .hk-pair{flex-direction:column;align-items:flex-start;padding:14px 16px}.hk-acc{padding:0 16px}.hk-sub{padding:14px 16px 4px}
   #hk-act .hint{flex:1 1 100%}
   .grid2,.grid3,.grid4{grid-template-columns:1fr}
   .cams{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cam .cap{padding:8px 10px}
@@ -828,7 +831,12 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div><dt>Phụ kiện</dt><dd class="num" id="hk-n">–</dd></div>
         <div><dt>Cổng HomeKit</dt><dd class="num" id="hk-port">–</dd></div>
       </dl>
-      <ul class="hk-acc hidden" id="hk-acc" aria-label="Widget trong Apple Home"></ul>
+      <ul class="hk-acc hidden" id="hk-acc" aria-label="Phụ kiện trong Apple Home"></ul>
+      <div class="hidden" id="hk-zgw">
+        <div class="hk-sub"><h3>Thiết bị Zigbee chưa là widget</h3>
+          <p class="muted small">Bật để hiện trong Apple Home mà không thêm lên màn hình panel. Công tắc không dây: trong ứng dụng Nhà, mỗi nút gán được một việc cho bấm 1 lần, bấm 2 lần và giữ.</p></div>
+        <ul class="hk-acc" id="hk-zgw-l" aria-label="Thiết bị Zigbee chưa là widget"></ul>
+      </div>
       <div class="card-b actions hidden" id="hk-act">
         <p class="hint grow">Đổi cách một widget hiện trong Apple Home ở trang Widget, mục Apple Home trong hộp sửa.</p>
         <button id="hk-reset" class="btn danger" type="button"><svg class="i"><use href="#i-trash"/></svg>Xoá ghép đôi</button>
@@ -2608,7 +2616,9 @@ function qrMatrix(text) {
 
 // ---- Apple Home bridge (GET|POST /api/homekit): switch applies at once
 const HKT = { switch: 'Công tắc', outlet: 'Ổ cắm', temp: 'Nhiệt độ', humid: 'Độ ẩm', contact: 'Cảm biến cửa', leak: 'Rò nước',
-  smoke: 'Khói', motion: 'Chuyển động', occupancy: 'Có người', cover: 'Rèm / cửa cuốn' };
+  smoke: 'Khói', motion: 'Chuyển động', occupancy: 'Có người', cover: 'Rèm / cửa cuốn', button: 'Công tắc không dây' };
+const ZK = { switch: 'Công tắc / ổ cắm', cover: 'Rèm', climate: 'Nhiệt độ, độ ẩm', contact: 'Cảm biến cửa', water: 'Rò nước',
+  smoke: 'Khói', gas: 'Gas', co: 'CO', motion: 'Chuyển động', button: 'Công tắc không dây' };
 let hk = null, hkUri = '';
 function qrSvg(text) {
   const m = qrMatrix(text);
@@ -2635,15 +2645,36 @@ function renderHk() {
   show('hk-facts', run);
   $('hk-paired').textContent = j.paired > 0 ? `${j.paired} thiết bị` : 'Chưa';
   $('hk-conns').textContent = String(j.conns || 0);
-  $('hk-n').textContent = `${shown.length} / ${acc.length} widget`;
+  $('hk-n').textContent = String(shown.length);
   $('hk-port').textContent = String(j.port || '');
   $('hk-acc').replaceChildren(...acc.map((a) => {
     const li = el('li'), n = el('span', 'n', a.name);
-    li.append(n, a.type ? chip(HKT[a.type] || a.type) : el('span', 'small off', 'Không hiện'));
+    li.append(n, a.type ? chip(a.type === 'button' ? `Công tắc ${a.n} nút` : HKT[a.type] || a.type) : el('span', 'small off', 'Không hiện'));
     return li;
   }));
   show('hk-acc', run && acc.length > 0);
+  const zl = j.zgw || [];
+  $('hk-zgw-l').replaceChildren(...zl.map((t) => {
+    const li = el('li'), d = el('div', 'd'), b = el('button', 'switch');
+    d.append(el('span', 'n', t.name), el('span', 'small muted', [ZK[t.kind] || t.kind, t.model].filter(Boolean).join(' · ')));
+    b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', !!t.on);
+    b.setAttribute('aria-label', `Hiện ${t.name} trong Apple Home`); b.append(el('span', 'tr'));
+    b.onclick = () => hkZgw(t.id, !t.on, b);
+    li.append(d, b);
+    return li;
+  }));
+  show('hk-zgw', run && zl.length > 0);
   show('hk-act', run);
+}
+async function hkZgw(id, on, btn) {
+  const ids = (hk.zgw || []).filter((t) => t.on && t.id !== id).map((t) => t.id).concat(on ? [id] : []);
+  btn.disabled = true; btn.setAttribute('aria-checked', on);
+  try {
+    const r = await postJSON('/api/homekit', { zgw: ids });
+    if (!r.ok) throw new Error(await r.text());
+    hk = await r.json(); renderHk(); toast(on ? 'Đã thêm vào Apple Home' : 'Đã bỏ khỏi Apple Home');
+  } catch (e) { if (e.message !== 'login') { toast(e.message || 'Không đổi được, thử lại.', true); loadHk(); } }
+  btn.disabled = false;
 }
 async function loadHk() {
   try { const r = await api('/api/homekit'); if (!r.ok) throw new Error(); hk = await r.json(); renderHk(); }

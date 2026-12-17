@@ -344,7 +344,9 @@ fn handle_event(msg: &str) {
             log::warn!("zgw: {id} command failed: {}", j["error"]);
             crate::ui::toast(&format!("{name}: không trả lời"), crate::gfx::RED, 3000);
         }
-        _ => {} // command_result ok, button presses, kinds added later
+        // every press of a wireless switch, even a repeat (Apple Home programmable switches)
+        "button" => crate::homekit::button(j["id"].as_str().unwrap_or(""), j["button"].as_i64().unwrap_or(1), j["press"].as_str().unwrap_or("")),
+        _ => {} // command_result ok, kinds added later
     }
 }
 

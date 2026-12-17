@@ -45,6 +45,9 @@ struct Store {
     /// Next accessory id to give.
     #[serde(default)]
     next: u32,
+    /// Zigbee gateway things shown in Apple Home without being a widget (ids `<ieee>-<ep>`).
+    #[serde(default)]
+    zgw: Vec<String>,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -55,8 +58,19 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static ERROR: Mutex<String> = Mutex::new(String::new());
 /// Bumped when the settings change, so the sync task rebuilds the accessories.
 static GEN: AtomicU32 = AtomicU32::new(0);
-/// Accessories in the bridge now: aid -> (widget id, type, name).
-static LIVE: Mutex<BTreeMap<u32, (String, i32, String)>> = Mutex::new(BTreeMap::new());
+/// One accessory of the bridge.
+#[derive(Clone, Debug, PartialEq)]
+struct Acc {
+    /// Widget id, or `z:<thing id>` (`z:<thing id>:h` = humidity of a climate thing).
+    id: String,
+    t: i32,
+    name: String,
+    /// Buttons of a wireless switch (HK_BUTTON).
+    n: i32,
+}
+
+/// Accessories in the bridge now, by aid.
+static LIVE: Mutex<BTreeMap<u32, Acc>> = Mutex::new(BTreeMap::new());
 /// Zigbee covers: aid -> (target asked from Apple Home, when).
 static MOVING: Mutex<BTreeMap<u32, (u8, Instant)>> = Mutex::new(BTreeMap::new());
 
@@ -96,18 +110,24 @@ fn new_sid() -> String {
     (0..4).map(|_| A[(rand() % 36) as usize] as char).collect()
 }
 
-/// Give an accessory id to every widget that has none, drop the ids of deleted widgets.
-/// Saves when something changed. Must run on a task with its stack in internal RAM (NVS write):
-/// called at boot and from the web server when the widget list is saved.
+/// Give an accessory id to every widget and chosen gateway thing that has none, drop the ids of
+/// deleted ones. Saves when something changed. Must run on a task with its stack in internal RAM
+/// (NVS write): called at boot and from the web server when widgets / the choice are saved.
 pub fn assign_aids(list: &[Widget]) {
     let mut g = STORE.lock().unwrap();
     let Some(s) = g.as_mut() else { return };
     let before = s.aid.clone();
-    s.aid.retain(|id, _| list.iter().any(|w| &w.id == id));
+    // gateway things: one id for the thing, one more for the humidity of a climate sensor
+    let mut ids: Vec<String> = list.iter().map(|w| w.id.clone()).collect();
+    for t in &s.zgw {
+        ids.push(format!("z:{t}"));
+        ids.push(format!("z:{t}:h"));
+    }
+    s.aid.retain(|id, _| ids.contains(id));
     s.next = s.next.max(2).max(s.aid.values().copied().max().unwrap_or(1) + 1);
-    for w in list {
-        if !s.aid.contains_key(&w.id) {
-            s.aid.insert(w.id.clone(), s.next);
+    for id in ids {
+        if !s.aid.contains_key(&id) {
+            s.aid.insert(id, s.next);
             s.next += 1;
         }
     }
@@ -183,6 +203,7 @@ fn type_name(t: i32) -> &'static str {
         HK_MOTION => "motion",
         HK_OCCUPANCY => "occupancy",
         HK_COVER => "cover",
+        HK_BUTTON => "button",
         _ => "?",
     }
 }
@@ -194,13 +215,110 @@ fn acc_name(w: &Widget) -> String {
     if n.is_empty() { format!("Widget {}", w.id) } else { n.chars().take(40).collect() }
 }
 
-/// Accessories wanted now: aid -> (widget id, type, name).
-fn wanted() -> BTreeMap<u32, (String, i32, String)> {
-    let s = store();
-    widgets::get()
+/// Thing kinds of the gateway that can be shown in Apple Home on their own.
+const ZGW_KINDS: &[&str] = &["switch", "cover", "climate", "contact", "water", "smoke", "gas", "co", "motion", "button"];
+
+/// Buttons of a wireless switch: Tuya TS0041..TS0044 = 1..4, others 1 (standard on / off remotes).
+fn buttons(t: &Value) -> i32 {
+    let m = t["model"].as_str().unwrap_or("");
+    match m.strip_prefix("TS004").and_then(|r| r.chars().next()).and_then(|c| c.to_digit(10)) {
+        Some(n @ 1..=6) => n as i32,
+        _ => 1,
+    }
+}
+
+/// Gateway thing seen as a widget (not in the widget list), so values and commands go through
+/// the same code. None for kinds without a widget equivalent (buttons) or unknown kinds.
+fn thing_widgets(t: &Value) -> Vec<Widget> {
+    let id = t["id"].as_str().unwrap_or("");
+    let name = t["name"].as_str().unwrap_or(id);
+    let model = t["model"].as_str().unwrap_or("");
+    let mk = |suffix: &str, nm: String, kind: &str, field: &str, hk: &str| {
+        serde_json::from_value::<Widget>(json!({
+            "id": format!("z:{id}{suffix}"), "name": nm, "kind": kind, "src": "zgw", "thing": id, "field": field, "hk": hk,
+        }))
+        .ok()
+    };
+    let lname = name.to_lowercase();
+    let plug = model.starts_with("TS011F") || lname.contains("ổ cắm") || lname.contains("plug");
+    match t["kind"].as_str().unwrap_or("") {
+        "switch" => mk("", name.into(), "switch", "", if plug { "outlet" } else { "" }).into_iter().collect(),
+        "cover" => mk("", name.into(), "shutter", "", "").into_iter().collect(),
+        "climate" => [
+            mk("", name.into(), "sensor", "temperature", "temp"),
+            mk(":h", format!("{name} (độ ẩm)"), "sensor", "humidity", "humid"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        "contact" => mk("", name.into(), "contact", "active", "").into_iter().collect(),
+        "water" => mk("", name.into(), "contact", "active", "leak").into_iter().collect(),
+        "smoke" | "gas" | "co" => mk("", name.into(), "contact", "active", "smoke").into_iter().collect(),
+        "motion" => mk("", name.into(), "contact", "active", "motion").into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Chosen gateway things that no widget uses already (a thing is shown once).
+fn chosen_things(s: &Store, list: &[Widget]) -> Vec<Value> {
+    s.zgw
         .iter()
-        .filter_map(|w| Some((*s.aid.get(&w.id)?, (w.id.clone(), acc_type(w)?, acc_name(w)))))
+        .filter(|id| !list.iter().any(|w| w.is_zgw() && &w.thing == *id))
+        .filter_map(|id| crate::zgw::thing(id))
         .collect()
+}
+
+/// Widget (or gateway thing seen as one) behind accessory `id`.
+fn lookup(id: &str) -> Option<Widget> {
+    let list = widgets::get();
+    if let Some(w) = list.iter().find(|w| w.id == id) {
+        return Some(w.clone());
+    }
+    let t = crate::zgw::thing(id.strip_prefix("z:")?.trim_end_matches(":h"))?;
+    thing_widgets(&t).into_iter().find(|w| w.id == id)
+}
+
+/// Accessories wanted now, by aid.
+fn wanted() -> BTreeMap<u32, Acc> {
+    let s = store();
+    let list = widgets::get();
+    let mut m: BTreeMap<u32, Acc> = list
+        .iter()
+        .filter_map(|w| Some((*s.aid.get(&w.id)?, Acc { id: w.id.clone(), t: acc_type(w)?, name: acc_name(w), n: 0 })))
+        .collect();
+    for t in chosen_things(&s, &list) {
+        if t["kind"] == "button" {
+            let id = format!("z:{}", t["id"].as_str().unwrap_or(""));
+            if let Some(&aid) = s.aid.get(&id) {
+                let name = t["name"].as_str().unwrap_or("Công tắc").chars().filter(|c| !c.is_control()).take(40).collect();
+                m.insert(aid, Acc { id, t: HK_BUTTON as i32, name, n: buttons(&t) });
+            }
+            continue;
+        }
+        for w in thing_widgets(&t) {
+            if let (Some(&aid), Some(ty)) = (s.aid.get(&w.id), acc_type(&w)) {
+                m.insert(aid, Acc { id: w.id.clone(), t: ty, name: acc_name(&w), n: 0 });
+            }
+        }
+    }
+    m
+}
+
+/// Wireless button pressed (gateway event `button`, on the zgw task). Only queues an event.
+pub fn button(thing: &str, button: i64, press: &str) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    let id = format!("z:{thing}");
+    let Some(aid) = LIVE.lock().ok().and_then(|l| l.iter().find(|(_, a)| a.id == id).map(|(k, _)| *k)) else { return };
+    let ev = match press {
+        "single" | "on" | "toggle" | "press" => 0,
+        "double" | "off" => 1,
+        "hold" | "long" => 2,
+        _ => return,
+    };
+    log::info!("hk: button {thing} {button} {press}");
+    unsafe { hk_press(aid, button as i32, ev) };
 }
 
 /// Covers whose position is not known: Tuya shutters only tell the last command (open = 100,
@@ -275,38 +393,40 @@ fn sync(full: bool) {
         let gone: Vec<u32> = live.iter().filter(|(a, v)| want.get(a) != Some(v)).map(|(a, _)| *a).collect();
         for aid in gone {
             unsafe { hk_remove(aid) };
-            let (_, t, n) = live.remove(&aid).unwrap();
-            log::info!("hk: aid {aid} removed ({} \"{n}\")", type_name(t));
+            let a = live.remove(&aid).unwrap();
+            log::info!("hk: aid {aid} removed ({} \"{}\")", type_name(a.t), a.name);
         }
-        for (aid, (id, t, n)) in &want {
+        for (aid, a) in &want {
             if live.contains_key(aid) {
                 continue;
             }
-            let Ok(c) = CString::new(n.as_str()) else { continue };
-            let r = unsafe { hk_add(*aid, *t, c.as_ptr()) };
+            let Ok(c) = CString::new(a.name.as_str()) else { continue };
+            let r = unsafe {
+                if a.t == HK_BUTTON as i32 { hk_add_buttons(*aid, c.as_ptr(), a.n) } else { hk_add(*aid, a.t, c.as_ptr()) }
+            };
             if r == 0 {
-                log::info!("hk: aid {aid} = {} \"{n}\" (widget {id})", type_name(*t));
-                live.insert(*aid, (id.clone(), *t, n.clone()));
+                log::info!("hk: aid {aid} = {} \"{}\" ({})", type_name(a.t), a.name, a.id);
+                live.insert(*aid, a.clone());
             } else {
-                log::error!("hk: aid {aid} \"{n}\" not added ({r})");
+                log::error!("hk: aid {aid} \"{}\" not added ({r})", a.name);
             }
         }
     }
-    let list = widgets::get();
-    for (aid, (id, t, _)) in live.iter() {
-        if let Some(w) = list.iter().find(|w| &w.id == id) {
-            push(*aid, w, *t);
+    for (aid, a) in live.iter() {
+        if a.t != HK_BUTTON as i32 {
+            if let Some(w) = lookup(&a.id) {
+                push(*aid, &w, a.t);
+            }
         }
     }
 }
 
 /// Write from Apple Home (runs on the HAP server task: only queue the command).
 unsafe extern "C" fn on_write(aid: u32, value: i32) -> i32 {
-    let Some(id) = LIVE.lock().ok().and_then(|l| l.get(&aid).map(|v| v.0.clone())) else { return -1 };
-    let Some(i) = widgets::index_of(&id) else { return -1 };
-    let Some(w) = widgets::get().get(i).cloned() else { return -1 };
+    let Some(id) = LIVE.lock().ok().and_then(|l| l.get(&aid).map(|a| a.id.clone())) else { return -1 };
+    let Some(w) = lookup(&id) else { return -1 };
     let res = match w.kind {
-        Kind::Switch => widgets::run(i, if value != 0 { Act::On } else { Act::Off }),
+        Kind::Switch => widgets::run_on(&w, if value != 0 { Act::On } else { Act::Off }),
         Kind::Shutter if w.is_zgw() && value > 0 && value < 100 => {
             if crate::zgw::send(&w.thing, json!({ "cmd": "position", "position": value })) {
                 Ok(())
@@ -314,7 +434,7 @@ unsafe extern "C" fn on_write(aid: u32, value: i32) -> i32 {
                 Err("Chưa kết nối gateway Zigbee")
             }
         }
-        Kind::Shutter => widgets::run(i, if value > 0 { Act::Open } else { Act::Close }),
+        Kind::Shutter => widgets::run_on(&w, if value > 0 { Act::Open } else { Act::Close }),
         _ => Err("Không điều khiển được"),
     };
     match res {
@@ -395,6 +515,7 @@ fn stop() {
 fn task() {
     let mut seen = (u32::MAX, u32::MAX, u32::MAX);
     let mut last_full = Instant::now() - Duration::from_secs(10);
+    let mut last_rebuild = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(200));
         if !RUNNING.load(Ordering::Relaxed) {
@@ -402,7 +523,11 @@ fn task() {
             continue;
         }
         let now = (GEN.load(Ordering::Relaxed), widgets::gen(), widgets::values_gen());
-        let full = now.0 != seen.0 || now.1 != seen.1;
+        // also rebuild every 5 s: chosen gateway things come and go with the gateway's snapshot
+        let full = now.0 != seen.0 || now.1 != seen.1 || last_rebuild.elapsed() >= Duration::from_secs(5);
+        if full {
+            last_rebuild = Instant::now();
+        }
         if full || now != seen || last_full.elapsed() >= Duration::from_secs(1) {
             sync(full);
             seen = now;
@@ -438,6 +563,21 @@ pub fn set_on(on: bool) -> Result<(), String> {
         return Ok(());
     }
     run().inspect_err(|e| set_error(e.clone()))
+}
+
+/// Gateway things to show in Apple Home on their own (web server task: saves NVS).
+pub fn set_zgw(ids: Vec<String>) -> Result<(), String> {
+    let mut s = store();
+    s.zgw = ids.into_iter().filter(|i| !i.is_empty() && i.len() <= 23).take(24).collect();
+    s.zgw.sort();
+    s.zgw.dedup();
+    if !save(&s) {
+        return Err("Lỗi lưu NVS".into());
+    }
+    *STORE.lock().unwrap() = Some(s);
+    assign_aids(&widgets::get());
+    GEN.fetch_add(1, Ordering::Relaxed);
+    Ok(())
 }
 
 /// Forget every pairing and make a new setup code; the HomeKit core then restarts the panel.
@@ -488,7 +628,30 @@ pub fn page_json() -> Value {
             json!({ "id": w.id, "name": w.name, "aid": s.aid.get(&w.id), "type": acc_type(w).map(type_name) })
         })
         .collect();
+    // gateway things no widget uses: can be shown on their own
+    let mut acc = acc;
+    let things: Vec<Value> = crate::zgw::things()
+        .into_iter()
+        .filter(|t| ZGW_KINDS.contains(&t["kind"].as_str().unwrap_or("")))
+        .filter(|t| !list.iter().any(|w| w.is_zgw() && t["id"] == w.thing.as_str()))
+        .map(|t| {
+            let id = t["id"].as_str().unwrap_or("").to_string();
+            let on = s.zgw.contains(&id);
+            if on {
+                let name = t["name"].as_str().unwrap_or("");
+                if t["kind"] == "button" {
+                    acc.push(json!({ "id": format!("z:{id}"), "name": name, "type": "button", "n": buttons(&t) }));
+                } else {
+                    for w in thing_widgets(&t) {
+                        acc.push(json!({ "id": w.id, "name": w.name, "type": acc_type(&w).map(type_name) }));
+                    }
+                }
+            }
+            json!({ "id": id, "name": t["name"], "kind": t["kind"], "model": t["model"], "on": on })
+        })
+        .collect();
     let mut j = status_json();
+    j["zgw"] = Value::Array(things);
     j["code"] = json!(s.code);
     j["uri"] = json!(setup_uri(&s));
     j["port"] = json!(PORT);

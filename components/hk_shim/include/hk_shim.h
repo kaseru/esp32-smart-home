@@ -21,6 +21,7 @@ enum {
     HK_MOTION = 7,    // value 1 = motion
     HK_OCCUPANCY = 8, // value 1 = occupied
     HK_COVER = 9,     // value = current position 0..100
+    HK_BUTTON = 10,   // wireless switch: hk_add_buttons / hk_press
 };
 
 /// Write from a controller: switch 0/1, cover target position 0..100. Runs on the HAP server
@@ -32,6 +33,11 @@ typedef int (*hk_write_fn)(uint32_t aid, int32_t value);
 int hk_init(const char *name, const char *serial, const char *fw, const char *code, const char *setup_id, hk_write_fn w);
 /// Add a bridged accessory (also after hk_start: Apple Home picks it up through the config number).
 int hk_add(uint32_t aid, int type, const char *name);
+/// Add a wireless switch with `n` buttons (1..6): stateless programmable switches "Nút 1"…,
+/// each can get its own Apple Home automation for a single / double press and a hold.
+int hk_add_buttons(uint32_t aid, const char *name, int n);
+/// A button was pressed: button 1..n, ev 0 = single press, 1 = double press, 2 = hold.
+void hk_press(uint32_t aid, int button, int ev);
 /// Remove a bridged accessory (freed later, once no request can still be using it).
 void hk_remove(uint32_t aid);
 /// Start / stop the HAP server. Both write NVS: call from a task whose stack is in internal RAM.

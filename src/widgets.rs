@@ -593,7 +593,11 @@ impl Act {
 /// Send `a` to widget `i`. Ok = queued; Err = Vietnamese reason.
 pub fn run(i: usize, a: Act) -> Result<(), &'static str> {
     let list = get();
-    let w = list.get(i).ok_or("Không có widget này")?;
+    run_on(list.get(i).ok_or("Không có widget này")?, a)
+}
+
+/// Send `a` to widget `w` (also one that is not in the list: Apple Home gateway things).
+pub fn run_on(w: &Widget, a: Act) -> Result<(), &'static str> {
     let val = match (w.kind, a) {
         (Kind::Shutter, Act::Open) => Value::from(w.open.as_str()),
         (Kind::Shutter, Act::Stop) => Value::from(w.stop.as_str()),

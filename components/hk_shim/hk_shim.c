@@ -29,6 +29,8 @@ typedef struct {
     hap_char_t *main; // On / current temperature / contact state … / current position
     hap_char_t *target;
     hap_char_t *pos_state;
+    hap_char_t *btn[6]; // HK_BUTTON: programmable switch event of each button
+    int nbtn;
 } slot_t;
 
 typedef struct {
@@ -288,6 +290,73 @@ int hk_add(uint32_t aid, int type, const char *name)
     hap_add_bridged_accessory(acc, (int)aid);
     xSemaphoreGive(lock);
     return 0;
+}
+
+int hk_add_buttons(uint32_t aid, const char *name, int n)
+{
+    if (aid < 2 || n < 1 || n > 6) {
+        return -1;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bury_old(false);
+    slot_t *s = find(aid) ? NULL : find(0);
+    if (!s) {
+        xSemaphoreGive(lock);
+        return -2;
+    }
+    char serial[12];
+    snprintf(serial, sizeof(serial), "W%u", (unsigned)aid);
+    hap_acc_cfg_t cfg = {
+        .name = (char *)name,
+        .manufacturer = "nvr-panel",
+        .model = "Button",
+        .serial_num = serial,
+        .fw_rev = "1.0",
+        .hw_rev = NULL,
+        .pv = "1.1.0",
+        .identify_routine = identify,
+        .cid = HAP_CID_BRIDGE,
+    };
+    hap_acc_t *acc = hap_acc_create(&cfg);
+    if (!acc) {
+        xSemaphoreGive(lock);
+        return -4;
+    }
+    memset(s, 0, sizeof(*s));
+    // buttons are told apart by number (Service Label namespace 1 = Arabic numerals)
+    if (n > 1) {
+        hap_acc_add_serv(acc, hap_serv_service_label_create(1));
+    }
+    for (int i = 0; i < n; i++) {
+        hap_serv_t *sv = hap_serv_stateless_programmable_switch_create(0);
+        char bn[12];
+        snprintf(bn, sizeof(bn), "Nút %d", i + 1);
+        hap_serv_add_char(sv, hap_char_name_create(bn));
+        hap_serv_add_char(sv, hap_char_service_label_index_create(i + 1));
+        hap_serv_set_priv(sv, (void *)(uintptr_t)aid);
+        hap_acc_add_serv(acc, sv);
+        s->btn[i] = hap_serv_get_char_by_uuid(sv, HAP_CHAR_UUID_PROGRAMMABLE_SWITCH_EVENT);
+    }
+    s->aid = aid;
+    s->type = HK_BUTTON;
+    s->online = true;
+    s->acc = acc;
+    s->nbtn = n;
+    hap_add_bridged_accessory(acc, (int)aid);
+    xSemaphoreGive(lock);
+    return 0;
+}
+
+void hk_press(uint32_t aid, int button, int ev)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    slot_t *s = find(aid);
+    if (s && aid && s->type == HK_BUTTON && button >= 1 && button <= s->nbtn && ev >= 0 && ev <= 2) {
+        hap_val_t v = {.u = (uint32_t)ev};
+        // event-only characteristic: the SDK notifies every press, even a repeat of the last one
+        hap_char_update_val(s->btn[button - 1], &v);
+    }
+    xSemaphoreGive(lock);
 }
 
 void hk_remove(uint32_t aid)

@@ -697,10 +697,20 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
 
     s.fn_handler("/api/homekit", Method::Post, |req| -> HResult {
         let Some(mut req) = authorized(req)? else { return Ok(()) };
-        let Some(body) = read_body(&mut req, 256)? else {
+        let Some(body) = read_body(&mut req, 1024)? else {
             return send(req, 400, "text/plain", b"too large");
         };
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        // {"zgw": [thing ids]} = gateway things shown on their own; {"on": bool} = turn on / off
+        if let Some(a) = j["zgw"].as_array() {
+            let ids = a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            if let Err(e) = homekit::set_zgw(ids) {
+                return send(req, 500, "text/plain; charset=utf-8", e.as_bytes());
+            }
+            if j.get("on").is_none() {
+                return send(req, 200, "application/json", homekit::page_json().to_string().as_bytes());
+            }
+        }
         let Some(on) = j["on"].as_bool() else {
             return send(req, 400, "text/plain; charset=utf-8", "Thiếu \"on\"".as_bytes());
         };
