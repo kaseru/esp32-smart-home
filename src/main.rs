@@ -18,6 +18,7 @@ mod net;
 mod notify;
 mod nvr;
 mod rtsp;
+mod rules;
 mod sysmon;
 mod tune;
 mod tuya;
@@ -198,6 +199,7 @@ fn main() -> anyhow::Result<()> {
     config::load(nvs);
     widgets::load();
     notify::load();
+    rules::load();
     tune::apply(&config::get(), false);
 
     let bq = buttons::start();
@@ -210,6 +212,7 @@ fn main() -> anyhow::Result<()> {
     sysmon::start();
     battery::start();
     notify::start();
+    rules::start();
     tune::wifi_started();
     let _sntp = EspSntp::new_default()?;
 

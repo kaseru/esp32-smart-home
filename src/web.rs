@@ -13,7 +13,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, net, notify, nvr, sysmon, tune, tuya, widgets, zgw};
+use crate::{battery, cam, config, net, notify, nvr, rules, sysmon, tune, tuya, widgets, zgw};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -364,7 +364,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 36,
+        max_uri_handlers: 40,
         ..Default::default()
     })?;
 
@@ -695,6 +695,37 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         match notify_body(&j).and_then(|s| notify::find(s.token)) {
             Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
             Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Automation rules (rules.rs): GET = rules + problems + recent runs, POST = replace the list (applied live).
+    s.fn_handler("/api/rules", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", rules::status_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/rules", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 8192)? else {
+            return send(req, 400, "text/plain; charset=utf-8", "Danh sách quá lớn".as_bytes());
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match rules::parse(&j).and_then(rules::set) {
+            Ok(()) => send(req, 200, "application/json", rules::status_json().to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Run one rule now, skipping its conditions:  {"id": "<rule id>"}. The result shows in the history.
+    s.fn_handler("/api/rules/run", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match rules::run_now(j.get("id").and_then(|v| v.as_str()).unwrap_or("")) {
+            Ok(()) => send(req, 202, "text/plain; charset=utf-8", "Đang chạy, xem kết quả ở Lịch sử".as_bytes()),
+            Err(e) => send(req, 404, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 
