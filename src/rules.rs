@@ -15,12 +15,21 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config;
-use crate::widgets::{self, Act, Kind};
+use crate::{cam, config, net, tuya, zgw};
+use crate::widgets::{self, Act, Kind, Widget};
 
 const NVS_KEY: &str = "rules";
 pub const MAX_RULES: usize = 24;
 const MAX_STEPS: usize = 4;
+const MAX_CONDS: usize = 3;
+/// Longest "stays so for" of a widget trigger.
+const MAX_HOLD: u32 = 24 * 3600;
+/// A connection must stay down this long to count as lost (same as the Telegram notices).
+const LINK_GRACE: Duration = Duration::from_secs(120);
+/// A widget change within this time after a rule commanded it counts as caused by that rule.
+const CAUSE_WINDOW: Duration = Duration::from_secs(15);
+/// Rules starting each other: stop at this depth.
+const MAX_DEPTH: u8 = 3;
 /// Saved JSON size limit (an NVS string holds up to 4000 bytes).
 const MAX_JSON: usize = 3900;
 /// Runs kept for the web page.
@@ -43,6 +52,35 @@ pub enum Trigger {
         #[serde(default = "all_days")]
         days: u8,
     },
+    /// A widget turns on / off (switch, contact, shutter open / closed), changes at all, or a sensor
+    /// goes above / below `v`; `hold` = only once it stayed so that many seconds.
+    W {
+        w: String,
+        is: String,
+        #[serde(default, skip_serializing_if = "is_zero_f")]
+        v: f64,
+        #[serde(rename = "for", default, skip_serializing_if = "is_zero_u")]
+        hold: u32,
+    },
+    /// Tuya / Zigbee gateway / NVR lost for 2 minutes ("down") or back after that ("up").
+    Link { src: String, is: String },
+}
+
+/// Extra checks when the trigger fires (all must hold).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Cond {
+    /// Local time in [from, to) (minutes after midnight); from > to spans midnight.
+    Time { from: u16, to: u16 },
+    /// Weekday mask, bit 0 = Monday.
+    Days { days: u8 },
+    /// Widget is on / off, or a sensor is above / below `v`.
+    W {
+        w: String,
+        is: String,
+        #[serde(default, skip_serializing_if = "is_zero_f")]
+        v: f64,
+    },
 }
 
 /// One thing to do.
@@ -62,6 +100,8 @@ pub struct Rule {
     #[serde(default = "yes")]
     pub on: bool,
     pub when: Trigger,
+    #[serde(rename = "if", default, skip_serializing_if = "Vec::is_empty")]
+    pub conds: Vec<Cond>,
     #[serde(rename = "do", default)]
     pub steps: Vec<Step>,
 }
@@ -71,6 +111,12 @@ fn yes() -> bool {
 }
 fn all_days() -> u8 {
     0x7f
+}
+fn is_zero_f(v: &f64) -> bool {
+    *v == 0.0
+}
+fn is_zero_u(v: &u32) -> bool {
+    *v == 0
 }
 
 static RULES: Mutex<Vec<Rule>> = Mutex::new(Vec::new());
@@ -141,10 +187,32 @@ fn act_ok(kind: Kind, a: Act) -> bool {
     }
 }
 
+/// `is` of a widget trigger / condition fits the widget kind.
+fn is_ok(kind: Kind, is: &str, trigger: bool) -> bool {
+    match kind {
+        Kind::Sensor => matches!(is, "above" | "below"),
+        _ => matches!(is, "on" | "off") || (trigger && is == "any"),
+    }
+}
+
 /// Why this rule cannot run as it is now (widget deleted, wrong command…), None = fine.
 pub fn problem(r: &Rule) -> Option<String> {
     let list = widgets::get();
-    let widget = |id: &str| list.iter().find(|w| w.id == id);
+    let widget = |id: &str| list.iter().find(|w| w.id == id).cloned();
+    if let Trigger::W { w, is, .. } = &r.when {
+        let Some(wd) = widget(w) else { return Some("Widget kích hoạt đã bị xoá".into()) };
+        if !is_ok(wd.kind, is, true) {
+            return Some(format!("{}: kiểu kích hoạt không hợp với loại widget", wd.name));
+        }
+    }
+    for c in &r.conds {
+        if let Cond::W { w, is, .. } = c {
+            let Some(wd) = widget(w) else { return Some("Widget trong điều kiện đã bị xoá".into()) };
+            if !is_ok(wd.kind, is, false) {
+                return Some(format!("{}: điều kiện không hợp với loại widget", wd.name));
+            }
+        }
+    }
     if r.steps.is_empty() {
         return Some("Chưa có hành động nào".into());
     }
@@ -162,6 +230,67 @@ pub fn problem(r: &Rule) -> Option<String> {
     None
 }
 
+/// Shape checks that do not depend on the widget list.
+fn check_shape(r: &mut Rule) -> Result<(), String> {
+    match &mut r.when {
+        Trigger::Time { at, days } => {
+            if *at >= 24 * 60 {
+                return Err("giờ không hợp lệ".into());
+            }
+            *days &= 0x7f;
+            if *days == 0 {
+                return Err("chưa chọn ngày nào".into());
+            }
+        }
+        Trigger::W { is, v, hold, .. } => {
+            if !matches!(is.as_str(), "on" | "off" | "any" | "above" | "below") {
+                return Err(format!("kiểu kích hoạt \"{is}\" không hợp lệ"));
+            }
+            if !v.is_finite() {
+                return Err("ngưỡng không hợp lệ".into());
+            }
+            if *hold > MAX_HOLD {
+                return Err("thời gian giữ tối đa 24 giờ".into());
+            }
+            if is == "any" {
+                *hold = 0;
+            }
+        }
+        Trigger::Link { src, is } => {
+            if !matches!(src.as_str(), "tuya" | "zgw" | "nvr") || !matches!(is.as_str(), "down" | "up") {
+                return Err("kết nối không hợp lệ".into());
+            }
+        }
+    }
+    if r.conds.len() > MAX_CONDS {
+        return Err(format!("tối đa {MAX_CONDS} điều kiện"));
+    }
+    for c in &mut r.conds {
+        match c {
+            Cond::Time { from, to } => {
+                if *from >= 24 * 60 || *to >= 24 * 60 || from == to {
+                    return Err("khung giờ không hợp lệ".into());
+                }
+            }
+            Cond::Days { days } => {
+                *days &= 0x7f;
+                if *days == 0 {
+                    return Err("điều kiện ngày: chưa chọn ngày nào".into());
+                }
+            }
+            Cond::W { is, v, .. } => {
+                if !matches!(is.as_str(), "on" | "off" | "above" | "below") || !v.is_finite() {
+                    return Err("điều kiện widget không hợp lệ".into());
+                }
+            }
+        }
+    }
+    if r.steps.len() > MAX_STEPS {
+        return Err(format!("tối đa {MAX_STEPS} hành động"));
+    }
+    Ok(())
+}
+
 /// Validate a JSON array of rules from the web page. Rules unchanged from the saved list may point
 /// at a deleted widget (they stay, shown with an error); new or edited ones may not.
 pub fn parse(j: &Value) -> Result<Vec<Rule>, String> {
@@ -173,30 +302,16 @@ pub fn parse(j: &Value) -> Result<Vec<Rule>, String> {
     let mut out: Vec<Rule> = Vec::new();
     for (i, v) in arr.iter().enumerate() {
         let mut r: Rule = serde_json::from_value(v.clone()).map_err(|e| format!("Kịch bản thứ {}: {e}", i + 1))?;
-        let label = |r: &Rule| if r.name.is_empty() { format!("Kịch bản thứ {}", i + 1) } else { r.name.clone() };
         r.id = r.id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_ascii_lowercase();
         r.name = clip(&r.name, 40);
         if r.name.is_empty() {
             r.name = format!("Kịch bản {}", i + 1);
         }
-        match &mut r.when {
-            Trigger::Time { at, days } => {
-                if *at >= 24 * 60 {
-                    return Err(format!("{}: giờ không hợp lệ", label(&r)));
-                }
-                *days &= 0x7f;
-                if *days == 0 {
-                    return Err(format!("{}: chưa chọn ngày nào", label(&r)));
-                }
-            }
-        }
-        if r.steps.len() > MAX_STEPS {
-            return Err(format!("{}: tối đa {MAX_STEPS} hành động", label(&r)));
-        }
+        check_shape(&mut r).map_err(|e| format!("{}: {e}", r.name))?;
         let unchanged = !r.id.is_empty() && saved.iter().any(|s| *s == r);
         if !unchanged {
             if let Some(p) = problem(&r) {
-                return Err(format!("{}: {p}", label(&r)));
+                return Err(format!("{}: {p}", r.name));
             }
         }
         if r.id.is_empty() || out.iter().any(|o| o.id == r.id) {
@@ -299,8 +414,82 @@ pub fn run_now(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Do the steps of `r` now; returns (all ok, result text).
-fn exec(r: &Rule) -> (bool, String) {
+fn dur_text(s: u32) -> String {
+    match s {
+        0..=59 => format!("{s} giây"),
+        60..=3599 if s % 60 == 0 => format!("{} phút", s / 60),
+        60..=3599 => format!("{} phút {} giây", s / 60, s % 60),
+        _ if s % 3600 == 0 => format!("{} giờ", s / 3600),
+        _ => format!("{} giờ {} phút", s / 3600, s % 3600 / 60),
+    }
+}
+
+fn link_name(src: &str) -> &'static str {
+    match src {
+        "tuya" => "Tuya",
+        "zgw" => "Gateway Zigbee",
+        _ => "Đầu thu camera",
+    }
+}
+
+/// Sensor value with its unit ("35,2°C").
+fn value_text(w: &Widget, x: f64) -> String {
+    let u = widgets::unit(w);
+    let sep = if u.is_empty() || u.starts_with('°') || u.starts_with('%') { "" } else { " " };
+    format!("{}{sep}{u}", widgets::fmt_num(x))
+}
+
+/// Level of a widget trigger now: true = "is" holds. `prev` gives the sensor thresholds a little
+/// hysteresis (2 %), so a value wavering around the threshold does not fire again and again.
+fn level(w: &Widget, is: &str, v: f64, prev: Option<bool>) -> Option<bool> {
+    match is {
+        "on" => widgets::state(w).map(|s| s.0),
+        "off" => widgets::state(w).map(|s| !s.0),
+        "above" | "below" => {
+            let x = widgets::number(w)?;
+            let h = (v.abs() * 0.02).max(0.01);
+            let was = prev == Some(true);
+            Some(if is == "above" { x > if was { v - h } else { v } } else { x < if was { v + h } else { v } })
+        }
+        _ => None,
+    }
+}
+
+/// Every condition holds (Err = the first one that does not, in Vietnamese).
+fn conds_ok(r: &Rule, list: &[Widget], now: Option<i64>) -> Result<(), String> {
+    for c in &r.conds {
+        match c {
+            Cond::Time { from, to } => {
+                let Some(now) = now else { return Err("chưa có giờ".into()) };
+                let m = minute_of_day(now);
+                let inside = if from < to { (*from..*to).contains(&m) } else { m >= *from || m < *to };
+                if !inside {
+                    return Err(format!("ngoài khung giờ {}–{}", hhmm(*from), hhmm(*to)));
+                }
+            }
+            Cond::Days { days } => {
+                let Some(now) = now else { return Err("chưa có giờ".into()) };
+                if days & (1 << weekday(now)) == 0 {
+                    return Err(format!("hôm nay không thuộc {}", days_text(*days)));
+                }
+            }
+            Cond::W { w, is, v } => {
+                let Some(wd) = list.iter().find(|x| x.id == *w) else { return Err("widget trong điều kiện đã bị xoá".into()) };
+                let Some(ok) = level(wd, is, *v, None) else {
+                    return Err(format!("chưa đọc được {}", wd.name));
+                };
+                if !ok {
+                    return Err(format!("{} đang {}", wd.name, widgets::text(wd)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Do the steps of `r` now; returns (all ok, result text). Widgets commanded are remembered with
+/// the depth of this run (loop guard).
+fn exec(r: &Rule, depth: u8, caused: &mut Vec<(String, u8, Instant)>) -> (bool, String) {
     let list = widgets::get();
     let mut errs: Vec<String> = Vec::new();
     for s in &r.steps {
@@ -312,11 +501,13 @@ fn exec(r: &Rule) -> (bool, String) {
                 };
                 let name = &list[i].name;
                 match Act::parse(a) {
-                    Some(act) => {
-                        if let Err(e) = widgets::run(i, act) {
-                            errs.push(format!("{name}: {e}"));
+                    Some(act) => match widgets::run(i, act) {
+                        Ok(()) => {
+                            caused.retain(|(id, _, _)| id != w);
+                            caused.push((w.clone(), depth, Instant::now()));
                         }
-                    }
+                        Err(e) => errs.push(format!("{name}: {e}")),
+                    },
                     None => errs.push(format!("{name}: lệnh \"{a}\" không hợp lệ")),
                 }
             }
@@ -329,71 +520,247 @@ fn exec(r: &Rule) -> (bool, String) {
     }
 }
 
+/// Watch state of a widget trigger.
+#[derive(Default)]
+struct WState {
+    /// Level last seen; None = not read yet (the first value is only a mark, never a change).
+    level: Option<bool>,
+    /// "any": last state seen.
+    last: Option<(bool, String)>,
+    /// Level turned true at, waiting for `hold`.
+    since: Option<Instant>,
+}
+
+#[derive(Default)]
+struct LinkWatch {
+    since: Option<Instant>,
+    lost: bool,
+}
+
+const LINKS: [&str; 3] = ["tuya", "zgw", "nvr"];
+
 struct Engine {
     gen: u32,
     rules: Vec<Rule>,
+    /// Per rule (same order as `rules`).
+    wst: Vec<WState>,
+    /// Widget values / list seen (widget triggers are only looked at when they change).
+    vgen: u32,
+    wgen: u32,
     /// Last minute (local, minutes since 1970) the schedules were checked for.
     minute: Option<i64>,
     /// Last run per rule id (cool-down).
     last_run: Vec<(String, Instant)>,
+    links: [LinkWatch; 3],
+    last_link: Instant,
+    /// Widgets commanded by a rule: (widget id, depth of that run, when).
+    caused: Vec<(String, u8, Instant)>,
 }
 
 impl Engine {
-    fn cooled(&self, id: &str) -> bool {
-        !self.last_run.iter().any(|(i, t)| i == id && t.elapsed() < COOLDOWN)
+    fn new() -> Self {
+        Engine {
+            gen: GEN.load(Ordering::Relaxed).wrapping_sub(1),
+            rules: Vec::new(),
+            wst: Vec::new(),
+            vgen: 0,
+            wgen: 0,
+            minute: None,
+            last_run: Vec::new(),
+            links: Default::default(),
+            last_link: Instant::now(),
+            caused: Vec::new(),
+        }
     }
 
-    fn fire(&mut self, r: &Rule, why: &str, manual: bool) {
-        if !manual && !self.cooled(&r.id) {
-            record(&r.name, why, false, "Bỏ qua: vừa chạy chưa tới 10 giây".into());
-            return;
+    fn fire(&mut self, r: &Rule, why: &str, depth: u8, manual: bool) {
+        if !manual {
+            if depth > MAX_DEPTH {
+                record(&r.name, why, false, "Dừng: vòng lặp (các kịch bản kích hoạt lẫn nhau)".into());
+                return;
+            }
+            if self.last_run.iter().any(|(i, t)| *i == r.id && t.elapsed() < COOLDOWN) {
+                record(&r.name, why, false, "Bỏ qua: vừa chạy chưa tới 10 giây".into());
+                return;
+            }
+            if let Err(e) = conds_ok(r, &widgets::get(), local_now()) {
+                record(&r.name, why, false, format!("Bỏ qua: {e}"));
+                return;
+            }
         }
         self.last_run.retain(|(i, _)| *i != r.id);
         self.last_run.push((r.id.clone(), Instant::now()));
-        let (ok, text) = exec(r);
+        let (ok, text) = exec(r, depth, &mut self.caused);
         record(&r.name, why, ok, text);
+    }
+
+    /// Depth of a run started by a change of widget `id`: one more than the rule that commanded it lately.
+    fn depth_for(&self, id: &str) -> u8 {
+        self.caused.iter().find(|(w, _, t)| w == id && t.elapsed() < CAUSE_WINDOW).map_or(1, |(_, d, _)| d + 1)
+    }
+
+    fn schedules(&mut self) {
+        // once per new minute; the first minute after boot / clock set is only a mark, so a
+        // restart inside the scheduled minute does not run it twice and nothing runs late
+        let Some(now) = local_now() else { return };
+        let m = now.div_euclid(60);
+        if self.minute.is_some_and(|prev| m > prev) {
+            let (mod_, wd) = (minute_of_day(now), weekday(now));
+            let due: Vec<Rule> = self
+                .rules
+                .iter()
+                .filter(|r| r.on && matches!(r.when, Trigger::Time { at, days } if at == mod_ && days & (1 << wd) != 0))
+                .cloned()
+                .collect();
+            for r in &due {
+                if let Trigger::Time { at, days } = r.when {
+                    self.fire(r, &format!("Lịch {} {}", hhmm(at), days_text(days)), 1, false);
+                }
+            }
+        }
+        if self.minute.is_none_or(|prev| m > prev) {
+            self.minute = Some(m);
+        }
+    }
+
+    fn widget_triggers(&mut self) {
+        let (vg, wg) = (widgets::values_gen(), widgets::gen());
+        let waiting = self.wst.iter().any(|s| s.since.is_some());
+        if vg == self.vgen && wg == self.wgen && !waiting {
+            return;
+        }
+        (self.vgen, self.wgen) = (vg, wg);
+        let list = widgets::get();
+        let mut due: Vec<(usize, String)> = Vec::new();
+        for (i, r) in self.rules.iter().enumerate() {
+            let Trigger::W { w, is, v, hold } = &r.when else { continue };
+            if !r.on {
+                continue;
+            }
+            let Some(wd) = list.iter().find(|x| x.id == *w) else { continue };
+            let st = &mut self.wst[i];
+            if is == "any" {
+                let Some(cur) = widgets::state(wd) else { continue };
+                if st.last.as_ref().is_some_and(|l| *l != cur) {
+                    due.push((i, format!("{}: {}", wd.name, cur.1)));
+                }
+                st.last = Some(cur);
+                continue;
+            }
+            let Some(lvl) = level(wd, is, *v, st.level) else { continue };
+            let prev = st.level.replace(lvl);
+            if !lvl {
+                st.since = None;
+                continue;
+            }
+            if prev == Some(false) {
+                if *hold == 0 {
+                    due.push((i, String::new()));
+                    continue;
+                }
+                st.since = Some(Instant::now());
+            }
+            if st.since.is_some_and(|t| t.elapsed() >= Duration::from_secs(*hold as u64)) {
+                st.since = None;
+                due.push((i, String::new()));
+            }
+        }
+        for (i, mut why) in due {
+            let r = self.rules[i].clone();
+            let Trigger::W { w, is, v, hold } = &r.when else { continue };
+            let Some(wd) = list.iter().find(|x| x.id == *w) else { continue };
+            if why.is_empty() {
+                why = match is.as_str() {
+                    "above" | "below" => format!(
+                        "{} {} {} {}",
+                        wd.name,
+                        widgets::number(wd).map_or("–".into(), |x| value_text(wd, x)),
+                        if is == "above" { ">" } else { "<" },
+                        value_text(wd, *v)
+                    ),
+                    _ => format!("{}: {}", wd.name, widgets::text(wd)),
+                };
+                if *hold > 0 {
+                    why += &format!(" (đủ {})", dur_text(*hold));
+                }
+            }
+            let depth = self.depth_for(w);
+            self.fire(&r, &why, depth, false);
+        }
+    }
+
+    fn link_triggers(&mut self) {
+        if self.last_link.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_link = Instant::now();
+        // while the panel's own Wi-Fi is down every source looks down: wait
+        if net::sta_state() != net::StaState::Connected {
+            return;
+        }
+        let c = config::get();
+        let mut events: Vec<(&str, &str)> = Vec::new();
+        for (i, src) in LINKS.iter().enumerate() {
+            let (used, down) = match *src {
+                "tuya" => (tuya::configured(), !tuya::connected()),
+                "zgw" => (zgw::configured(), !zgw::connected()),
+                _ => (!c.nvr_host.is_empty() && c.show_cam != 0, cam::state() == cam::CamState::Error),
+            };
+            let lw = &mut self.links[i];
+            if !used {
+                *lw = LinkWatch::default();
+            } else if down {
+                let t = *lw.since.get_or_insert_with(Instant::now);
+                if !lw.lost && t.elapsed() >= LINK_GRACE {
+                    lw.lost = true;
+                    events.push((src, "down"));
+                }
+            } else {
+                if lw.lost {
+                    events.push((src, "up"));
+                }
+                *lw = LinkWatch::default();
+            }
+        }
+        for (src, ev) in events {
+            let due: Vec<Rule> = self
+                .rules
+                .iter()
+                .filter(|r| r.on && matches!(&r.when, Trigger::Link { src: s, is } if s == src && is == ev))
+                .cloned()
+                .collect();
+            let why = format!("{} {}", link_name(src), if ev == "down" { "mất kết nối hơn 2 phút" } else { "đã kết nối lại" });
+            for r in &due {
+                self.fire(r, &why, 1, false);
+            }
+        }
     }
 
     fn tick(&mut self) {
         if GEN.load(Ordering::Relaxed) != self.gen {
+            // edited: every widget trigger starts over from the values now (nothing fires for the edit)
             self.gen = GEN.load(Ordering::Relaxed);
             self.rules = get();
+            self.wst = self.rules.iter().map(|_| WState::default()).collect();
+            self.wgen = self.wgen.wrapping_sub(1);
             self.last_run.retain(|(i, _)| self.rules.iter().any(|r| r.id == *i));
         }
+        self.caused.retain(|(_, _, t)| t.elapsed() < CAUSE_WINDOW);
 
         loop {
             let Some(id) = MANUAL.lock().unwrap().pop_front() else { break };
             if let Some(r) = self.rules.iter().find(|r| r.id == id).cloned() {
-                self.fire(&r, "Chạy thử", true);
+                self.fire(&r, "Chạy thử", 1, true);
             }
         }
-
-        // schedules: once per new minute; the first minute after boot / clock set is only a mark,
-        // so a restart inside the scheduled minute does not run it twice and nothing runs late
-        if let Some(now) = local_now() {
-            let m = now.div_euclid(60);
-            if self.minute.is_some_and(|prev| m > prev) {
-                let (mod_, wd) = (minute_of_day(now), weekday(now));
-                let due: Vec<Rule> = self
-                    .rules
-                    .iter()
-                    .filter(|r| r.on && matches!(r.when, Trigger::Time { at, days } if at == mod_ && days & (1 << wd) != 0))
-                    .cloned()
-                    .collect();
-                for r in &due {
-                    let Trigger::Time { at, days } = r.when;
-                    self.fire(r, &format!("Lịch {} {}", hhmm(at), days_text(days)), false);
-                }
-            }
-            if self.minute.is_none_or(|prev| m > prev) {
-                self.minute = Some(m);
-            }
-        }
+        self.schedules();
+        self.widget_triggers();
+        self.link_triggers();
     }
 }
 
 fn task() {
-    let mut e = Engine { gen: GEN.load(Ordering::Relaxed).wrapping_sub(1), rules: Vec::new(), minute: None, last_run: Vec::new() };
+    let mut e = Engine::new();
     loop {
         std::thread::sleep(Duration::from_millis(200));
         e.tick();

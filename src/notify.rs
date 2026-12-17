@@ -452,47 +452,6 @@ pub fn find(token: String) -> Result<Value, String> {
 
 // ---------------------------------------------------------------- watching
 
-/// State of a widget that is worth a message: (is "on" / open, text).
-fn widget_state(w: &Widget) -> Option<(bool, String)> {
-    match w.kind {
-        Kind::Contact | Kind::Switch => {
-            let on = widgets::is_on(w)?;
-            let text = match (w.kind, on) {
-                (Kind::Contact, true) => w.on_text.clone(),
-                (Kind::Contact, false) => w.off_text.clone(),
-                (_, true) => "Bật".into(),
-                (_, false) => "Tắt".into(),
-            };
-            Some((on, text))
-        }
-        Kind::Shutter if w.is_zgw() => {
-            // only the end positions: a moving cover reports every few percent
-            let p = widgets::raw(w)?.as_f64()?;
-            if p <= 0.0 {
-                Some((false, "Đã đóng".into()))
-            } else if p >= 100.0 {
-                Some((true, "Đã mở".into()))
-            } else {
-                None
-            }
-        }
-        Kind::Shutter => {
-            let v = widgets::raw(w)?;
-            let v = v.as_str()?;
-            if v == w.open {
-                Some((true, "Đang mở".into()))
-            } else if v == w.close {
-                Some((false, "Đang đóng".into()))
-            } else if v == w.stop {
-                Some((false, "Đã dừng".into()))
-            } else {
-                None
-            }
-        }
-        Kind::Sensor => None,
-    }
-}
-
 fn icon(w: &Widget, on: bool) -> &'static str {
     match (w.kind, on) {
         (Kind::Shutter, _) => "🚪",
@@ -581,10 +540,10 @@ impl Watch {
         if widgets::gen() != self.gen {
             // list edited: start over from the current values, nothing to report
             self.gen = widgets::gen();
-            self.widgets = list.iter().map(|w| WidgetWatch { last: widget_state(w), ..Default::default() }).collect();
+            self.widgets = list.iter().map(|w| WidgetWatch { last: widgets::state(w), ..Default::default() }).collect();
         }
         for (w, st) in list.iter().zip(self.widgets.iter_mut()) {
-            let Some(cur) = widget_state(w) else { continue };
+            let Some(cur) = widgets::state(w) else { continue };
             let prev = st.last.replace(cur.clone());
             let Some(prev) = prev else { continue };
             if prev == cur || w.notify == 0 {

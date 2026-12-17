@@ -34,13 +34,20 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Tự động** (kịch bản "khi … thì …", lưu NVS `app`/`rules`, áp dụng ngay, tối đa 24 kịch bản / 3900 byte JSON): chạy
   trên tác vụ `rules` (stack 8 KB ở PSRAM, xét 5 lần/giây). Kích hoạt **theo lịch**: giờ:phút (giờ Việt Nam từ SNTP) +
   ngày trong tuần. Chưa có giờ thì không chạy; lịch lỡ (mất điện, khởi động lại đúng phút hẹn) bỏ qua, không chạy bù hay
-  chạy hai lần. Hành động: lệnh cho widget (theo `id` widget, tối đa 4 bước). Mỗi kịch bản chạy tối đa 1 lần / 10 s.
+  chạy hai lần. Kích hoạt **theo widget**: công tắc / cảm biến bật-tắt / rèm chuyển sang bật (mở) hoặc tắt (đóng), đổi
+  bất kỳ, cảm biến số vượt lên trên / xuống dưới ngưỡng (trễ ngược 2%), tuỳ chọn "giữ đủ N giây" (tối đa 24 giờ); giá trị
+  đầu tiên đọc được sau khởi động hay sau khi sửa kịch bản chỉ là mốc. Kích hoạt **theo kết nối**: Tuya / gateway /
+  đầu thu mất quá 2 phút hoặc có lại. **Điều kiện** (tối đa 3, tất cả phải đúng): khung giờ (qua nửa đêm được), ngày
+  trong tuần, widget khác bật / tắt / trên / dưới ngưỡng; không đọc được = không thoả. Hành động: lệnh cho widget (theo
+  `id` widget, tối đa 4 bước). Mỗi kịch bản chạy tối đa 1 lần / 10 s; kịch bản kích hoạt lẫn nhau dừng ở độ sâu 3.
   Lịch sử 30 lần chạy gần nhất (trong RAM) + dòng `rule:` trong log. API: `GET /api/rules` (`rules`, `problems` = lý
   do từng kịch bản không chạy được hoặc `null`, `history`, `now` = giờ địa phương tính bằng giây từ 1970 hoặc `null`),
   `POST /api/rules` (thay cả danh sách; kịch bản mới / sửa mà trỏ widget không có thì 400), `POST /api/rules/run`
   (`{"id":…}` chạy thử ngay). Định dạng một kịch bản:
   `{"id":"…","name":"Mở cửa sáng","on":true,"when":{"t":"time","at":390,"days":31},"do":[{"t":"w","w":"<id widget>","a":"open"}]}`
-  (`at` = phút từ 0:00; `days` bit 0 = thứ 2 … bit 6 = chủ nhật).
+  (`at` = phút từ 0:00; `days` bit 0 = thứ 2 … bit 6 = chủ nhật). Kích hoạt khác: `{"t":"w","w":"<id>","is":"on|off|any|above|below","v":35,"for":300}`,
+  `{"t":"link","src":"tuya|zgw|nvr","is":"down|up"}`. Điều kiện `"if":[…]`: `{"t":"time","from":1320,"to":300}`,
+  `{"t":"days","days":96}`, `{"t":"w","w":"<id>","is":"on|off|above|below","v":30}`.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"

@@ -412,6 +412,75 @@ pub fn is_on(w: &Widget) -> Option<bool> {
     }
 }
 
+/// On/off state of a switch, contact or shutter worth reporting: (is "on" / open, text).
+/// Zigbee shutters only at the end positions; sensors: None.
+pub fn state(w: &Widget) -> Option<(bool, String)> {
+    match w.kind {
+        Kind::Contact | Kind::Switch => {
+            let on = is_on(w)?;
+            let text = match (w.kind, on) {
+                (Kind::Contact, true) => w.on_text.clone(),
+                (Kind::Contact, false) => w.off_text.clone(),
+                (_, true) => "Bật".into(),
+                (_, false) => "Tắt".into(),
+            };
+            Some((on, text))
+        }
+        Kind::Shutter if w.is_zgw() => {
+            // only the end positions: a moving cover reports every few percent
+            let p = raw(w)?.as_f64()?;
+            if p <= 0.0 {
+                Some((false, "Đã đóng".into()))
+            } else if p >= 100.0 {
+                Some((true, "Đã mở".into()))
+            } else {
+                None
+            }
+        }
+        Kind::Shutter => {
+            let v = raw(w)?;
+            let v = v.as_str()?;
+            if v == w.open {
+                Some((true, "Đang mở".into()))
+            } else if v == w.close {
+                Some((false, "Đang đóng".into()))
+            } else if v == w.stop {
+                Some((false, "Đã dừng".into()))
+            } else {
+                None
+            }
+        }
+        Kind::Sensor => None,
+    }
+}
+
+/// Value of a sensor widget in the unit shown (raw / scale), None when not reported / not a number.
+pub fn number(w: &Widget) -> Option<f64> {
+    if w.kind != Kind::Sensor {
+        return None;
+    }
+    let n = match raw(w)? {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    Some(if w.is_zgw() && w.scale <= 1 { n } else { n / w.scale.max(1) as f64 })
+}
+
+/// Unit shown for a sensor widget.
+pub fn unit(w: &Widget) -> &str {
+    if w.is_zgw() && w.unit.is_empty() {
+        default_unit(&w.field)
+    } else {
+        &w.unit
+    }
+}
+
+/// Number the way the panel shows it ("23,5").
+pub fn fmt_num(n: f64) -> String {
+    plain(n)
+}
+
 /// `raw / scale` with as many decimals as the scale has zeros, Vietnamese decimal comma.
 fn scaled(raw: f64, scale: u16) -> String {
     let dec = match scale {
