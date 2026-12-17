@@ -296,7 +296,7 @@ pub fn init() -> Result<(), EspError> {
         }
         let cmd_buf = heap_caps_malloc(CMD_BUF, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
         assert!(!cmd_buf.is_null());
-        // > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, so this lands in PSRAM.
+        // > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (16 B), so this lands in PSRAM.
         let fb = vec![0u16; (w * h) as usize];
         let mut s = Screen {
             fb,

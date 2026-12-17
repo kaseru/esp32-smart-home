@@ -774,7 +774,7 @@ fn sleep_ms(ms: u64) {
 }
 
 fn task() {
-    let mut rx = vec![0u8; RX_CAP]; // > SPIRAM_MALLOC_ALWAYSINTERNAL -> PSRAM
+    let mut rx = vec![0u8; RX_CAP]; // > SPIRAM_MALLOC_ALWAYSINTERNAL (16 B) -> PSRAM
     let mut backoff: u64 = 1000;
     let _ = TASK.set(std::thread::current());
     loop {

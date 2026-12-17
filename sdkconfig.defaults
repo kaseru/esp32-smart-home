@@ -10,8 +10,12 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Only allocations under 1 KB are forced into internal RAM (was 4096): saves a few KB of internal heap.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+# Only allocations of 16 bytes or less are forced into internal RAM (IDF default; was 1024 until v0.7.32,
+# 4096 before). On v0.7.32 allocations <= 1 KB (Rust String / Vec / JSON) held ~85 KB of internal RAM in ~1500
+# blocks (heap_int 22-25 KB, heap_int_min 14 KB). Code that needs internal / DMA memory asks with caps itself
+# (LCD strips, Wi-Fi, FreeRTOS); src/ has no plain-malloc buffer used by DMA or an ISR. If the screen goes black,
+# Wi-Fi drops or SPI errors appear after this change, put 1024 back. Measured after: see plans/INTERNAL_RAM_PLAN.md.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Performance

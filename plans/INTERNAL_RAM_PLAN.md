@@ -48,6 +48,10 @@ Ngoài heap, code bộ giải mã H.264 nằm trong IRAM (`ESP_H264_DECODER_IRAM
 
 ### Giai đoạn 1 — Cấp phát nhỏ sang PSRAM
 
+**Trạng thái**: đã làm ở v0.7.33 (chưa đo trên thiết bị). Đã soát `src/`: bộ đệm DMA màn hình và lệnh SPI xin
+`MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL` riêng, cảm ứng XPT2046 bitbang, pin dùng ADC oneshot (không DMA), camera /
+RTSP chỉ dùng socket; không có bộ đệm `Vec` / `String` nào đi DMA hay vào hàm ngắt.
+
 **Việc làm**
 - Hạ ngưỡng `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` từ 1024 xuống 16 (mặc định của IDF): mọi `malloc` thường trên
   16 byte đi PSRAM; thư viện nào cần RAM trong đã tự xin bằng cờ riêng (DMA màn hình, Wi-Fi, FreeRTOS, mbedTLS).
@@ -97,3 +101,5 @@ heap, đổi lại bộ giải mã chạy từ cache flash.
 ## Số đo
 
 (điền sau mỗi giai đoạn)
+
+- 👤 Người làm — OTA v0.7.33, đo theo "Cách kiểm tra" của giai đoạn 1 rồi điền vào đây.
