@@ -86,6 +86,10 @@ pub struct Widget {
     /// Telegram message on change (notify.rs): 0 off, 1 every change, 2 only when it turns on / opens.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub notify: u8,
+    /// Apple Home (homekit.rs): "" = default, "off" = not shown; switches "outlet"; contacts
+    /// "leak" / "smoke" / "motion" / "occupancy"; sensors "temp" / "humid".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hk: String,
 }
 
 fn is_zero(v: &u8) -> bool {
@@ -134,6 +138,15 @@ impl Widget {
         self.thing = clip(&self.thing, 23);
         self.field = clip(&self.field, 15);
         self.notify = if self.kind == Kind::Sensor { 0 } else { self.notify.min(2) };
+        let hk_ok: &[&str] = match self.kind {
+            Kind::Switch => &["off", "outlet"],
+            Kind::Shutter => &["off"],
+            Kind::Contact => &["off", "leak", "smoke", "motion", "occupancy"],
+            Kind::Sensor => &["off", "temp", "humid"],
+        };
+        if !hk_ok.contains(&self.hk.as_str()) {
+            self.hk.clear();
+        }
         if self.is_zgw() {
             if self.field.is_empty() {
                 self.field = match self.kind {
@@ -193,6 +206,7 @@ fn migrate(c: &Config) -> Vec<Widget> {
         thing: String::new(),
         field: String::new(),
         notify: 0,
+        hk: String::new(),
     };
     // fixed ids: this list is built again on every boot until the user saves a widget list
     v.push(Widget {
@@ -303,6 +317,7 @@ pub fn set(list: Vec<Widget>) -> Result<(), String> {
     if !config::save_str(NVS_KEY, &s) {
         return Err("Lỗi lưu NVS".into());
     }
+    crate::homekit::assign_aids(&list);
     *LIST.lock().unwrap() = list;
     GEN.fetch_add(1, Ordering::Relaxed);
     Ok(())
@@ -334,7 +349,7 @@ pub fn raw(w: &Widget) -> Option<Value> {
 }
 
 /// Gateway thing behind the widget reported offline (a mains device stopped answering).
-fn zgw_offline(w: &Widget) -> bool {
+pub fn zgw_offline(w: &Widget) -> bool {
     w.is_zgw() && crate::zgw::connected() && crate::zgw::thing(&w.thing).is_some_and(|t| t["online"] == false)
 }
 

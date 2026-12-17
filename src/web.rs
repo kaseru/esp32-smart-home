@@ -13,7 +13,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, net, notify, nvr, rules, sysmon, tune, tuya, widgets, zgw};
+use crate::{battery, cam, config, homekit, net, notify, nvr, rules, sysmon, tune, tuya, widgets, zgw};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -191,6 +191,8 @@ fn status_json() -> String {
         "widgets": widgets::status_json(),
         // Telegram delivery problem ("" = fine / off)
         "notify_err": if notify::get().on { notify::last_error() } else { String::new() },
+        // Apple Home bridge: {"on", "running", "paired" (-1 = not started this boot), "conns", "error"}
+        "hk": homekit::status_json(),
     })
     .to_string()
 }
@@ -369,7 +371,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 40,
+        max_uri_handlers: 44,
         ..Default::default()
     })?;
 
@@ -648,6 +650,37 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         match zgw::command(&id, &b) {
             Ok(r) => send(req, 202, "application/json", r.to_string().as_bytes()),
             Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Apple Home bridge (homekit.rs): GET = state, setup code + QR payload, what each widget is in
+    // Apple Home; POST {"on":bool} = turn on / off now.
+    s.fn_handler("/api/homekit", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", homekit::page_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/homekit", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let Some(on) = j["on"].as_bool() else {
+            return send(req, 400, "text/plain; charset=utf-8", "Thiếu \"on\"".as_bytes());
+        };
+        match homekit::set_on(on) {
+            Ok(()) => send(req, 200, "application/json", homekit::page_json().to_string().as_bytes()),
+            Err(e) => send(req, 500, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Forget every pairing + new setup code; the panel restarts when the bridge was running.
+    s.fn_handler("/api/homekit/reset", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match homekit::reset() {
+            Ok(restart) => send(req, 200, "application/json", json!({ "restart": restart }).to_string().as_bytes()),
+            Err(e) => send(req, 500, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 

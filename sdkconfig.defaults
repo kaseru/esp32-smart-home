@@ -41,8 +41,9 @@ CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
 CONFIG_LWIP_WND_SCALE=n
 # Socket budget (default 10 was full: snapshots failed with ENFILE / "TooManyOpenFiles"):
 # web server 1 listen + 1 ctrl + up to 4 browser connections, RTSP 2, Tuya 1, NVR snapshot /
-# config 1-2, plus overlap while a connection is replaced. Each unused slot costs a few bytes.
-CONFIG_LWIP_MAX_SOCKETS=16
+# config 1-2, plus overlap while a connection is replaced; Apple Home server 1 listen + 1 ctrl + up to
+# 6 controllers (only when it is on). Each unused slot costs a few bytes.
+CONFIG_LWIP_MAX_SOCKETS=24
 
 # HTTP server (config page + OTA)
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
@@ -83,3 +84,8 @@ CONFIG_LWIP_IPV6=n
 # Telegram notifications (notify.rs): HTTPS to api.telegram.org. mbedTLS buffers (~40 KB per
 # connection) go to PSRAM instead of the scarce internal RAM; the certificate bundle is on by default.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# Apple Home bridge (homekit.rs, esp-homekit-sdk). Own HTTP server on its own port (the web page
+# keeps port 80); 6 controller connections (iPhones + home hub) fit the socket budget (CONFIG_LWIP_MAX_SOCKETS above).
+CONFIG_HAP_HTTP_SERVER_PORT=51827
+CONFIG_HAP_HTTP_MAX_OPEN_SOCKETS=6

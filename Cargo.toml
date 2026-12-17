@@ -1,6 +1,6 @@
 [package]
 name = "nvr-panel"
-version = "0.7.27"
+version = "0.7.28"
 edition = "2021"
 rust-version = "1.82"
 description = "Màn hình xem camera đầu thu Dahua + điều khiển cửa cuốn, công tắc (ESP32-S3, màn 1.54\" hoặc 3.5\" cảm ứng)"
@@ -42,3 +42,19 @@ remote_component = { name = "espressif/mdns", version = "^1.8" }
 remote_component = { name = "espressif/esp_h264", version = "^1.5.1" }
 bindings_header = "src/h264/bindings.h"
 bindings_module = "h264"
+
+# Apple Home bridge (plans/HOMEKIT_PLAN.md): esp-homekit-sdk copied into components/homekit (see
+# components/homekit/README.md for the upstream commit and the local patches) + a thin C wrapper.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/homekit", "components/hk_shim"]
+bindings_header = "src/hk/bindings.h"
+bindings_module = "hk"
+
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/json_generator", version = "^2.1.0" }
+
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/json_parser", version = "^2.0.0" }
+
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/libsodium", version = "~1.0.20" }

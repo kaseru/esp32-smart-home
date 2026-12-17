@@ -1,5 +1,12 @@
 # Plan kết nối Apple Home (HomeKit)
 
+> Trạng thái (17/12/2026): phần code của giai đoạn 1–4 đã làm trong v0.7.28 (build không lỗi, firmware +240 KB =
+> 2,84 / 4 MB; trang web chụp bằng dữ liệu giả; mã QR kiểm bằng bộ giải mã zxing). Chưa nạp lên panel: còn các bước
+> 👤 của giai đoạn 1–4 (ghép đôi, đo RAM trong, thử điều khiển) và giai đoạn 5.
+> Khác plan: cài đặt nằm ở NVS `app`/`hk` (bật/tắt, mã, AID của từng widget) thay vì `src/config.rs`; trạng thái cửa
+> cuốn Tuya lấy từ chính DP của nó (lệnh cuối: mở = 100, đóng = 0, dừng = giữ nguyên), không ghép cảm biến cửa;
+> thẻ Apple Home ở trang Kết nối; "Xoá ghép đôi" chỉ làm được khi Apple Home đang bật.
+
 > Đọc ở commit `86c115f` (v0.7.26). Panel đã có widget Tuya + gateway Zigbee (`src/widgets.rs`), mỗi widget có `id`
 > ngắn không đổi (v0.7.22); phát hiện widget đổi trạng thái đã có sẵn (tác vụ `notify`, `rules`); mDNS `nvr-panel.local`
 > chỉ quảng bá `_http._tcp`. Chưa có gì liên quan HomeKit / Matter.

@@ -13,6 +13,46 @@ dependencies:
     - esp32s31
     - esp32p4
     version: 1.5.1
+  espressif/jsmn:
+    component_hash: 9b2f6ba1e0fdac1a25e8f1b5a03bfbc8069b43980c62bba225d521ee6cefc6d0
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.2.0
+  espressif/json_generator:
+    component_hash: 7433f3e206d8ed81dc8335b77710a5186f36c9e8c8b5375b277d6f2b9b430496
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.1.0
+  espressif/json_parser:
+    component_hash: feea0e738a26e32bf61988799aa77f0f490d6377ca7cfb6b6e896f473c9933be
+    dependencies:
+    - name: espressif/jsmn
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: idf_version >=5.0
+      version: ~1.2
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.2.0
+  espressif/libsodium:
+    component_hash: d4066b373fc6d4c5196db42aeea7faef4ac7f3080af96c2b74e2476c08b78dc1
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.22~1
   espressif/mdns:
     component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
     dependencies:
@@ -26,10 +66,13 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.6
+    version: 5.5.1
 direct_dependencies:
 - espressif/esp_h264
+- espressif/json_generator
+- espressif/json_parser
+- espressif/libsodium
 - espressif/mdns
-manifest_hash: 0e84a89a563be092efa8980373d85348d4ace7ee4a73dcab735106fb12f607e0
+manifest_hash: f60ab060f9c9d39db4cd75b6f53f3511a00298ff899165fc4a56cfdbf8c56270
 target: esp32s3
 version: 2.0.0

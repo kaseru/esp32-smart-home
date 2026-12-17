@@ -13,6 +13,7 @@ mod config;
 mod console;
 mod font;
 mod gfx;
+mod homekit;
 mod http;
 mod lcd;
 mod net;
@@ -209,6 +210,7 @@ fn main() -> anyhow::Result<()> {
     widgets::load();
     notify::load();
     rules::load();
+    homekit::load();
     tune::apply(&config::get(), false);
 
     let bq = buttons::start();
@@ -216,6 +218,7 @@ fn main() -> anyhow::Result<()> {
     console::start();
     let _net = net::start(peripherals.modem, sysloop)?;
     let _web = web::start()?;
+    homekit::start();
     cam::start();
     tuya::start();
     zgw::start();

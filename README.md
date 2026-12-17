@@ -54,6 +54,21 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `{"t":"link","src":"tuya|zgw|nvr","is":"down|up"}`. Điều kiện `"if":[…]`: `{"t":"time","from":1320,"to":300}`,
   `{"t":"days","days":96}`, `{"t":"w","w":"<id>","is":"on|off|above|below","v":30}`. Bước khác: `{"t":"wait","s":300}`,
   `{"t":"tg","text":"Cửa mở lâu: {sukien}"}`.
+- **Apple Home** (thẻ Apple Home ở trang Kết nối, mặc định tắt, áp dụng ngay; lưu NVS `app`/`hk`): panel là cầu nối
+  HomeKit (HAP qua Wi-Fi, [esp-homekit-sdk](https://github.com/espressif/esp-homekit-sdk) bản mã nguồn mở, dùng cá
+  nhân; chép trong `components/homekit`, chỗ vá ở `components/homekit/README.md`). Thêm vào ứng dụng Nhà trên iPhone
+  bằng mã QR hoặc mã 8 số hiện trên thẻ (tự sinh cho mỗi panel; iPhone báo "chưa được chứng nhận" thì bấm Vẫn thêm).
+  Widget thành phụ kiện: công tắc → công tắc / ổ cắm; rèm Zigbee → rèm kéo được vị trí; cửa cuốn Tuya → rèm chỉ mở /
+  đóng (không có dừng); cảm biến bật/tắt → cảm biến cửa / rò nước / khói / chuyển động / có người (bật = mở / phát
+  hiện); cảm biến số → nhiệt độ / độ ẩm (tự nhận khi đơn vị °C hoặc trường `temperature` / `humidity` của gateway,
+  giá trị khác không hiện). Chọn trong hộp sửa widget, mục "Apple Home" (`"hk"`: `off`, `outlet`, `leak`, `smoke`,
+  `motion`, `occupancy`, `temp`, `humid`). Mỗi widget giữ một số phụ kiện (AID) cố định theo `id`, nên đổi thứ tự /
+  sửa widget không làm Apple Home tạo phụ kiện mới. Nguồn mất kết nối hoặc chưa có giá trị thì phụ kiện báo "Không
+  phản hồi". Lệnh từ ứng dụng Nhà đi qua đường điều khiển widget như nút bấm, nên kịch bản Tự động vẫn nghe thấy.
+  Máy chủ HomeKit chạy cổng 51827 (trang web vẫn cổng 80), dịch vụ mDNS `_hap._tcp` trên `nvr-panel.local`; tốn thêm
+  ~16 KB RAM trong (stack tác vụ HAP) khi bật. API: `GET|POST /api/homekit` (`{"on":true}`; trả `on`, `running`,
+  `paired`, `conns`, `error`, `code`, `uri` = chuỗi trong mã QR, `port`, `accessories`), `POST /api/homekit/reset`
+  (xoá mọi ghép đôi, đổi mã, panel khởi động lại); `/api/status` có `hk` = `{on, running, paired, conns, error}`.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
@@ -195,6 +210,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/widgets.rs` | danh sách widget Tuya / gateway Zigbee (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
 | `src/zgw.rs` | client gateway Zigbee: WebSocket `/api/v1/events` + lệnh HTTP, khoá API |
 | `src/rules.rs` | tự động: kịch bản, lịch chạy, lịch sử |
+| `src/homekit.rs`, `components/hk_shim`, `components/homekit` | cầu nối Apple Home: widget → phụ kiện HomeKit |
 | `src/notify.rs` | thông báo Telegram: theo dõi widget / kết nối / pin, hàng đợi, HTTPS tới Bot API |
 
 ## Build
