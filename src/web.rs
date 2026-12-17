@@ -138,6 +138,11 @@ fn status_json() -> String {
     let bat = b.present.then(|| json!({ "level": b.level, "mv": b.mv, "charging": b.charging }));
     json!({
         "version": env!("CARGO_PKG_VERSION"),
+        // board in force and its screen size; touch: {"on", "cal", "calibrating", "last"}
+        "board": crate::board::hw().board,
+        "screen": [crate::board::w(), crate::board::h()],
+        "touch": crate::touch::status_json(),
+        "frame_ms": crate::lcd::frame_ms(),
         "ip": net::ip(),
         "rssi": net::rssi(),
         "uptime": unsafe { esp_timer_get_time() } / 1_000_000,
@@ -732,6 +737,40 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     s.fn_handler("/ota", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         ota(req)
+    })?;
+
+    // Hardware (board, pins): GET = in force / saved / presets, POST = check + save + reboot.
+    s.fn_handler("/api/hw", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", crate::board::status_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/hw", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 1024)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let Ok(j) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            return send(req, 400, "text/plain", b"bad json");
+        };
+        match crate::board::save(&j) {
+            Ok(_) => {
+                send(req, 200, "text/plain; charset=utf-8", "Đã lưu, thiết bị đang khởi động lại…".as_bytes())?;
+                request_reboot();
+                Ok(())
+            }
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Open the touch calibration screen on the device.
+    s.fn_handler("/api/touch/cal", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        if crate::touch::request_cal() {
+            send(req, 200, "text/plain; charset=utf-8", "Màn hình thiết bị đang hiện bước hiệu chỉnh".as_bytes())
+        } else {
+            send(req, 409, "text/plain; charset=utf-8", "Chưa cấu hình cảm ứng".as_bytes())
+        }
     })?;
 
     s.fn_handler("/api/reboot", Method::Post, |req| -> HResult {

@@ -1,8 +1,9 @@
-//! ST7789 240x240 over SPI with a PSRAM framebuffer.
+//! SPI panel (ST7789 240x240 or ILI9488 480x320, see board.rs) with a PSRAM framebuffer.
 //!
 //! The framebuffer is RGB565 byte-swapped; `flush` copies a rectangle into two internal-RAM
 //! DMA strip buffers (ping-pong: one goes out while the next is filled) and sends them with
-//! polling SPI transactions that always give up after SPI_WAIT_MS.
+//! polling SPI transactions that always give up after SPI_WAIT_MS. The ILI9488 only takes
+//! 18-bit colour over SPI, so for it each pixel becomes 3 bytes while the strip is filled.
 
 use core::ffi::c_void;
 use core::ptr;
@@ -12,18 +13,36 @@ use std::time::Duration;
 
 use esp_idf_svc::sys::*;
 
-use crate::board::*;
+use crate::board::{self, Panel};
 use crate::gfx::Canvas;
 
-/// Rows per DMA strip; 2 strips live in internal RAM (2 x 240 x 16 x 2 = 15 KB).
-const STRIP_ROWS: i32 = 16;
+/// Rows per DMA strip; 2 strips live in internal RAM: ST7789 2 x 240 x 16 x 2 = 15 KB,
+/// ILI9488 2 x 480 x 8 x 3 = 23 KB.
+fn strip_rows(p: Panel) -> i32 {
+    match p {
+        Panel::St7789 => 16,
+        Panel::Ili9488 => 8,
+    }
+}
+/// Bytes per pixel on the wire.
+fn bpp(p: Panel) -> i32 {
+    match p {
+        Panel::St7789 => 2,
+        Panel::Ili9488 => 3,
+    }
+}
 const NBUF: usize = 2;
-const STRIP_BYTES: usize = (LCD_W * STRIP_ROWS * 2) as usize;
 
 pub struct Screen {
     fb: Vec<u16>,
+    w: i32,
+    h: i32,
+    panel: Panel,
+    dc: i32,
+    /// Bytes of one DMA strip.
+    strip_bytes: usize,
     dev: spi_device_handle_t,
-    dma: [*mut u16; NBUF],
+    dma: [*mut u8; NBUF],
     /// Internal-RAM DMA buffer for command parameters.
     cmd_buf: *mut u8,
     /// Descriptor of the transfer on the bus; the driver reads it until polling_end.
@@ -34,6 +53,9 @@ pub struct Screen {
     /// Offset of the 240x240 glass in the controller's RAM (x, y).
     gap: (i32, i32),
 }
+
+/// Size of the command parameter buffer (the ILI9488 gamma tables take 15 bytes).
+const CMD_BUF: usize = 16;
 
 // The raw handles are only touched while holding the SCREEN mutex.
 unsafe impl Send for Screen {}
@@ -116,7 +138,7 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
         },
     };
     let px = px?;
-    let (w, h) = (LCD_W as u32, LCD_H as u32);
+    let (w, h) = (board::w() as u32, board::h() as u32);
     let data = w * h * 2;
     let off = 14 + 40 + 12;
     let mut b = Vec::with_capacity((off + data) as usize);
@@ -160,6 +182,7 @@ fn ms_to_ticks(ms: u32) -> TickType_t {
 }
 
 const CMD_SLPOUT: u8 = 0x11;
+const CMD_INVOFF: u8 = 0x20;
 const CMD_INVON: u8 = 0x21;
 const CMD_DISPON: u8 = 0x29;
 const CMD_CASET: u8 = 0x2A;
@@ -171,8 +194,31 @@ const CMD_RAMCTRL: u8 = 0xB0;
 const MADCTL_MY: u8 = 0x80;
 const MADCTL_MX: u8 = 0x40;
 const MADCTL_MV: u8 = 0x20;
+const MADCTL_BGR: u8 = 0x08;
+
+/// ILI9488 power-on sequence (lcdwiki MSP3520 / TFT_eSPI), before sleep-out. 0x3A = 0x66:
+/// 18-bit pixels, the only depth the chip takes over SPI.
+const ILI9488_INIT: &[(u8, &[u8])] = &[
+    (0xE0, &[0x00, 0x03, 0x09, 0x08, 0x16, 0x0A, 0x3F, 0x78, 0x4C, 0x09, 0x0A, 0x08, 0x16, 0x1A, 0x0F]),
+    (0xE1, &[0x00, 0x16, 0x19, 0x03, 0x0F, 0x05, 0x32, 0x45, 0x46, 0x04, 0x0E, 0x0D, 0x35, 0x37, 0x0F]),
+    (0xC0, &[0x17, 0x15]), // power control 1
+    (0xC1, &[0x41]),       // power control 2
+    (0xC5, &[0x00, 0x12, 0x80]), // VCOM
+    (0x3A, &[0x66]),       // pixel format 18 bit
+    (0xB0, &[0x00]),       // interface mode
+    (0xB1, &[0xA0]),       // frame rate 60 Hz
+    (0xB4, &[0x02]),       // 2-dot inversion
+    (0xB6, &[0x02, 0x02, 0x3B]), // display function
+    (0xB7, &[0xC6]),       // entry mode
+    (0xF7, &[0xA9, 0x51, 0x2C, 0x82]), // adjust control 3
+];
+
+static BL_ON: AtomicBool = AtomicBool::new(false);
 
 pub fn backlight(percent: u8) {
+    if !BL_ON.load(Ordering::Relaxed) {
+        return; // no backlight pin
+    }
     let p = percent.min(100) as u32;
     unsafe {
         ledc_set_duty(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0, 1023 * p / 100);
@@ -181,48 +227,55 @@ pub fn backlight(percent: u8) {
 }
 
 pub fn init() -> Result<(), EspError> {
+    let hw = board::hw();
+    let panel = hw.panel();
+    let (w, h) = hw.size();
+    let strip_bytes = (w * strip_rows(panel) * bpp(panel)) as usize;
     unsafe {
-        let t = ledc_timer_config_t {
-            speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
-            duty_resolution: ledc_timer_bit_t_LEDC_TIMER_10_BIT,
-            timer_num: ledc_timer_t_LEDC_TIMER_0,
-            freq_hz: 20000,
-            clk_cfg: soc_periph_ledc_clk_src_legacy_t_LEDC_AUTO_CLK,
-            ..Default::default()
-        };
-        esp!(ledc_timer_config(&t))?;
-        let ch = ledc_channel_config_t {
-            gpio_num: PIN_LCD_BL,
-            speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
-            channel: ledc_channel_t_LEDC_CHANNEL_0,
-            timer_sel: ledc_timer_t_LEDC_TIMER_0,
-            duty: 0,
-            ..Default::default()
-        };
-        esp!(ledc_channel_config(&ch))?;
+        if hw.lcd_bl >= 0 {
+            let t = ledc_timer_config_t {
+                speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
+                duty_resolution: ledc_timer_bit_t_LEDC_TIMER_10_BIT,
+                timer_num: ledc_timer_t_LEDC_TIMER_0,
+                freq_hz: 20000,
+                clk_cfg: soc_periph_ledc_clk_src_legacy_t_LEDC_AUTO_CLK,
+                ..Default::default()
+            };
+            esp!(ledc_timer_config(&t))?;
+            let ch = ledc_channel_config_t {
+                gpio_num: hw.lcd_bl,
+                speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
+                channel: ledc_channel_t_LEDC_CHANNEL_0,
+                timer_sel: ledc_timer_t_LEDC_TIMER_0,
+                duty: 0,
+                ..Default::default()
+            };
+            esp!(ledc_channel_config(&ch))?;
+            BL_ON.store(true, Ordering::Relaxed);
+        }
 
         let mut bus: spi_bus_config_t = Default::default();
-        bus.__bindgen_anon_1.mosi_io_num = PIN_LCD_MOSI;
+        bus.__bindgen_anon_1.mosi_io_num = hw.lcd_mosi;
         bus.__bindgen_anon_2.miso_io_num = -1;
-        bus.sclk_io_num = PIN_LCD_SCLK;
+        bus.sclk_io_num = hw.lcd_sclk;
         bus.__bindgen_anon_3.quadwp_io_num = -1;
         bus.__bindgen_anon_4.quadhd_io_num = -1;
         bus.data4_io_num = -1;
         bus.data5_io_num = -1;
         bus.data6_io_num = -1;
         bus.data7_io_num = -1;
-        bus.max_transfer_sz = STRIP_BYTES as i32;
+        bus.max_transfer_sz = strip_bytes as i32;
         esp!(spi_bus_initialize(spi_host_device_t_SPI3_HOST, &bus, spi_common_dma_t_SPI_DMA_CH_AUTO))?;
 
-        for pin in [PIN_LCD_DC, PIN_LCD_RST] {
-            let io = gpio_config_t { pin_bit_mask: 1u64 << pin, mode: gpio_mode_t_GPIO_MODE_OUTPUT, ..Default::default() };
-            esp!(gpio_config(&io))?;
-        }
+        let outs = [hw.lcd_dc, hw.lcd_rst].iter().filter(|p| **p >= 0).fold(0u64, |m, p| m | 1u64 << p);
+        let io = gpio_config_t { pin_bit_mask: outs, mode: gpio_mode_t_GPIO_MODE_OUTPUT, ..Default::default() };
+        esp!(gpio_config(&io))?;
         let dev_cfg = spi_device_interface_config_t {
             flags: SPI_DEVICE_HALFDUPLEX,
-            clock_speed_hz: 80 * 1000 * 1000,
-            mode: 3,
-            spics_io_num: PIN_LCD_CS,
+            clock_speed_hz: hw.spi_mhz as i32 * 1000 * 1000,
+            // the ILI9488 samples on the rising edge with the clock idle low
+            mode: if panel == Panel::Ili9488 { 0 } else { 3 },
+            spics_io_num: hw.lcd_cs,
             queue_size: 1,
             ..Default::default()
         };
@@ -234,15 +287,20 @@ pub fn init() -> Result<(), EspError> {
 
         let mut dma = [ptr::null_mut(); NBUF];
         for d in dma.iter_mut() {
-            *d = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u16;
+            *d = heap_caps_malloc(strip_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
             assert!(!d.is_null());
         }
-        let cmd_buf = heap_caps_malloc(8, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
+        let cmd_buf = heap_caps_malloc(CMD_BUF, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
         assert!(!cmd_buf.is_null());
         // > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, so this lands in PSRAM.
-        let fb = vec![0u16; (LCD_W * LCD_H) as usize];
+        let fb = vec![0u16; (w * h) as usize];
         let mut s = Screen {
             fb,
+            w,
+            h,
+            panel,
+            dc: hw.lcd_dc,
+            strip_bytes,
             dev,
             dma,
             cmd_buf,
@@ -252,31 +310,64 @@ pub fn init() -> Result<(), EspError> {
             gap: (0, 0),
         };
 
-        // Same sequence as esp_lcd's ST7789 driver: hardware reset, sleep out, 16-bit colour,
-        // big-endian pixels, inverted colours, display on.
-        gpio_set_level(PIN_LCD_RST, 0);
-        vTaskDelay(ms_to_ticks(10));
-        gpio_set_level(PIN_LCD_RST, 1);
-        vTaskDelay(ms_to_ticks(10));
-        s.cmd(CMD_SLPOUT, &[]);
-        vTaskDelay(ms_to_ticks(100));
-        s.cmd(CMD_MADCTL, &[0]);
-        s.cmd(CMD_COLMOD, &[0x55]);
-        s.cmd(CMD_RAMCTRL, &[0x00, 0xF0]);
-        s.cmd(CMD_INVON, &[]);
+        if hw.lcd_rst >= 0 {
+            gpio_set_level(hw.lcd_rst, 0);
+            vTaskDelay(ms_to_ticks(10));
+            gpio_set_level(hw.lcd_rst, 1);
+            vTaskDelay(ms_to_ticks(if panel == Panel::Ili9488 { 120 } else { 10 }));
+        }
+        let inv = if hw.invert { CMD_INVON } else { CMD_INVOFF };
+        match panel {
+            Panel::St7789 => {
+                // Same sequence as esp_lcd's ST7789 driver: sleep out, 16-bit colour,
+                // big-endian pixels, inverted colours, display on.
+                s.cmd(CMD_SLPOUT, &[]);
+                vTaskDelay(ms_to_ticks(100));
+                s.cmd(CMD_MADCTL, &[0]);
+                s.cmd(CMD_COLMOD, &[0x55]);
+                s.cmd(CMD_RAMCTRL, &[0x00, 0xF0]);
+                s.cmd(inv, &[]);
+            }
+            Panel::Ili9488 => {
+                for (c, p) in ILI9488_INIT {
+                    s.cmd(*c, p);
+                }
+                s.cmd(inv, &[]);
+                s.madctl = s.ili_madctl(0);
+                s.cmd(CMD_MADCTL, &[s.madctl]);
+                s.cmd(CMD_SLPOUT, &[]);
+                vTaskDelay(ms_to_ticks(120));
+            }
+        }
         s.cmd(CMD_DISPON, &[]);
         s.flush_all();
         *SCREEN.lock().unwrap() = Some(s);
     }
-    log::info!("ST7789 {}x{} ready", LCD_W, LCD_H);
+    log::info!("{:?} {}x{} ready, SPI {} MHz", panel, w, h, hw.spi_mhz);
     Ok(())
 }
 
+/// Time to push the last full frame, ms (shown in diagnostics).
+static FRAME_MS: AtomicU32 = AtomicU32::new(0);
+
+pub fn frame_ms() -> u32 {
+    FRAME_MS.load(Ordering::Relaxed)
+}
+
 impl Screen {
+    /// ILI9488 MADCTL for rotation `rot` (landscape only: 0 / 180°).
+    fn ili_madctl(&self, rot: u8) -> u8 {
+        let bgr = if board::hw().bgr { MADCTL_BGR } else { 0 };
+        if rot & 2 != 0 {
+            MADCTL_MY | MADCTL_MX | MADCTL_MV | bgr
+        } else {
+            MADCTL_MV | bgr
+        }
+    }
+
     /// Wait for the transfer on the bus (if any). False = it did not finish in time; it stays
     /// pending and is checked again before the next transfer.
-    fn finish(&mut self) -> bool {
-        if !self.in_flight {
+    fn finish(&mut self) -> bool {        if !self.in_flight {
             return true;
         }
         let hung = SPI_HUNG.load(Ordering::Relaxed);
@@ -311,7 +402,7 @@ impl Screen {
         };
         self.trans.__bindgen_anon_1.tx_buffer = buf as *const c_void;
         unsafe {
-            gpio_set_level(PIN_LCD_DC, data as u32);
+            gpio_set_level(self.dc, data as u32);
             let e = spi_device_polling_start(self.dev, &mut self.trans, TickType_t::MAX);
             if e != ESP_OK {
                 log::warn!("lcd: spi_device_polling_start failed ({e})");
@@ -322,8 +413,9 @@ impl Screen {
         true
     }
 
-    /// Send a command and its parameters (up to 8 bytes) and wait for it.
+    /// Send a command and its parameters (up to CMD_BUF bytes) and wait for it.
     fn cmd(&mut self, c: u8, params: &[u8]) -> bool {
+        let params = &params[..params.len().min(CMD_BUF)];
         unsafe { *self.cmd_buf = c };
         if !self.start(false, self.cmd_buf, 1, !params.is_empty()) || !self.finish() {
             return false;
@@ -335,10 +427,19 @@ impl Screen {
         self.start(true, self.cmd_buf, params.len(), false) && self.finish()
     }
 
-    /// Rotate the picture by `rot` x 90° and redraw. The 240x240 glass is the part of the
+    /// Rotate the picture by `rot` x 90° and redraw. ST7789: the 240x240 glass is the part of the
     /// controller's 240x320 RAM that starts at row 0, so whenever the 320-long axis (rows, MY)
     /// runs backwards the picture is 80 pixels in: that offset goes on x when x/y are swapped.
+    /// ILI9488: landscape only, 90 / 270 are taken as 0 / 180.
     pub fn set_rotation(&mut self, rot: u8) {
+        stage(4);
+        if self.panel == Panel::Ili9488 {
+            self.madctl = self.ili_madctl(rot);
+            self.cmd(CMD_MADCTL, &[self.madctl]);
+            self.gap = (0, 0);
+            self.flush_all();
+            return;
+        }
         let (swap, mx, my) = match rot {
             1 => (true, true, false),
             2 => (false, true, true),
@@ -346,7 +447,6 @@ impl Screen {
             _ => (false, false, false),
         };
         let gap = if my { 80 } else { 0 };
-        stage(4);
         self.madctl = if swap { MADCTL_MV } else { 0 } | if mx { MADCTL_MX } else { 0 } | if my { MADCTL_MY } else { 0 };
         self.cmd(CMD_MADCTL, &[self.madctl]);
         self.gap = if swap { (gap, 0) } else { (0, gap) };
@@ -354,24 +454,38 @@ impl Screen {
     }
 
     pub fn canvas(&mut self) -> Canvas<'_> {
-        Canvas { px: &mut self.fb }
+        Canvas { px: &mut self.fb, w: self.w, h: self.h }
     }
 
-    /// Raw framebuffer access (row-major, LCD_W stride).
+    /// Raw framebuffer access (row-major, `width()` stride).
     pub fn fb(&mut self) -> &mut [u16] {
         &mut self.fb
     }
 
     pub fn flush_all(&mut self) {
-        self.flush(0, 0, LCD_W, LCD_H);
+        self.flush(0, 0, self.w, self.h);
     }
 
-    /// Copy rows `r..r + n` of the rectangle into DMA strip `bi`.
+    /// Copy rows `r..r + n` of the rectangle into DMA strip `bi` (as 3-byte RGB666 for the ILI9488).
     fn fill_strip(&mut self, bi: usize, x: i32, y: i32, w: i32, r: i32, n: i32) {
         let dst = self.dma[bi];
         for k in 0..n {
-            let src = ((y + r + k) * LCD_W + x) as usize;
-            unsafe { ptr::copy_nonoverlapping(self.fb.as_ptr().add(src), dst.add((k * w) as usize), w as usize) };
+            let src = &self.fb[((y + r + k) * self.w + x) as usize..][..w as usize];
+            match self.panel {
+                Panel::St7789 => unsafe {
+                    ptr::copy_nonoverlapping(src.as_ptr(), (dst as *mut u16).add((k * w) as usize), w as usize)
+                },
+                Panel::Ili9488 => {
+                    let out = unsafe { core::slice::from_raw_parts_mut(dst.add((k * w * 3) as usize), w as usize * 3) };
+                    for (o, p) in out.chunks_exact_mut(3).zip(src) {
+                        let v = p.swap_bytes(); // framebuffer pixels are stored big-endian
+                        // the panel uses the top 6 bits of each byte
+                        o[0] = (v >> 8) as u8 & 0xF8;
+                        o[1] = (v >> 3) as u8 & 0xFC;
+                        o[2] = (v << 3) as u8;
+                    }
+                }
+            }
         }
     }
 
@@ -386,12 +500,17 @@ impl Screen {
             h += y;
             y = 0;
         }
-        w = w.min(LCD_W - x);
-        h = h.min(LCD_H - y);
+        w = w.min(self.w - x);
+        h = h.min(self.h - y);
         if w <= 0 || h <= 0 {
             return;
         }
+        let full = w == self.w && h == self.h;
+        let t0 = unsafe { esp_timer_get_time() };
         self.send_rect(x, y, w, h);
+        if full {
+            FRAME_MS.store(((unsafe { esp_timer_get_time() } - t0) / 1000) as u32, Ordering::Relaxed);
+        }
         if SHOT_REQ.swap(false, Ordering::AcqRel) {
             *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.clone());
             SHOT_CV.notify_all();
@@ -413,7 +532,8 @@ impl Screen {
             return;
         }
         // The pixels follow RAMWR in strips, CS held low until the last one.
-        let rows_per = (LCD_W * STRIP_ROWS) / w;
+        let bpp = bpp(self.panel);
+        let rows_per = (self.strip_bytes as i32 / bpp) / w;
         let mut bi = 0;
         let mut r = 0;
         let mut n = h.min(rows_per);
@@ -421,7 +541,7 @@ impl Screen {
         self.fill_strip(bi, x, y, w, r, n);
         loop {
             let last = r + n >= h;
-            let len = (n * w * 2) as usize;
+            let len = (n * w * bpp) as usize;
             stage(2);
             if !self.start(true, self.dma[bi] as *const u8, len, !last) {
                 return;
@@ -439,7 +559,7 @@ impl Screen {
             n = next_n;
             // A full strip takes ~0.8 ms on the wire: sleep to the next tick instead of
             // spinning in polling_end for most of it.
-            if len >= STRIP_BYTES / 2 {
+            if len >= self.strip_bytes / 2 {
                 unsafe { vTaskDelay(1) };
             }
         }

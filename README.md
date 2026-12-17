@@ -1,7 +1,8 @@
 # NVR Panel (Rust)
 
 Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, LCD ST7789 240×240,
-3 nút bấm). Bản Rust (esp-idf-svc, `std`) của dự án C `esp32-nvr-panel`, giữ nguyên chức năng:
+3 nút bấm), hoặc **ESP32-S3 DevKit N16R8 + màn 3.5" SPI 480×320 ILI9488 cảm ứng XPT2046** (xem
+[Màn 3.5" cảm ứng](#màn-35-cảm-ứng-ili9488--xpt2046)). Cùng một firmware, chọn bo trên trang web. Bản Rust (esp-idf-svc, `std`) của dự án C `esp32-nvr-panel`, giữ nguyên chức năng:
 
 - **Xem camera**: RTSP đi ngầm trong HTTP qua chính cổng web của đầu thu Dahua (`/cam/realmonitor`,
   1 kết nối GET nhận + 1 kết nối POST gửi lệnh, digest auth), lấy H.264 gốc qua RTP (không làm đầu
@@ -104,13 +105,79 @@ thiết bị và nối cáp USB vẫn đọc được flash.
 Cấu hình lưu trong NVS (`app`/`cfg`) **cùng định dạng JSON với bản C**, nên nạp đè bản Rust lên
 thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 
+## Màn 3.5" cảm ứng (ILI9488 + XPT2046)
+
+Module SPI 3.5" 480×320 dòng MSP3520 / MSP3521 (lcdwiki): chip màn **ILI9488**, cảm ứng điện trở **XPT2046**, hàng
+chân VCC, GND, CS, RESET, DC/RS, SDI(MOSI), SCK, LED, SDO(MISO), T_CLK, T_CS, T_DIN, T_DO, T_IRQ. Bo đề xuất:
+**ESP32-S3 DevKit N16R8** (16 MB flash, 8 MB PSRAM, giống bo zhengchen nên dùng chung firmware và bảng phân vùng).
+
+### Nối dây
+
+| Chân trên module | GPIO ESP32-S3 | Ghi chú |
+|---|---|---|
+| VCC | 5V | module có ổn áp; 3V3 cũng được |
+| GND | GND | |
+| CS | **10** | |
+| RESET | **8** | |
+| DC/RS | **9** | |
+| SDI(MOSI) | **11** | |
+| SCK | **12** | |
+| LED | **14** | đèn nền, chỉnh độ sáng được |
+| SDO(MISO) | — | **không nối** (ILI9488 không nhả đường này, làm sai dữ liệu) |
+| T_CLK | **4** | |
+| T_CS | **5** | |
+| T_DIN | **6** | |
+| T_DO | **7** | |
+| T_IRQ | **15** | |
+| SD_CS, SD_MOSI, SD_MISO, SD_SCK | — | khe thẻ nhớ, không dùng |
+| Nút trái / giữa / phải (tuỳ chọn) | **16 / 17 / 18** | nút nối giữa GPIO và GND |
+
+Cảm ứng chạy trên 5 chân riêng, không chung bus với màn. Muốn đổi chân thì đổi được trên trang web, chỉ cần tránh:
+GPIO 26–37 (flash / PSRAM, dùng vào là treo máy), 19 / 20 (USB), 43 / 44 (cổng log), 0 / 3 / 45 / 46 (chân chọn chế độ
+khởi động; nối sai có thể làm máy không lên). Trang web chặn các chân không dùng được và chân trùng nhau.
+
+### Lần đầu
+
+1. `tools/build.sh`, rồi cắm DevKit vào cổng **UART** (CH340/CP210x) và nạp (`tools/flash_serial.sh` chỉ dành cho bo
+   zhengchen):
+
+   ```sh
+   . tools/env.sh
+   esptool.py --chip esp32s3 --port /dev/ttyUSB0 -b 460800 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+     0x0 build/bootloader.bin 0x8000 build/partition-table.bin 0xf000 build/ota_data_initial.bin 0x20000 build/nvr-panel.bin
+   ```
+
+   Bo chưa có cấu hình nên coi như bo zhengchen: màn chưa lên hình, nhưng Wi-Fi cài đặt `NVR-Panel-XXXX` (mật khẩu
+   `12345678`) vẫn phát.
+2. Nối vào Wi-Fi đó, mở http://192.168.4.1 › **Hệ thống › Phần cứng**, chọn **ESP32-S3 + màn 3.5" ILI9488 cảm ứng**
+   (chân tự điền theo bảng trên), bấm **Lưu và khởi động lại**. Không có Wi-Fi thì gõ `hw s3_35` trên cổng serial.
+3. Màn hiện bước **hiệu chỉnh cảm ứng**: chạm chính xác vào tâm 4 dấu + ở 4 góc, rồi dấu ở giữa để kiểm tra (lệch quá
+   10 điểm ảnh thì làm lại). Hiệu chỉnh lại lúc nào cũng được: nút **Hiệu chỉnh cảm ứng** trên trang web, hoặc giữ
+   ngón tay trên màn 10 giây.
+4. Màu sai: đỏ thành xanh dương thì bật **Đổi màu đỏ và xanh dương**; nền đen thành trắng thì đổi **Đảo màu**. Hình
+   có sọc / nhiễu thì hạ **Tốc độ SPI** (mặc định 40 MHz; nhiều module chạy được 60–80 MHz).
+
+### Dùng
+
+- Video phủ cả màn 480×320, nút widget nằm dọc mép phải. **Chạm** vào nút = bấm (rèm: Mở / Dừng / Đóng; công tắc:
+  bật / tắt), **vuốt ngang** = sang trang widget kế, **giữ** chỗ khác 1 giây = bảng CPU / RAM / nhiệt độ.
+- Không có video: thanh nút ở dưới; tắt camera thì là bảng 6 ô widget, chạm vào ô công tắc để bật / tắt.
+- Màn ILI9488 nhận màu 18-bit qua SPI nên mỗi khung là 460 KB: ở 40 MHz tối đa khoảng 10 khung/giây (thời gian gửi
+  một khung ở `/api/status` › `frame_ms`). Luồng phụ nên đặt 640×360 hoặc 640×480, 10–12 khung/giây.
+- Xoay màn chỉ có 0° và 180°.
+- API: `GET /api/hw` (cấu hình đang chạy / đã lưu / mặc định từng bo), `POST /api/hw` (lưu rồi khởi động lại; sai thì
+  400 kèm lý do), `POST /api/touch/cal` (mở bước hiệu chỉnh trên thiết bị). `/api/status` có `board`, `screen`,
+  `touch` (`on`, `cal`, `calibrating`, `last` = điểm chạm gần nhất, toạ độ thô và toạ độ màn) và `frame_ms`.
+  Lệnh serial: `hw` (xem), `hw s3_35` / `hw zc154` (đặt mặc định của bo), `hw {json}`.
+
 ## Cấu trúc
 
 | File | Nội dung |
 |---|---|
 | `src/main.rs` | khởi động, vòng lặp chính (nút bấm, vẽ màn hình, khởi động lại) |
-| `src/board.rs` | sơ đồ chân |
-| `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 qua `esp_lcd`, vẽ hình/chữ, font 4bpp tiếng Việt |
+| `src/board.rs` | cấu hình phần cứng đọc lúc khởi động (NVS `app`/`hw`): loại bo, chân, kích thước màn |
+| `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 / ILI9488 qua SPI (polling, có giới hạn thời gian chờ), vẽ hình/chữ, font 4bpp tiếng Việt (16, 22, 30 px) |
+| `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
 | `src/config.rs` | cấu hình + NVS |

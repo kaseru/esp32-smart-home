@@ -1,13 +1,15 @@
-//! On-screen UI: status screen (no video), widget button bar, toast + sensor overlay.
+//! On-screen UI: status screen (no video), widget button bar, toast + sensor overlay, touch.
+//!
+//! Sizes are written for the 240x240 screen and scaled by `M::s` (x1.5) on the 480x320 one,
+//! which also uses the next bigger font everywhere.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::board::*;
 use crate::buttons::BTN_COUNT;
-use crate::cam::{self, CamState, CAM_VIEW_H};
-use crate::font::{FONT_16, FONT_22};
+use crate::cam::{self, CamState};
+use crate::font::{Font, FONT_16, FONT_22, FONT_30};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
 use crate::{battery, config, lcd, net, sysmon, web};
@@ -25,12 +27,43 @@ static PAGE: AtomicUsize = AtomicUsize::new(0);
 /// Physical buttons held down (bit per slot), for the buttons drawn over the video.
 static DOWN: AtomicU8 = AtomicU8::new(0);
 
+/// Screen metrics.
+struct M {
+    w: i32,
+    h: i32,
+    /// Rows 0..view_h hold the status screens, the widget bar is below (the video itself
+    /// covers the whole screen, the buttons are drawn over it).
+    view_h: i32,
+    big: bool,
+    /// Normal and large text.
+    f: &'static Font,
+    fl: &'static Font,
+}
+
+impl M {
+    /// A size meant for the 240x240 screen.
+    fn s(&self, v: i32) -> i32 {
+        if self.big {
+            (v * 3 + 1) / 2
+        } else {
+            v
+        }
+    }
+}
+
+fn m() -> M {
+    let (w, h) = (crate::board::w(), crate::board::h());
+    let big = w >= 480;
+    M { w, h, view_h: h * 3 / 4, big, f: if big { &FONT_22 } else { &FONT_16 }, fl: if big { &FONT_30 } else { &FONT_22 } }
+}
+
 /// Long press on the middle button: show / hide the CPU / RAM / temperature panel.
 pub fn toggle_stats() {
     SHOW_STATS.fetch_xor(true, Ordering::Relaxed);
 }
 
 fn draw_stats(c: &mut Canvas) {
+    let k = m();
     let m = sysmon::get();
     let mut lines = vec![
         format!("CPU {}% · {}%", m.cpu[0], m.cpu[1]),
@@ -47,8 +80,9 @@ fn draw_stats(c: &mut Canvas) {
             _ => format!("Pin {}%", b.level),
         });
     }
-    let w = lines.iter().map(|l| FONT_16.text_width(l)).max().unwrap_or(0) + 16;
-    let (x, y, h) = (LCD_W - w - 6, 6, lines.len() as i32 * 19 + 10);
+    let lh = k.f.line_height as i32 - 2;
+    let w = lines.iter().map(|l| k.f.text_width(l)).max().unwrap_or(0) + 16;
+    let (x, y, h) = (k.w - w - 6, 6, lines.len() as i32 * lh + 10);
     c.round_rect(x, y, w, h, 8, BG);
     for (i, l) in lines.iter().enumerate() {
         let col = match i {
@@ -58,7 +92,7 @@ fn draw_stats(c: &mut Canvas) {
             6 if !b.charging && b.level <= battery::LOW_LEVEL => RED,
             _ => WHITE,
         };
-        c.text(&FONT_16, x + 8, y + 5 + i as i32 * 19, l, col);
+        c.text(k.f, x + 8, y + 5 + i as i32 * lh, l, col);
     }
 }
 
@@ -87,32 +121,35 @@ const DOOR_OPEN: u16 = rgb(196, 112, 0);
 
 /// Always-visible battery icon over the video (top-right), no backdrop.
 fn battery_pill(c: &mut Canvas) {
-    draw_battery(c, LCD_W - 6, 7);
+    let k = m();
+    draw_battery(c, k.w - k.s(6), k.s(7));
 }
 
 /// iOS-style battery: 44x20 body with the % inside (and a bolt while charging), right-aligned
 /// to `right`, vertically centred on the 24 px line starting at `y`.
 fn battery_icon_text(c: &mut Canvas, right: i32, y: i32, b: &battery::Battery, col: u16, bg: u16) {
-    let (bw, bh) = (BAT_W, 20);
+    let k = m();
+    let (bw, bh) = (k.s(BAT_W), k.s(20));
     let bx = right - bw - 2;
     let by = y - 1;
-    c.round_rect(bx, by, bw, bh, 6, col);
-    c.round_rect(bx + 1, by + 1, bw - 2, bh - 2, 5, bg);
-    c.fill(bx + bw, by + 6, 2, bh - 12, col);
+    c.round_rect(bx, by, bw, bh, k.s(6), col);
+    c.round_rect(bx + 1, by + 1, bw - 2, bh - 2, k.s(5), bg);
+    c.fill(bx + bw, by + k.s(6), 2, bh - 2 * k.s(6), col);
     let fill = ((bw - 4) * b.level as i32 / 100).max(if b.level > 0 { 1 } else { 0 });
-    c.round_rect(bx + 2, by + 2, fill, bh - 4, 4, col);
+    c.round_rect(bx + 2, by + 2, fill, bh - 4, k.s(4), col);
     let fg = if b.level >= 50 { bg } else { WHITE };
     let t = b.level.to_string();
-    let tw = FONT_16.text_width(&t);
-    let bolt_w = if b.charging { 9 } else { 0 };
+    let tw = k.f.text_width(&t);
+    let bolt_w = if b.charging { k.s(9) } else { 0 };
     let tx = bx + (bw - tw - bolt_w) / 2 + bolt_w;
-    c.text(&FONT_16, tx, by + 1, &t, fg);
+    c.text(k.f, tx, by + 1, &t, fg);
     if b.charging {
         // lightning bolt 7x12, rows of (x offset, width)
         const BOLT: [(i32, i32); 12] = [(4, 3), (3, 3), (3, 3), (2, 3), (2, 3), (1, 5), (1, 5), (3, 3), (2, 3), (2, 2), (1, 2), (1, 2)];
-        let (x0, y0) = (tx - 9, by + 4);
+        let (x0, y0) = (tx - k.s(9), by + k.s(4));
         for (j, (dx, w)) in BOLT.iter().enumerate() {
-            c.fill(x0 + dx, y0 + j as i32, *w, 1, fg);
+            let (ya, yb) = (k.s(j as i32), k.s(j as i32 + 1));
+            c.fill(x0 + k.s(*dx), y0 + ya, k.s(*w), yb - ya, fg);
         }
     }
 }
@@ -130,15 +167,20 @@ fn short_state(t: &str) -> String {
 
 /// Door icon 14x18: closed = solid leaf, open = swung leaf and a dark doorway.
 fn door_icon(c: &mut Canvas, x: i32, y: i32, open: bool, fg: u16, bg: u16) {
-    c.fill(x, y + 17, 16, 2, fg); // floor
-    c.fill(x + 1, y, 14, 17, fg); // frame
-    c.fill(x + 3, y + 2, 10, 15, bg); // doorway
+    let k = m();
+    let mut r = |dx: i32, dy: i32, w: i32, h: i32, col: u16| {
+        let (x0, y0) = (k.s(dx), k.s(dy));
+        c.fill(x + x0, y + y0, k.s(dx + w) - x0, k.s(dy + h) - y0, col)
+    };
+    r(0, 17, 16, 2, fg); // floor
+    r(1, 0, 14, 17, fg); // frame
+    r(3, 2, 10, 15, bg); // doorway
     if open {
-        c.fill(x + 3, y + 3, 4, 14, fg); // leaf swung inward
-        c.fill(x + 7, y + 5, 1, 10, fg);
+        r(3, 3, 4, 14, fg); // leaf swung inward
+        r(7, 5, 1, 10, fg);
     } else {
-        c.fill(x + 4, y + 3, 8, 14, fg);
-        c.fill(x + 10, y + 10, 1, 2, bg); // knob
+        r(4, 3, 8, 14, fg);
+        r(10, 10, 1, 2, bg); // knob
     }
 }
 
@@ -160,7 +202,8 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
         if Instant::now() < t.until {
-            c.pill(&FONT_16, -1, if video { LCD_H - 32 } else { CAM_VIEW_H - 32 }, &t.msg, t.col, BLACK);
+            let k = m();
+            c.pill(k.f, -1, if video { k.h } else { k.view_h } - k.s(32), &t.msg, t.col, BLACK);
         }
     }
 }
@@ -169,22 +212,29 @@ pub fn overlay(c: &mut Canvas, video: bool) {
 /// so when the picture hangs the clock stops too: easy to tell a frozen screen from a still
 /// scene on the small panel.
 fn clock_pill(c: &mut Canvas) {
-    let t = crate::weblog::hms();
-    let w = FONT_16.text_width(&t) + 14;
-    let (x, y) = (6, LCD_H - 30);
-    c.round_rect_a(x, y, w, 24, 12, BLACK, 9);
-    c.text(&FONT_16, x + 7, y + 3, &t, WHITE);
+    let (x, y, w, h) = clock_rect();
+    let k = m();
+    c.round_rect_a(x, y, w, h, h / 2, BLACK, 9);
+    c.text(k.f, x + k.s(7), y + pill_ty(k.f), &crate::weblog::hms(), WHITE);
 }
 
-/// `t` cut with "…" so it fits in `max` px.
+/// Where the clock is drawn over the video (x, y, w, h).
+fn clock_rect() -> (i32, i32, i32, i32) {
+    let k = m();
+    let h = pill_h(k.f);
+    (k.s(6), k.h - k.s(6) - h, k.f.text_width("00:00:00") + k.s(14), h)
+}
+
+/// `t` cut with "…" so it fits in `max` px (normal font).
 fn fit(t: &str, max: i32) -> String {
-    if FONT_16.text_width(t) <= max {
+    let f = m().f;
+    if f.text_width(t) <= max {
         return t.to_string();
     }
     let mut s = String::new();
     for ch in t.chars() {
         s.push(ch);
-        if FONT_16.text_width(&s) + FONT_16.text_width("…") > max {
+        if f.text_width(&s) + f.text_width("…") > max {
             s.pop();
             break;
         }
@@ -194,15 +244,17 @@ fn fit(t: &str, max: i32) -> String {
 
 /// Sensors marked "hiện nổi": value pills down the top-left corner of the video.
 fn draw_sensor_pills(c: &mut Canvas) {
-    // keep clear of the battery pill (top-right) and the toast (bottom)
-    let max = if battery::get().present { 120 } else { LCD_W - 28 };
-    let mut y = 6;
+    let k = m();
+    // keep clear of the battery pill (top-right), the buttons (right) and the toast (bottom)
+    let max = if battery::get().present { k.s(120) } else { k.w - k.s(28) - if k.big { video_btn_w(false) } else { 0 } };
+    let (ph, step) = (pill_h(k.f), pill_h(k.f) + k.s(4));
+    let mut y = k.s(6);
     if let Some(p) = widgets::link_problem() {
-        c.pill(&FONT_16, 6, y, &fit(p, max), RED, WHITE);
-        y += 28;
+        c.pill(k.f, k.s(6), y, &fit(p, max), RED, WHITE);
+        y += step;
     }
     for w in widgets::get().iter().filter(|w| w.overlay && matches!(w.kind, Kind::Sensor | Kind::Contact)) {
-        if y + 24 > CAM_VIEW_H - 36 {
+        if y + ph > k.view_h - k.s(36) {
             break;
         }
         let t = widgets::text(w);
@@ -211,15 +263,16 @@ fn draw_sensor_pills(c: &mut Canvas) {
         }
         let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (DOOR_OPEN, WHITE) } else { (PANEL, WHITE) };
         if w.kind == Kind::Contact {
-            let t = fit(&short_state(&t), max - 22);
-            let pw = FONT_16.text_width(&t) + 16 + 22;
-            c.round_rect(6, y, pw, 24, 12, bg);
-            door_icon(c, 6 + 8, y + 3, widgets::is_on(w) == Some(true), fg, bg);
-            c.text(&FONT_16, 6 + 8 + 22, y + 3, &t, fg);
+            let t = fit(&short_state(&t), max - k.s(22));
+            let (x, pad) = (k.s(6), ph / 3);
+            let pw = k.f.text_width(&t) + 2 * pad + k.s(22);
+            c.round_rect(x, y, pw, ph, ph / 2, bg);
+            door_icon(c, x + pad, y + (ph - k.s(19) + 1) / 2, widgets::is_on(w) == Some(true), fg, bg);
+            c.text(k.f, x + pad + k.s(22), y + pill_ty(k.f), &t, fg);
         } else {
-            c.pill(&FONT_16, 6, y, &fit(&t, max), bg, fg);
+            c.pill(k.f, k.s(6), y, &fit(&t, max), bg, fg);
         }
-        y += 28;
+        y += step;
     }
 }
 
@@ -287,7 +340,7 @@ pub fn press(slot: usize) {
             let Some(&i) = v.get(slot) else { return };
             let on = widgets::is_on(&list[i]).unwrap_or(false);
             let verb = if on { "Tắt" } else { "Bật" };
-            run(i, Act::Toggle, fit(&format!("{verb} {}", list[i].name), 200), if on { AMBER } else { GREEN });
+            run(i, Act::Toggle, fit(&format!("{verb} {}", list[i].name), m().s(200)), if on { AMBER } else { GREEN });
         }
     }
 }
@@ -305,39 +358,63 @@ pub fn hold_right() {
     }
 }
 
+/// Slot `i` of the bar under the status screen (x, y, w, h).
+fn bar_rect(k: &M, i: usize) -> (i32, i32, i32, i32) {
+    let w = (k.w - 18) / 3;
+    (6 + i as i32 * (w + 4), k.view_h + 6, w, k.h - k.view_h - 12)
+}
+
 /// Shutter page: the three open / stop / close buttons.
 fn draw_button(c: &mut Canvas, i: usize, label: &str, accent: u16, on: bool) {
-    let w = 74;
-    let x = 6 + i as i32 * (w + 4);
-    let y = CAM_VIEW_H + 6;
-    c.round_rect(x, y, w, 48, 10, if on { accent } else { PANEL });
+    let k = m();
+    let (x, y, w, h) = bar_rect(&k, i);
+    c.round_rect(x, y, w, h, k.s(10), if on { accent } else { PANEL });
     let fg = if on { BLACK } else { WHITE };
     let cx = x + w / 2;
+    let s9 = k.s(9);
     match i {
-        0 => c.triangle_up(cx, y + 14, 9, fg),
-        1 => c.fill(cx - 5, y + 9, 10, 10, fg),
-        _ => c.triangle_down(cx, y + 14, 9, fg),
+        0 => c.triangle_up(cx, y + k.s(14), s9, fg),
+        1 => c.fill(cx - k.s(5), y + s9, k.s(10), k.s(10), fg),
+        _ => c.triangle_down(cx, y + k.s(14), s9, fg),
     }
-    c.text_center(&FONT_16, cx, y + 23, label, fg);
+    c.text_center(k.f, cx, y + k.s(23), label, fg);
 }
 
 /// Switch button: name on top, Bật / Tắt below; green while on.
 fn draw_switch(c: &mut Canvas, i: usize, w: &Widget, pressed: bool) {
-    let bw = 74;
-    let x = 6 + i as i32 * (bw + 4);
-    let y = CAM_VIEW_H + 6;
+    let k = m();
+    let (x, y, bw, bh) = bar_rect(&k, i);
     let on = widgets::is_on(w);
     let bg = if pressed { ACCENT } else if on == Some(true) { GREEN } else { PANEL };
     let fg = if bg == PANEL { WHITE } else { BLACK };
-    c.round_rect(x, y, bw, 48, 10, bg);
+    c.round_rect(x, y, bw, bh, k.s(10), bg);
     let cx = x + bw / 2;
-    c.text_center(&FONT_16, cx, y + 4, &fit(&w.name, bw - 8), fg);
+    c.text_center(k.f, cx, y + k.s(4), &fit(&w.name, bw - 8), fg);
     let st = match on {
         Some(true) => "Bật",
         Some(false) => "Tắt",
         None => "–",
     };
-    c.text_center(&FONT_16, cx, y + 24, st, if bg == PANEL { MUTED } else { fg });
+    c.text_center(k.f, cx, y + k.s(24), st, if bg == PANEL { MUTED } else { fg });
+}
+
+/// Width of the buttons drawn over the video.
+fn video_btn_w(shutter: bool) -> i32 {
+    let k = m();
+    match (shutter, k.big) {
+        (true, _) => k.s(32),
+        (false, false) => 64,
+        (false, true) => 120,
+    }
+}
+
+/// Button `slot` over the video, stacked down the right edge (x, y, w, h).
+fn video_rect(shutter: bool, slot: usize) -> (i32, i32, i32, i32) {
+    let k = m();
+    let (bw, bh, gap) = (video_btn_w(shutter), k.s(if shutter { 32 } else { 30 }), k.s(6));
+    let x = k.w - k.s(6) - bw;
+    let y0 = (k.h - (3 * bh + 2 * gap)) / 2;
+    (x, y0 + slot as i32 * (bh + gap), bw, bh)
 }
 
 /// Buttons drawn over the video: translucent so the picture stays visible, stacked down the right
@@ -348,47 +425,50 @@ fn draw_video_buttons(c: &mut Canvas) {
     let p = page_index(pages.len());
     let Some(page) = pages.get(p) else { return };
     let down = DOWN.load(Ordering::Relaxed);
+    let k = m();
     // vertical stack on the right edge, vertically centred: slot 0 on top
-    let (bw, bh, gap) = if matches!(page, Page::Shutter(_)) { (32, 32, 6) } else { (64, 30, 6) };
-    let x = LCD_W - 6 - bw;
-    let y0 = (LCD_H - (3 * bh + 2 * gap)) / 2;
+    let shutter = matches!(page, Page::Shutter(_));
+    let r = k.s(10);
+    let t8 = k.s(8);
     for slot in 0..3usize {
-        let y = y0 + slot as i32 * (bh + gap);
+        let (x, y, bw, bh) = video_rect(shutter, slot);
         let pressed = down & (1 << slot) != 0;
         let cx = x + bw / 2;
         match page {
             Page::Shutter(_) => {
                 let accent = [GREEN, AMBER, RED][slot];
                 if pressed {
-                    c.round_rect_a(x, y, bw, bh, 10, accent, 12);
+                    c.round_rect_a(x, y, bw, bh, r, accent, 12);
                 } else {
-                    c.round_rect_a(x, y, bw, bh, 10, BLACK, 8);
+                    c.round_rect_a(x, y, bw, bh, r, BLACK, 8);
                 }
                 match slot {
-                    0 => c.triangle_up(cx, y + bh / 2, 8, WHITE),
-                    1 => c.fill(cx - 4, y + bh / 2 - 4, 8, 8, WHITE),
-                    _ => c.triangle_down(cx, y + bh / 2, 8, WHITE),
+                    0 => c.triangle_up(cx, y + bh / 2, t8, WHITE),
+                    1 => c.fill(cx - t8 / 2, y + bh / 2 - t8 / 2, t8, t8, WHITE),
+                    _ => c.triangle_down(cx, y + bh / 2, t8, WHITE),
                 }
             }
             Page::Switches(v) => {
                 let Some(&i) = v.get(slot) else { continue };
                 let on = widgets::is_on(&list[i]) == Some(true);
                 if pressed {
-                    c.round_rect_a(x, y, bw, bh, 10, ACCENT, 12);
+                    c.round_rect_a(x, y, bw, bh, r, ACCENT, 12);
                 } else if on {
-                    c.round_rect_a(x, y, bw, bh, 10, GREEN, 10);
+                    c.round_rect_a(x, y, bw, bh, r, GREEN, 10);
                 } else {
-                    c.round_rect_a(x, y, bw, bh, 10, BLACK, 8);
+                    c.round_rect_a(x, y, bw, bh, r, BLACK, 8);
                 }
-                c.text_center(&FONT_16, cx, y + 6, &fit(&list[i].name, bw - 6), WHITE);
+                c.text_center(k.f, cx, y + (bh - k.f.line_height as i32) / 2 + 2, &fit(&list[i].name, bw - 6), WHITE);
             }
         }
     }
     if pages.len() > 1 {
-        let y1 = y0 + 3 * bh + 2 * gap + 6;
-        let x0 = x + bw / 2 - (pages.len() as i32 * 8 - 4) / 2;
-        for k in 0..pages.len() {
-            c.fill(x0 + k as i32 * 8, y1, 4, 3, if k == p { WHITE } else { MUTED });
+        let (x, y, bw, bh) = video_rect(shutter, 2);
+        let (d, sp) = (k.s(4), k.s(8));
+        let y1 = y + bh + k.s(6);
+        let x0 = x + bw / 2 - (pages.len() as i32 * sp - d) / 2;
+        for n in 0..pages.len() {
+            c.fill(x0 + n as i32 * sp, y1, d, k.s(3), if n == p { WHITE } else { MUTED });
         }
     }
 }
@@ -402,14 +482,18 @@ pub fn draw_bar(down: &[bool; BTN_COUNT]) {
     if video_on() {
         return; // the buttons are part of the video overlay now
     }
+    if crate::touch::calibrating() {
+        return;
+    }
     let list = widgets::get();
     let pages = pages(&list);
     let p = page_index(pages.len());
+    let k = m();
     lcd::with(|s| {
         let mut c = s.canvas();
-        c.fill(0, CAM_VIEW_H, LCD_W, LCD_H - CAM_VIEW_H, BG);
+        c.fill(0, k.view_h, k.w, k.h - k.view_h, BG);
         match pages.get(p) {
-            None => c.text_center(&FONT_16, LCD_W / 2, CAM_VIEW_H + 20, "Thêm widget trên trang web", MUTED),
+            None => c.text_center(k.f, k.w / 2, k.view_h + k.s(20), "Thêm widget trên trang web", MUTED),
             Some(Page::Shutter(_)) => {
                 draw_button(&mut c, 0, "Mở", GREEN, down[0]);
                 draw_button(&mut c, 1, "Dừng", AMBER, down[1]);
@@ -423,20 +507,21 @@ pub fn draw_bar(down: &[bool; BTN_COUNT]) {
         }
         // page dots under the buttons
         if pages.len() > 1 {
-            let x0 = LCD_W / 2 - (pages.len() as i32 * 8 - 4) / 2;
-            for k in 0..pages.len() {
-                c.fill(x0 + k as i32 * 8, LCD_H - 4, 4, 3, if k == p { WHITE } else { PANEL });
+            let x0 = k.w / 2 - (pages.len() as i32 * 8 - 4) / 2;
+            for n in 0..pages.len() {
+                c.fill(x0 + n as i32 * 8, k.h - 4, 4, 3, if n == p { WHITE } else { PANEL });
             }
         }
-        s.flush(0, CAM_VIEW_H, LCD_W, LCD_H - CAM_VIEW_H);
+        s.flush(0, k.view_h, k.w, k.h - k.view_h);
     });
 }
 
 /// Split `m` at the last space that keeps the first line within `max` px.
 fn wrap2(m: &str, max: i32) -> Option<(&str, &str)> {
+    let f = self::m().f;
     m.match_indices(' ')
         .map(|(i, _)| i)
-        .filter(|&i| FONT_16.text_width(&m[..i]) <= max)
+        .filter(|&i| f.text_width(&m[..i]) <= max)
         .last()
         .map(|i| (&m[..i], &m[i + 1..]))
 }
@@ -450,26 +535,34 @@ fn on_page(pages: &[Page]) -> Vec<usize> {
     }
 }
 
-/// Camera hidden: the top area becomes a 2 x 3 grid of widget tiles (name + state).
+/// Tile `n` of the widget board (x, y, w, h): 2 columns x 3 rows, 3 x 2 on the big screen.
+fn tile_rect(k: &M, n: usize) -> (i32, i32, i32, i32) {
+    let cols = if k.big { 3 } else { 2 };
+    let (tw, th) = ((k.w - 4 * (cols + 1)) / cols, k.s(48));
+    let n = n as i32;
+    (4 + (n % cols) * (tw + 4), k.s(30) + (n / cols) * (th + k.s(2)), tw, th)
+}
+
+/// Camera hidden: the top area becomes a grid of up to 6 widget tiles (name + state).
 fn draw_board(c: &mut Canvas) {
+    let k = m();
     let list = widgets::get();
     let mine = on_page(&pages(&list));
-    c.fill(0, 0, LCD_W, CAM_VIEW_H, BG);
+    c.fill(0, 0, k.w, k.view_h, BG);
     let (head, col) = match widgets::link_problem() {
         Some(p) => (p, AMBER),
         None => ("Thiết bị", WHITE),
     };
-    c.text(&FONT_16, 8, 4, head, col);
-    draw_battery(c, LCD_W - 8, 4);
+    c.text(k.f, 8, 4, head, col);
+    draw_battery(c, k.w - 8, 4);
     if list.is_empty() {
-        c.text_center(&FONT_16, LCD_W / 2, 80, "Chưa có widget", WHITE);
-        c.text_center(&FONT_16, LCD_W / 2, 102, "Thêm trên trang web", MUTED);
+        c.text_center(k.f, k.w / 2, k.view_h * 4 / 9, "Chưa có widget", WHITE);
+        c.text_center(k.f, k.w / 2, k.view_h * 4 / 9 + k.s(22), "Thêm trên trang web", MUTED);
         return;
     }
-    let (tw, th) = (114, 48);
-    for (k, w) in list.iter().enumerate().take(6) {
-        let x = 4 + (k as i32 % 2) * (tw + 4);
-        let y = 30 + (k as i32 / 2) * (th + 2);
+    for (n, w) in list.iter().enumerate().take(6) {
+        let (x, y, tw, th) = tile_rect(&k, n);
+        let r = k.s(10);
         let on = widgets::is_on(w) == Some(true);
         let bg = match w.kind {
             Kind::Switch if on => GREEN,
@@ -477,45 +570,56 @@ fn draw_board(c: &mut Canvas) {
             _ => PANEL,
         };
         let (fg, sub) = if bg == PANEL { (WHITE, MUTED) } else { (BLACK, BLACK) };
-        if mine.contains(&k) {
-            c.round_rect(x, y, tw, th, 10, ACCENT); // controlled by the buttons right now
-            c.round_rect(x + 2, y + 2, tw - 4, th - 4, 8, bg);
+        if mine.contains(&n) {
+            c.round_rect(x, y, tw, th, r, ACCENT); // controlled by the buttons right now
+            c.round_rect(x + 2, y + 2, tw - 4, th - 4, r - 2, bg);
         } else {
-            c.round_rect(x, y, tw, th, 10, bg);
+            c.round_rect(x, y, tw, th, r, bg);
         }
-        c.text(&FONT_16, x + 8, y + 3, &fit(&w.name, tw - 16), sub);
+        c.text(k.f, x + 8, y + k.s(3), &fit(&w.name, tw - 16), sub);
         let t = widgets::text(w);
-        if FONT_22.text_width(&t) <= tw - 16 {
-            c.text(&FONT_22, x + 8, y + 19, &t, fg);
+        if k.fl.text_width(&t) <= tw - 16 {
+            c.text(k.fl, x + 8, y + k.s(19), &t, fg);
         } else {
-            c.text(&FONT_16, x + 8, y + 24, &fit(&t, tw - 16), fg);
+            c.text(k.f, x + 8, y + k.s(24), &fit(&t, tw - 16), fg);
         }
     }
 }
 
-/// Top area (0..CAM_VIEW_H) when there is no video: widget board when the camera is hidden,
+/// Top area (0..view_h) when there is no video: widget board when the camera is hidden,
 /// otherwise status text.
-pub fn draw_info() {
+/// The status screen shows the widget board (camera hidden, nothing else to say).
+fn board_mode() -> bool {
     let cfg = config::get();
-    if cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && web::ota_progress() < 0 {
+    cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && web::ota_progress() < 0
+}
+
+pub fn draw_info() {
+    if crate::touch::calibrating() {
+        return;
+    }
+    let k = m();
+    if board_mode() {
         return lcd::with(|s| {
             let mut c = s.canvas();
             draw_board(&mut c);
             overlay(&mut c, false);
-            s.flush(0, 0, LCD_W, CAM_VIEW_H);
+            s.flush(0, 0, k.w, k.view_h);
         });
     }
+    let cfg = config::get();
     let cam_msg = cam::message();
+    let tw = k.w - 24; // text width
     lcd::with(|s| {
         let mut c = s.canvas();
-        c.fill(0, 0, LCD_W, CAM_VIEW_H, BG);
-        c.text(&FONT_22, 12, 8, "NVR Panel", WHITE);
-        draw_battery(&mut c, LCD_W - 12, 12);
+        c.fill(0, 0, k.w, k.view_h, BG);
+        c.text(k.fl, 12, k.s(8), "NVR Panel", WHITE);
+        draw_battery(&mut c, k.w - 12, k.s(12));
 
-        let mut y = 44;
+        let mut y = k.s(44);
         let line = |c: &mut Canvas, y: &mut i32, t: &str, col: u16, adv: i32| {
-            c.text(&FONT_16, 12, *y, t, col);
-            *y += adv;
+            c.text(k.f, 12, *y, t, col);
+            *y += k.s(adv);
         };
         match net::sta_state() {
             net::StaState::Connected => {
@@ -535,9 +639,9 @@ pub fn draw_info() {
         let ota = web::ota_progress();
         if ota >= 0 {
             line(&mut c, &mut y, &format!("Đang cập nhật {ota}%"), AMBER, 22);
-            c.fill(12, y, 216, 6, PANEL);
-            c.fill(12, y, 216 * ota / 100, 6, ACCENT);
-            y += 12;
+            c.fill(12, y, tw, k.s(6), PANEL);
+            c.fill(12, y, tw * ota / 100, k.s(6), ACCENT);
+            y += k.s(12);
         } else if !net::ap_active() {
             let col = match cam::state() {
                 CamState::Error => RED,
@@ -545,7 +649,7 @@ pub fn draw_info() {
                 _ => MUTED,
             };
             // wrap long messages over two lines at a space
-            match (FONT_16.text_width(&cam_msg) > 216).then(|| wrap2(&cam_msg, 216)).flatten() {
+            match (k.f.text_width(&cam_msg) > tw).then(|| wrap2(&cam_msg, tw)).flatten() {
                 Some((a, b)) => {
                     line(&mut c, &mut y, a, col, 20);
                     line(&mut c, &mut y, b, col, 22);
@@ -553,35 +657,117 @@ pub fn draw_info() {
                 None => line(&mut c, &mut y, &cam_msg, col, 22),
             }
         }
-        if !widgets::get().is_empty() && y < CAM_VIEW_H - 44 {
+        if !widgets::get().is_empty() && y < k.view_h - k.s(44) {
             if let Some(p) = widgets::link_problem() {
                 line(&mut c, &mut y, p, AMBER, 22);
             }
             {
                 for w in widgets::get().iter().filter(|w| w.overlay && !w.kind.is_control()) {
-                    if y >= CAM_VIEW_H - 44 {
+                    if y >= k.view_h - k.s(44) {
                         break;
                     }
-                    line(&mut c, &mut y, &fit(&format!("{}: {}", w.name, widgets::text(w)), 216), WHITE, 22);
+                    line(&mut c, &mut y, &fit(&format!("{}: {}", w.name, widgets::text(w)), tw), WHITE, 22);
                 }
             }
         }
-        c.text(&FONT_16, 12, CAM_VIEW_H - 22, concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
+        c.text(k.f, 12, k.view_h - k.s(22), concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
         overlay(&mut c, false);
-        s.flush(0, 0, LCD_W, CAM_VIEW_H);
+        s.flush(0, 0, k.w, k.view_h);
     });
 }
 
 pub fn splash(title: &str, sub: Option<&str>) {
+    let k = m();
+    let (cx, y) = (k.w / 2, |v: i32| v * k.h / 240);
     lcd::with(|s| {
         let mut c = s.canvas();
-        c.fill(0, 0, LCD_W, LCD_H, BG);
+        c.fill(0, 0, k.w, k.h, BG);
         match sub {
             Some(sub) => {
-                c.text_center(&FONT_22, 120, 96, title, WHITE);
-                c.text_center(&FONT_16, 120, 128, sub, MUTED);
+                c.text_center(k.fl, cx, y(96), title, WHITE);
+                c.text_center(k.f, cx, y(128), sub, MUTED);
             }
-            None => c.text_center(&FONT_22, 120, 106, title, WHITE),
+            None => c.text_center(k.fl, cx, y(106), title, WHITE),
+        }
+        s.flush_all();
+    });
+}
+
+// ---------------------------------------------------------------- touch
+
+/// Button slot under (x, y): the buttons over the video, or the bar under the status screen.
+pub fn slot_at(x: i32, y: i32) -> Option<usize> {
+    let list = widgets::get();
+    let pages = pages(&list);
+    let page = pages.get(page_index(pages.len()))?;
+    let slots = match page {
+        Page::Shutter(_) => 3,
+        Page::Switches(v) => v.len(),
+    };
+    let k = m();
+    let pad = k.s(4); // a finger is not a pixel
+    (0..slots).find(|&slot| {
+        let (rx, ry, rw, rh) = if video_on() { video_rect(matches!(page, Page::Shutter(_)), slot) } else { bar_rect(&k, slot) };
+        x >= rx - pad && x < rx + rw + pad && y >= ry - pad && y < ry + rh + pad
+    })
+}
+
+/// Tap at (x, y): a button slot acts like the hardware button; a switch tile on the widget
+/// board toggles that switch.
+pub fn tap(x: i32, y: i32) {
+    if let Some(slot) = slot_at(x, y) {
+        return press(slot);
+    }
+    if video_on() || !board_mode() {
+        return;
+    }
+    let k = m();
+    let list = widgets::get();
+    let hit = (0..list.len().min(6)).find(|&n| {
+        let (rx, ry, rw, rh) = tile_rect(&k, n);
+        x >= rx && x < rx + rw && y >= ry && y < ry + rh
+    });
+    if let Some(i) = hit.filter(|&i| list[i].kind == Kind::Switch) {
+        let on = widgets::is_on(&list[i]).unwrap_or(false);
+        let verb = if on { "Tắt" } else { "Bật" };
+        run(i, Act::Toggle, fit(&format!("{verb} {}", list[i].name), k.s(200)), if on { AMBER } else { GREEN });
+    }
+}
+
+/// Horizontal swipe: next (`dir` > 0) or previous page of buttons.
+pub fn swipe(dir: i32) {
+    let list = widgets::get();
+    let pages = pages(&list);
+    if pages.len() < 2 {
+        return;
+    }
+    let n = pages.len();
+    let p = page_index(n);
+    let next = if dir > 0 { (p + 1) % n } else { (p + n - 1) % n };
+    PAGE.store(next, Ordering::Relaxed);
+    toast(&format!("Trang {}/{}", next + 1, n), ACCENT, 1500);
+}
+
+/// Long press outside the buttons: show / hide the CPU / RAM / temperature panel.
+pub fn long_press(x: i32, y: i32) {
+    if slot_at(x, y).is_none() {
+        toggle_stats();
+    }
+}
+
+/// Touch calibration screen: cross at (x, y), title and hint lines.
+pub fn draw_cal(x: i32, y: i32, title: &str, hint: &str, col: u16) {
+    let k = m();
+    lcd::with(|s| {
+        let mut c = s.canvas();
+        c.fill(0, 0, k.w, k.h, BG);
+        c.text_center(k.fl, k.w / 2, k.h / 2 - k.s(40), title, WHITE);
+        c.text_center(k.f, k.w / 2, k.h / 2 - k.s(6), hint, col);
+        if x >= 0 {
+            let l = k.s(14);
+            c.fill(x - l, y - 1, 2 * l + 1, 3, RED);
+            c.fill(x - 1, y - l, 3, 2 * l + 1, RED);
+            c.fill(x - 3, y - 3, 7, 7, WHITE);
         }
         s.flush_all();
     });

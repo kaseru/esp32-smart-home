@@ -1,6 +1,8 @@
 //! Tiny serial console on UART0 (the CH340 port):
 //!   cfg                -> print config (secrets masked)
 //!   cfg {"key":...}    -> merge + save, then reboot
+//!   hw                 -> print the hardware setup (board, pins)
+//!   hw {"board":...}   -> check + save, then reboot ("hw zc154" / "hw s3_35" = preset)
 //!   reboot
 
 use std::io::Write;
@@ -27,6 +29,29 @@ fn handle(line: &str) {
             }
         } else {
             println!("CFG {}", config::get().to_json(true));
+        }
+    } else if let Some(arg) = line.strip_prefix("hw") {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            println!("HW {}", crate::board::status_json());
+        } else {
+            let j = match crate::board::Hw::preset(arg) {
+                Some(p) => p.to_json(),
+                None => match serde_json::from_str::<serde_json::Value>(arg) {
+                    Ok(j) => j,
+                    Err(_) => {
+                        println!("ERR bad json");
+                        return;
+                    }
+                },
+            };
+            match crate::board::save(&j) {
+                Ok(_) => {
+                    println!("OK");
+                    web::request_reboot();
+                }
+                Err(e) => println!("ERR {e}"),
+            }
         }
     } else if line == "reboot" {
         web::request_reboot();

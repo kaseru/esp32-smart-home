@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use esp_idf_svc::sys::*;
 
-use crate::board::PIN_CHARGING;
 
 const UNIT: adc_unit_t = adc_unit_t_ADC_UNIT_1;
 const CHAN: adc_channel_t = adc_channel_t_ADC_CHANNEL_7; // GPIO8
@@ -86,7 +85,7 @@ fn task() {
 
     let mut hist: Vec<i32> = Vec::with_capacity(AVG_TICKS);
     let mut flaps: Vec<bool> = Vec::with_capacity(FLAP_WINDOW);
-    let mut last_pin = unsafe { gpio_get_level(PIN_CHARGING) } != 0;
+    let mut last_pin = charging_pin();
     let mut logged = Battery::default();
     // Level shown to the user; None until a battery has been seen.
     let mut shown: Option<u8> = None;
@@ -108,7 +107,7 @@ fn task() {
             }
             hist.push(sum / n);
         }
-        let pin = unsafe { gpio_get_level(PIN_CHARGING) } != 0;
+        let pin = charging_pin();
         if flaps.len() == FLAP_WINDOW {
             flaps.remove(0);
         }
@@ -156,6 +155,16 @@ fn task() {
     }
 }
 
+/// The charger's status pin is high (false when the board has none).
+fn charging_pin() -> bool {
+    let p = crate::board::hw().charging;
+    p >= 0 && unsafe { gpio_get_level(p) } != 0
+}
+
+/// Only on boards with the battery divider (zhengchen); elsewhere `present` stays false.
 pub fn start() {
+    if !crate::board::hw().battery {
+        return;
+    }
     crate::spawn_psram(c"battery", 3072, 2, Some(0), task);
 }

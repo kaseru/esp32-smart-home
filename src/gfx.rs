@@ -1,6 +1,5 @@
 //! Drawing primitives on the RGB565 framebuffer.
 
-use crate::board::{LCD_H, LCD_W};
 use crate::font::Font;
 
 /// RGB565, byte-swapped (big endian) so the framebuffer can be sent to the panel as-is.
@@ -19,9 +18,11 @@ pub const GREEN: u16 = rgb(52, 199, 89);
 pub const AMBER: u16 = rgb(255, 176, 32);
 pub const RED: u16 = rgb(255, 69, 58);
 
-/// A full-screen (LCD_W x LCD_H) RGB565 surface.
+/// A full-screen (w x h) RGB565 surface.
 pub struct Canvas<'a> {
     pub px: &'a mut [u16],
+    pub w: i32,
+    pub h: i32,
 }
 
 #[inline]
@@ -46,13 +47,13 @@ impl Canvas<'_> {
             h += y;
             y = 0;
         }
-        w = w.min(LCD_W - x);
-        h = h.min(LCD_H - y);
+        w = w.min(self.w - x);
+        h = h.min(self.h - y);
         if w <= 0 || h <= 0 {
             return;
         }
         for j in y..y + h {
-            let row = (j * LCD_W + x) as usize;
+            let row = (j * self.w + x) as usize;
             self.px[row..row + w as usize].fill(c);
         }
     }
@@ -67,13 +68,13 @@ impl Canvas<'_> {
             h += y;
             y = 0;
         }
-        w = w.min(LCD_W - x);
-        h = h.min(LCD_H - y);
+        w = w.min(self.w - x);
+        h = h.min(self.h - y);
         if w <= 0 || h <= 0 {
             return;
         }
         for j in y..y + h {
-            let row = (j * LCD_W + x) as usize;
+            let row = (j * self.w + x) as usize;
             for d in &mut self.px[row..row + w as usize] {
                 *d = blend(*d, c, a);
             }
@@ -119,7 +120,7 @@ impl Canvas<'_> {
             let gw = g.w as usize;
             for j in 0..g.h as usize {
                 let py = gy + j as i32;
-                if !(0..LCD_H).contains(&py) {
+                if !(0..self.h).contains(&py) {
                     continue;
                 }
                 for i in 0..gw {
@@ -130,10 +131,10 @@ impl Canvas<'_> {
                         continue;
                     }
                     let px = gx + i as i32;
-                    if !(0..LCD_W).contains(&px) {
+                    if !(0..self.w).contains(&px) {
                         continue;
                     }
-                    let d = &mut self.px[(py * LCD_W + px) as usize];
+                    let d = &mut self.px[(py * self.w + px) as usize];
                     *d = if a == 15 { c } else { blend(*d, c, a) };
                 }
             }
@@ -158,11 +159,23 @@ impl Canvas<'_> {
         }
     }
 
-    /// Rounded "pill" label; `x < 0` centres it horizontally.
+    /// Rounded "pill" label; `x < 0` centres it horizontally. Height = `pill_h(f)`.
     pub fn pill(&mut self, f: &Font, x: i32, y: i32, txt: &str, bg: u16, fg: u16) {
-        let w = f.text_width(txt) + 16;
-        let x = if x < 0 { (LCD_W - w) / 2 } else { x };
-        self.round_rect(x, y, w, 24, 12, bg);
-        self.text(f, x + 8, y + 3, txt, fg);
+        let h = pill_h(f);
+        let pad = h / 3;
+        let w = f.text_width(txt) + 2 * pad;
+        let x = if x < 0 { (self.w - w) / 2 } else { x };
+        self.round_rect(x, y, w, h, h / 2, bg);
+        self.text(f, x + pad, y + pill_ty(f), txt, fg);
     }
+}
+
+/// Height of a pill label in font `f` (24 px for the 16 px font).
+pub fn pill_h(f: &Font) -> i32 {
+    f.line_height as i32 + 3
+}
+
+/// Top of the text line inside a pill (3 px for the 16 px font).
+pub fn pill_ty(f: &Font) -> i32 {
+    (pill_h(f) - f.ascent as i32) / 2 - 1
 }

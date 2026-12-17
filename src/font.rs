@@ -50,6 +50,9 @@ impl Font {
 mod font_16;
 #[path = "fonts/font_22.rs"]
 mod font_22;
+#[path = "fonts/font_30.rs"]
+mod font_30;
 
 pub use font_16::FONT_16;
 pub use font_22::FONT_22;
+pub use font_30::FONT_30;

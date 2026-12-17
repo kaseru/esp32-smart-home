@@ -16,15 +16,11 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys::h264::*;
 
-use crate::board::{LCD_H, LCD_W};
+use crate::board::MAX_W;
 use crate::config::{self, Config};
 use crate::gfx::rgb;
 use crate::{http, rtsp};
 use crate::{lcd, net, tune, ui, web};
-
-/// Rows 0..CAM_VIEW_H-1 hold the status screens; the video itself covers the whole screen
-/// (the shutter / switch buttons are drawn over it, see `ui::overlay`).
-pub const CAM_VIEW_H: i32 = 180;
 
 /// Multipart reassembly buffer (PSRAM).
 const RX_CAP: usize = 512 * 1024;
@@ -281,31 +277,33 @@ fn pk(v: i32) -> usize {
 /// Scale an I420 picture to cover the whole screen (keeping aspect, cropping the overflow on one
 /// axis, centred) and push it.
 fn show_i420(buf: &[u8], sw: i32, sh: i32) {
-    if web::ota_progress() >= 0 {
-        return; // OTA screen owns the display
+    if web::ota_progress() >= 0 || crate::touch::calibrating() {
+        return; // OTA / touch calibration screen owns the display
     }
-    let (dw, dh) = if sw * LCD_H >= LCD_W * sh { (sw * LCD_H / sh, LCD_H) } else { (LCD_W, sh * LCD_W / sw) };
-    let (cx0, cy0) = ((dw - LCD_W) / 2, (dh - LCD_H) / 2);
+    let (lw, lh) = (crate::board::w(), crate::board::h());
+    let (dw, dh) = if sw * lh >= lw * sh { (sw * lh / sh, lh) } else { (lw, sh * lw / sw) };
+    let (cx0, cy0) = ((dw - lw) / 2, (dh - lh) / 2);
     let (swu, shu) = (sw as usize, sh as usize);
     let (y_pl, rest) = buf.split_at(swu * shu);
     let (u_pl, v_pl) = rest.split_at((swu / 2) * (shu / 2));
     let sx_step = ((sw as u32) << 16) / dw as u32;
     let sy_step = ((sh as u32) << 16) / dh as u32;
 
-    let mut xs = [0u16; LCD_W as usize];
+    let mut xs = [0u16; MAX_W];
+    let xs = &mut xs[..lw as usize];
     for (x, v) in xs.iter_mut().enumerate() {
         *v = (((x as i32 + cx0) as u32 * sx_step + sx_step / 2) >> 16).min(sw as u32 - 1) as u16;
     }
 
     lcd::with(|s| {
         let fb = s.fb();
-        for y in 0..LCD_H {
+        for y in 0..lh {
             let sy = ((((y + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
             let yr = &y_pl[sy * swu..];
             let ur = &u_pl[(sy >> 1) * (swu / 2)..];
             let vr = &v_pl[(sy >> 1) * (swu / 2)..];
-            let row = (y * LCD_W) as usize;
-            let dst = &mut fb[row..row + LCD_W as usize];
+            let row = (y * lw) as usize;
+            let dst = &mut fb[row..row + lw as usize];
             for (x, d) in dst.iter_mut().enumerate() {
                 let sx = xs[x] as usize;
                 let c = Y_T[yr[sx] as usize];
@@ -315,7 +313,7 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
             }
         }
         ui::overlay(&mut s.canvas(), true);
-        s.flush(0, 0, LCD_W, LCD_H);
+        s.flush_all();
     });
 }
 

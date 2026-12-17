@@ -1,5 +1,6 @@
-//! NVR Panel: live view of a Dahua NVR channel on a 1.54" ST7789 + roller-shutter control over
-//! Tuya LAN, for the zhengchen-1.54tft-wifi (ESP32-S3) board.
+//! NVR Panel: live view of a Dahua NVR channel + roller-shutter / switch control over Tuya LAN
+//! and a Zigbee gateway. Runs on the zhengchen-1.54tft-wifi board (ST7789 240x240, 3 buttons) or
+//! an ESP32-S3 with a 3.5" ILI9488 480x320 touch module, chosen at run time (board.rs).
 
 // the /api/status object in web.rs is a long json! literal
 #![recursion_limit = "256"]
@@ -20,6 +21,7 @@ mod nvr;
 mod rtsp;
 mod rules;
 mod sysmon;
+mod touch;
 mod tune;
 mod tuya;
 mod ui;
@@ -162,22 +164,27 @@ pub fn check_stuck() {
 }
 
 fn power_latch() {
+    let hw = board::hw();
     unsafe {
-        let io = gpio_config_t {
-            pin_bit_mask: 1u64 << board::PIN_PWR_LATCH,
-            mode: gpio_mode_t_GPIO_MODE_OUTPUT,
-            ..Default::default()
-        };
-        gpio_config(&io);
-        gpio_set_level(board::PIN_PWR_LATCH, 1);
-        // Keep the latch high through esp_restart()/OTA reboots, otherwise the board loses power.
-        gpio_hold_en(board::PIN_PWR_LATCH);
-        let inp = gpio_config_t {
-            pin_bit_mask: 1u64 << board::PIN_CHARGING,
-            mode: gpio_mode_t_GPIO_MODE_INPUT,
-            ..Default::default()
-        };
-        gpio_config(&inp);
+        if hw.pwr_latch >= 0 {
+            let io = gpio_config_t {
+                pin_bit_mask: 1u64 << hw.pwr_latch,
+                mode: gpio_mode_t_GPIO_MODE_OUTPUT,
+                ..Default::default()
+            };
+            gpio_config(&io);
+            gpio_set_level(hw.pwr_latch, 1);
+            // Keep the latch high through esp_restart()/OTA reboots, otherwise the board loses power.
+            gpio_hold_en(hw.pwr_latch);
+        }
+        if hw.charging >= 0 {
+            let inp = gpio_config_t {
+                pin_bit_mask: 1u64 << hw.charging,
+                mode: gpio_mode_t_GPIO_MODE_INPUT,
+                ..Default::default()
+            };
+            gpio_config(&inp);
+        }
     }
 }
 
@@ -188,6 +195,10 @@ fn main() -> anyhow::Result<()> {
     log::warn!("=== khởi động v{}, lý do: {} ===", env!("CARGO_PKG_VERSION"), reset_reason());
 
     MAIN_BEAT.store(cam::now_ms(), Ordering::Relaxed);
+    // The board (pins, screen) is saved in NVS: read it before touching any pin.
+    let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
+    config::load(nvs);
+    board::load();
     power_latch();
     lcd::init()?;
     ui::splash("Xin chào!", Some("Đang khởi động…"));
@@ -195,14 +206,13 @@ fn main() -> anyhow::Result<()> {
 
     let peripherals = Peripherals::take()?;
     let sysloop = EspSystemEventLoop::take()?;
-    let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
-    config::load(nvs);
     widgets::load();
     notify::load();
     rules::load();
     tune::apply(&config::get(), false);
 
     let bq = buttons::start();
+    let tq = touch::start();
     console::start();
     let _net = net::start(peripherals.modem, sysloop)?;
     let _web = web::start()?;
@@ -217,6 +227,8 @@ fn main() -> anyhow::Result<()> {
     let _sntp = EspSntp::new_default()?;
 
     let mut down = [false; BTN_COUNT];
+    // bar slot under the finger right now (drawn pressed like a held button)
+    let mut touch_slot: Option<usize> = None;
     let mut marked_valid = false;
     ui::draw_bar(&down);
     let mut bar_sig = ui::bar_sig();
@@ -242,6 +254,21 @@ fn main() -> anyhow::Result<()> {
             }
             dirty = true;
         }
+        while let Some(ev) = tq.as_ref().and_then(|q| q.try_recv().ok()) {
+            log::info!("touch {ev:?}");
+            match ev {
+                touch::TouchEv::Down(x, y) => touch_slot = ui::slot_at(x, y),
+                touch::TouchEv::Up => touch_slot = None,
+                touch::TouchEv::Tap(x, y) => ui::tap(x, y),
+                touch::TouchEv::Long(x, y) => ui::long_press(x, y),
+                touch::TouchEv::Swipe(d) => ui::swipe(d),
+            }
+            dirty = true;
+        }
+        if touch::take_redraw() {
+            dirty = true;
+            last = Instant::now() - Duration::from_secs(1);
+        }
         if !marked_valid && net::sta_state() == net::StaState::Connected {
             unsafe { esp_ota_mark_app_valid_cancel_rollback() };
             marked_valid = true;
@@ -256,7 +283,11 @@ fn main() -> anyhow::Result<()> {
         if dirty || bar_sig != ui::bar_sig() || video != was_video {
             bar_sig = ui::bar_sig();
             was_video = video;
-            ui::draw_bar(&down);
+            let mut d = down;
+            if let Some(i) = touch_slot {
+                d[i] = true;
+            }
+            ui::draw_bar(&d);
         }
         if !video && last.elapsed() > Duration::from_millis(500) {
             ui::draw_info();

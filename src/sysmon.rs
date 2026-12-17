@@ -143,7 +143,7 @@ fn task() {
             m.psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             m.psram_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
             m.ram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            m.charging = gpio_get_level(crate::board::PIN_CHARGING) != 0;
+            m.charging = crate::board::hw().charging >= 0 && gpio_get_level(crate::board::hw().charging) != 0;
             let mut t = 0f32;
             if !ts.is_null() && temperature_sensor_get_celsius(ts, &mut t) == ESP_OK {
                 m.temp_c = t;

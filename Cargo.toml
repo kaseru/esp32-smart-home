@@ -1,9 +1,9 @@
 [package]
 name = "nvr-panel"
-version = "0.7.26"
+version = "0.7.27"
 edition = "2021"
 rust-version = "1.82"
-description = "Màn hình 1.54\" xem camera đầu thu Dahua + điều khiển cửa cuốn Tuya (ESP32-S3)"
+description = "Màn hình xem camera đầu thu Dahua + điều khiển cửa cuốn, công tắc (ESP32-S3, màn 1.54\" hoặc 3.5\" cảm ứng)"
 license = "MIT"
 
 [[bin]]

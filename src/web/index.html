@@ -137,6 +137,8 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .grid2{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid3{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid4{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.sw-row{column-gap:24px}
+.card-b .pins{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:12px}
 .seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:2px;border-radius:8px;
   background:var(--muted);border:1px solid var(--border);width:100%}
 .seg button{height:32px;border:0;border-radius:6px;background:transparent;color:var(--muted-fg);font:500 14px/20px inherit;
@@ -268,8 +270,8 @@ dialog.rule .df{margin-top:0}
 .logbox{max-height:320px;overflow:auto;padding:8px 12px;border-radius:8px;background:var(--muted);
   font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .logbox .e{color:var(--destructive)}.logbox .w{color:var(--warning)}
-.scr{display:grid;justify-items:center;gap:8px}
-.scr .frame{position:relative;width:240px;max-width:100%;aspect-ratio:1;display:grid;place-items:center;border-radius:10px;overflow:hidden;
+.scr{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px}
+.scr .frame{position:relative;width:240px;max-width:100%;aspect-ratio:var(--ar,1);display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:var(--muted-fg);border:1px solid var(--border)}
 .scr .frame img{position:absolute;inset:0;width:100%;height:100%}
 .scr .frame .spin{position:relative;z-index:1}
@@ -573,12 +575,12 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     </section>
     <section class="card" aria-labelledby="h-sub">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-server"/></svg></div>
-        <div class="t"><h2 id="h-sub">Luồng phụ trên đầu thu</h2><p class="muted small">Màn hình chỉ 240×180 điểm ảnh: luồng nhỏ, ít khung hình là đủ và giảm mạnh tải giải mã. Chỉ đổi luồng phụ của kênh đang xem, luồng ghi hình không bị ảnh hưởng.</p></div></div>
+        <div class="t"><h2 id="h-sub">Luồng phụ trên đầu thu</h2><p class="muted small"><span id="sub-scr">Màn hình chỉ 240×180 điểm ảnh</span>: luồng nhỏ, ít khung hình là đủ và giảm mạnh tải giải mã. Chỉ đổi luồng phụ của kênh đang xem, luồng ghi hình không bị ảnh hưởng.</p></div></div>
       <div class="card-b stack">
         <div class="grid3">
           <div class="field"><label for="sr">Độ phân giải</label><select id="sr">
             <option value="320x240">320×240</option><option value="352x288">352×288 (CIF)</option>
-            <option value="640x480">640×480 (VGA)</option><option value="704x576">704×576 (D1)</option></select></div>
+            <option value="640x360">640×360</option><option value="640x480">640×480 (VGA)</option><option value="704x576">704×576 (D1)</option></select></div>
           <div class="field"><label for="sf">Khung hình/giây</label><input id="sf" type="number" min="1" max="30" inputmode="numeric"></div>
           <div class="field"><label for="sk">Bitrate (kbps)</label><input id="sk" type="number" min="64" max="4096" step="32" inputmode="numeric"></div>
         </div>
@@ -813,9 +815,9 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             <span class="lbl" id="rot-l">Xoay màn hình</span>
             <div class="seg" role="radiogroup" aria-labelledby="rot-l" id="rot">
               <button type="button" role="radio" data-v="0">0°</button>
-              <button type="button" role="radio" data-v="1">90°</button>
+              <button type="button" role="radio" data-v="1" data-sq>90°</button>
               <button type="button" role="radio" data-v="2">180°</button>
-              <button type="button" role="radio" data-v="3">270°</button>
+              <button type="button" role="radio" data-v="3" data-sq>270°</button>
             </div>
           </div>
           <div class="field narrow">
@@ -892,6 +894,51 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="field"><label for="admin_user">Tên đăng nhập</label><input id="admin_user" name="admin_user" autocomplete="username" autocapitalize="off" maxlength="32"></div>
         <div class="field"><label for="admin_pass">Mật khẩu mới</label><input id="admin_pass" name="admin_pass" type="password" data-secret autocomplete="new-password" maxlength="32"><p class="hint" id="admin_pass-h">Tối thiểu 6 ký tự.</p></div>
         <div class="field"><label for="admin_pass2">Nhập lại mật khẩu mới</label><input id="admin_pass2" type="password" autocomplete="new-password" maxlength="32"><p class="err hidden" id="admin_pass2-e">Hai mật khẩu chưa khớp.</p></div>
+      </div>
+    </section>
+
+    <section class="card" id="g-hw" aria-labelledby="h-hw">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-cpu"/></svg></div>
+        <div class="t"><h2 id="h-hw">Phần cứng</h2><p class="muted small">Loại bo, màn hình và chân nối. Lưu xong thiết bị khởi động lại.</p></div><span class="val" data-sum="hw"></span></div>
+      <div class="card-b stack" id="hw-box">
+        <div id="hw-pending" class="alert warn hidden" role="status"><svg class="i"><use href="#i-alert"/></svg><p class="t">Cấu hình đã lưu khác cấu hình đang chạy. Khởi động lại để áp dụng.</p></div>
+        <div class="grid2">
+          <div class="field"><label for="hw-board">Loại bo</label><select id="hw-board">
+            <option value="zc154">zhengchen 1.54" (240×240, 3 nút, pin)</option>
+            <option value="s3_35">ESP32-S3 + màn 3.5" ILI9488 cảm ứng (480×320)</option></select>
+            <p class="hint">Đổi loại bo sẽ điền sẵn chân theo sơ đồ đề xuất trong README.</p></div>
+          <div class="field"><label for="hw-spi">Tốc độ SPI màn hình</label><select id="hw-spi">
+            <option value="20">20 MHz</option><option value="40">40 MHz</option><option value="60">60 MHz</option><option value="80">80 MHz</option></select>
+            <p class="hint">Màn bị sọc hoặc nhiễu màu thì hạ xuống.</p></div>
+        </div>
+        <section class="stack" aria-labelledby="hw-l-lcd">
+          <h3 id="hw-l-lcd">Màn hình</h3>
+          <div class="grid3 pins" id="hw-lcd"></div>
+          <div class="actions sw-row">
+            <button id="hw-bgr" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Đổi màu đỏ và xanh dương</button>
+            <button id="hw-inv" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Đảo màu</button>
+          </div>
+          <p class="hint">Đỏ hiện thành xanh dương thì bật "Đổi màu đỏ và xanh dương". Nền đen hiện thành trắng thì đổi "Đảo màu".</p>
+        </section>
+        <section class="stack" aria-labelledby="hw-l-t">
+          <h3 id="hw-l-t">Cảm ứng XPT2046</h3>
+          <div class="grid3 pins" id="hw-touch"></div>
+          <p class="hint">Bỏ trống T_CLK, T_CS, T_DIN, T_DO nếu màn không có cảm ứng. T_IRQ có thể bỏ trống.</p>
+          <div class="actions">
+            <button id="hw-cal" class="btn" type="button">Hiệu chỉnh cảm ứng</button>
+            <p class="hint" id="hw-touch-st" aria-live="polite"></p>
+          </div>
+        </section>
+        <section class="stack" aria-labelledby="hw-l-b">
+          <h3 id="hw-l-b">Nút bấm</h3>
+          <div class="grid3 pins" id="hw-btn"></div>
+          <p class="hint">Nút nối giữa chân GPIO và GND. Bỏ trống nút không có.</p>
+        </section>
+        <div id="hw-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
+      </div>
+      <div class="card-f actions">
+        <button id="hw-save" class="btn primary" type="button">Lưu và khởi động lại</button>
+        <button id="hw-reset" class="btn" type="button">Điền lại chân đề xuất</button>
       </div>
     </section>
 
@@ -1089,7 +1136,7 @@ async function startApp() {
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadWidgets(); loadRules(true); page = null; route();
+  poll(); loadWidgets(); loadRules(true); loadHw(); page = null; route();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }
 
@@ -1158,12 +1205,95 @@ function goTo(p, focusId) {
   if (focusId) setTimeout(() => { const f = $(focusId); f.scrollIntoView({ block: 'center' }); f.focus({ preventScroll: true }); }, 50);
 }
 
+// ---------- hardware (board, pins): saved apart from the config, applied after a reboot
+const HW_PINS = {
+  'hw-lcd': [['lcd_sclk', 'SCK'], ['lcd_mosi', 'SDI (MOSI)'], ['lcd_cs', 'CS'], ['lcd_dc', 'DC/RS'], ['lcd_rst', 'RESET'], ['lcd_bl', 'LED (đèn nền)']],
+  'hw-touch': [['t_clk', 'T_CLK'], ['t_cs', 'T_CS'], ['t_din', 'T_DIN'], ['t_do', 'T_DO'], ['t_irq', 'T_IRQ']],
+  'hw-btn': [['btn0', 'Nút trái'], ['btn1', 'Nút giữa'], ['btn2', 'Nút phải']],
+};
+let hw = null, hwBase = null;
+for (const [box, list] of Object.entries(HW_PINS)) {
+  $(box).replaceChildren(...list.map(([k, label]) => {
+    const f = el('div', 'field'), l = el('label', '', label), i = el('input', 'num');
+    l.htmlFor = 'hw-' + k; i.id = 'hw-' + k; i.type = 'number'; i.min = 0; i.max = 48; i.inputMode = 'numeric'; i.placeholder = 'Không dùng';
+    f.append(l, i); return f;
+  }));
+}
+const hwSw = (id, on) => $(id).setAttribute('aria-checked', !!on);
+['hw-bgr', 'hw-inv'].forEach((id) => ($(id).onclick = () => hwSw(id, $(id).getAttribute('aria-checked') !== 'true')));
+function hwFill(h) {
+  hwBase = h;
+  $('hw-board').value = h.board; $('hw-spi').value = h.spi_mhz;
+  if ($('hw-spi').value != h.spi_mhz) { $('hw-spi').add(new Option(h.spi_mhz + ' MHz', h.spi_mhz)); $('hw-spi').value = h.spi_mhz; }
+  const v = { ...h, btn0: h.btn[0], btn1: h.btn[1], btn2: h.btn[2] };
+  Object.values(HW_PINS).flat().forEach(([k]) => ($('hw-' + k).value = v[k] >= 0 ? v[k] : ''));
+  hwSw('hw-bgr', h.bgr); hwSw('hw-inv', h.invert); show('hw-err', false);
+}
+function hwRead() {
+  const pin = (k) => { const t = $('hw-' + k).value.trim(); return t === '' ? -1 : +t; };
+  const o = { ...hwBase, board: $('hw-board').value, spi_mhz: +$('hw-spi').value,
+    bgr: $('hw-bgr').getAttribute('aria-checked') === 'true', invert: $('hw-inv').getAttribute('aria-checked') === 'true',
+    btn: [pin('btn0'), pin('btn1'), pin('btn2')] };
+  HW_PINS['hw-lcd'].concat(HW_PINS['hw-touch']).forEach(([k]) => (o[k] = pin(k)));
+  return o;
+}
+const BOARDN = { zc154: 'zhengchen 1.54"', s3_35: 'ESP32-S3 + màn 3.5"' };
+async function loadHw() {
+  try {
+    const r = await api('/api/hw');
+    if (!r.ok) throw new Error(await r.text());
+    hw = await r.json();
+  } catch (e) { if (e.message !== 'login') { $('hw-err').querySelector('.t').textContent = 'Không đọc được cấu hình phần cứng, thử tải lại trang.'; show('hw-err'); } return; }
+  hwFill(hw.saved); show('hw-pending', hw.pending);
+  form.querySelector('[data-sum=hw]').replaceChildren(chip(BOARDN[hw.active.board] || hw.active.board));
+}
+$('hw-board').onchange = () => hw && hwFill(hw.presets[$('hw-board').value]);
+$('hw-reset').onclick = () => hw && hwFill(hw.presets[$('hw-board').value]);
+$('hw-save').onclick = async () => {
+  const o = hwRead(), err = $('hw-err');
+  show('hw-err', false);
+  const ok = await confirmDlg('Lưu cấu hình phần cứng?', `Thiết bị sẽ khởi động lại với bo ${BOARDN[o.board]}. Chân nối sai thì màn hình không lên, khi đó mở lại trang này để sửa.`, 'Lưu và khởi động lại');
+  if (!ok) return;
+  const btn = $('hw-save'); btn.disabled = true; btn.textContent = 'Đang lưu…';
+  try {
+    const r = await postJSON('/api/hw', o);
+    if (!r.ok) throw new Error(await r.text());
+    rebooting();
+  } catch (e) {
+    if (e.message === 'login') return;
+    err.querySelector('.t').textContent = e.message || 'Không lưu được, thử lại.'; show('hw-err');
+  } finally { btn.disabled = false; btn.textContent = 'Lưu và khởi động lại'; }
+};
+$('hw-cal').onclick = async () => {
+  const b = $('hw-cal'); b.disabled = true;
+  try {
+    const r = await api('/api/touch/cal', { method: 'POST' });
+    const t = await r.text();
+    if (!r.ok) throw new Error(t);
+    toast(t);
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không mở được, thử lại.', true); }
+  b.disabled = false;
+};
+// screen size / touch from /api/status
+function fillScreen(s) {
+  const [w, h] = s.screen || [240, 240], wide = w > h;
+  $('sub-scr').textContent = `Màn hình ${w}×${h} điểm ảnh`;
+  $('rot').querySelectorAll('[data-sq]').forEach((b) => b.classList.toggle('hidden', wide));
+  const fr = $('scr-frame'); fr.style.setProperty('--ar', `${w}/${h}`); fr.style.width = wide ? '480px' : '';
+  const t = s.touch || {};
+  show('hw-cal', !!t.on);
+  $('hw-touch-st').textContent = !t.on ? 'Bo đang chạy không có cảm ứng.' : t.calibrating ? 'Màn hình thiết bị đang hiện bước hiệu chỉnh.'
+    : !t.cal ? 'Chưa hiệu chỉnh: chạm theo dấu + trên màn hình thiết bị.'
+    : t.last && t.last.x >= 0 ? `Đã hiệu chỉnh. Chạm gần nhất: x ${t.last.x}, y ${t.last.y} (thô ${t.last.raw[0]}, ${t.last.raw[1]}).` : 'Đã hiệu chỉnh.';
+}
+
 // ---------- status
 async function poll() {
   let s;
   try { s = await (await api('/api/status')).json(); failures = 0; show('warn-net', false); }
   catch (e) { if (e.message !== 'login' && ++failures >= 2) show('warn-net'); return; }
   $('meta').textContent = `v${s.version}${s.ip ? ' · ' + s.ip : ''}`;
+  fillScreen(s);
   const cam = { 0: ['', 'Camera tắt'], 1: ['warn', 'Đang kết nối'], 2: ['ok', 'Đang xem'], 3: ['bad', 'Lỗi camera'] }[s.cam_state] || ['', 'Camera'];
   $('cam-badge').className = 'badge ' + cam[0]; $('cam-badge').textContent = cam[1];
   $('cam-msg').textContent = s.ota >= 0 ? `Đang cập nhật firmware ${s.ota}%` : s.ap ? 'Đang phát Wi‑Fi cài đặt, chưa nối mạng nhà' : `Camera: ${s.cam}`;
