@@ -1,5 +1,8 @@
 # Plan tự động hoá: lịch chạy và lắng nghe sự kiện
 
+> Trạng thái (17/12/2026): giai đoạn 1–5 đã làm, v0.7.22 … v0.7.26 (build không lỗi, trang web chụp bằng dữ liệu
+> giả). Còn giai đoạn 6: nạp lên panel và chạy thử thật.
+
 > Đọc ở commit `72ab06d` (v0.7.21). Gateway Zigbee (`kaseru/esp32-zigbee-router`, commit `2a47d4c`) đã có sẵn
 > "luật" đơn giản chạy trên gateway: nút bấm không dây / cảm biến cửa, nước, khói → bật, tắt, đảo một ổ cắm hay rèm
 > Zigbee (tối đa 32, `POST /api/remote/action`). Plan này **không** làm lại phần đó.
