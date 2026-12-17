@@ -113,7 +113,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   firmware gốc, trung bình 20 s. Hiện biểu tượng + % ở màn hình trạng thái, dòng "Pin" trong bảng thông số,
   nhãn "Pin yếu" trên video khi ≤ 20% (không sạc), huy hiệu pin trên trang web; `GET /api/status` có
   `"battery": {"level", "mv", "charging"}` hoặc `null` nếu không có pin. Lúc đang sạc % đọc hơi cao.
-- **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `reboot`.
+- **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `heap` (RAM trong: theo cỡ block, các block lớn nhất, stack từng task), `reboot`.
 - OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
 
 Cấu hình (kể cả mật khẩu Wi-Fi, đầu thu, local key Tuya, mật khẩu quản trị) chỉ lưu trong NVS trên flash của

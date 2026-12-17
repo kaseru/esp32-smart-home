@@ -543,7 +543,9 @@ pub fn start() {
             set_error(e);
         }
     }
-    crate::spawn_psram(c"hk", 6144, 4, Some(0), task);
+    // 16 KB: building the accessories of gateway things (serde Widget, SDK calls, logging) left
+    // only ~500 B of 6 KB free, and the panel restarted in a loop on a stack overflow (v0.7.31)
+    crate::spawn_psram(c"hk", 16 * 1024, 4, Some(0), task);
 }
 
 // ---------------------------------------------------------------- web page

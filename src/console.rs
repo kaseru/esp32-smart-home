@@ -3,6 +3,7 @@
 //!   cfg {"key":...}    -> merge + save, then reboot
 //!   hw                 -> print the hardware setup (board, pins)
 //!   hw {"board":...}   -> check + save, then reboot ("hw zc154" / "hw s3_35" = preset)
+//!   heap               -> internal RAM by block size, largest blocks, task stacks
 //!   reboot
 
 use std::io::Write;
@@ -53,12 +54,82 @@ fn handle(line: &str) {
                 Err(e) => println!("ERR {e}"),
             }
         }
+    } else if line == "heap" {
+        heap_report();
     } else if line == "reboot" {
         web::request_reboot();
     } else if !line.is_empty() {
         println!("ERR unknown command");
     }
     let _ = std::io::stdout().flush();
+}
+
+// ---------------------------------------------------------------- heap report (diagnostics)
+//
+// Walks the internal heap: used bytes by block size class and the largest used blocks (task
+// stacks, DMA buffers, driver tables). The walk callback runs under the heap lock: it only fills
+// a fixed static, no allocation. (CONFIG_HEAP_TASK_TRACKING would also give the owner task, but
+// on IDF 5.5 it crashes this firmware: heap_caps_update_per_task_info_free from esp_timer.)
+
+const BIG: usize = 40;
+/// Size classes: <=64, <=256, <=1024, <=4096, bigger.
+const CLASS: [usize; 4] = [64, 256, 1024, 4096];
+
+struct Walk {
+    class: [(usize, usize); 5], // (bytes, blocks)
+    big: [usize; BIG],
+    used: usize,
+    free: usize,
+    nfree: usize,
+    largest_free: usize,
+}
+
+const WALK0: Walk = Walk { class: [(0, 0); 5], big: [0; BIG], used: 0, free: 0, nfree: 0, largest_free: 0 };
+static mut WALK: Walk = WALK0;
+
+unsafe extern "C" fn walker(_h: walker_heap_into_t, b: walker_block_info_t, _u: *mut core::ffi::c_void) -> bool {
+    let w = unsafe { &mut *core::ptr::addr_of_mut!(WALK) };
+    if !b.used {
+        w.free += b.size;
+        w.nfree += 1;
+        w.largest_free = w.largest_free.max(b.size);
+        return true;
+    }
+    w.used += b.size;
+    let c = CLASS.iter().position(|&m| b.size <= m).unwrap_or(CLASS.len());
+    w.class[c].0 += b.size;
+    w.class[c].1 += 1;
+    let (mi, m) = w.big.iter().enumerate().min_by_key(|(_, x)| **x).map(|(i, x)| (i, *x)).unwrap();
+    if b.size > m {
+        w.big[mi] = b.size;
+    }
+    true
+}
+
+fn heap_report() {
+    let w = unsafe {
+        let w = &mut *core::ptr::addr_of_mut!(WALK);
+        *w = WALK0;
+        heap_caps_walk(MALLOC_CAP_INTERNAL, Some(walker), core::ptr::null_mut());
+        &*w
+    };
+    println!("HEAP internal used {} free {} in {} blocks, largest free {}", w.used, w.free, w.nfree, w.largest_free);
+    let names = ["<=64", "<=256", "<=1024", "<=4096", ">4096"];
+    for (i, c) in w.class.iter().enumerate() {
+        println!("CLASS {:>7} {:>7} B {:>5} blocks", names[i], c.0, c.1);
+    }
+    let mut big: Vec<_> = w.big.iter().copied().filter(|b| *b > 0).collect();
+    big.sort_by(|a, b| b.cmp(a));
+    println!("BLOCKS {big:?}");
+    let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
+    let mut v: Vec<TaskStatus_t> = vec![Default::default(); n];
+    let got = unsafe { uxTaskGetSystemState(v.as_mut_ptr(), n as _, core::ptr::null_mut()) } as usize;
+    for t in &v[..got] {
+        let nm = unsafe { core::ffi::CStr::from_ptr(t.pcTaskName) }.to_string_lossy();
+        let base = t.pxStackBase as usize;
+        println!("TASK {:<16} internal_stack {} free {}", nm, (0x3FC8_8000..0x3FD0_0000).contains(&base), t.usStackHighWaterMark);
+    }
+    println!("HEAP END");
 }
 
 fn task() {
