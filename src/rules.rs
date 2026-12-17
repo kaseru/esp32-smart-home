@@ -30,6 +30,10 @@ const LINK_GRACE: Duration = Duration::from_secs(120);
 const CAUSE_WINDOW: Duration = Duration::from_secs(15);
 /// Rules starting each other: stop at this depth.
 const MAX_DEPTH: u8 = 3;
+/// Longest wait step.
+const MAX_WAIT: u32 = 2 * 3600;
+/// Longest Telegram text of a step (bytes).
+const MAX_TEXT: usize = 300;
 /// Saved JSON size limit (an NVS string holds up to 4000 bytes).
 const MAX_JSON: usize = 3900;
 /// Runs kept for the web page.
@@ -89,6 +93,14 @@ pub enum Cond {
 pub enum Step {
     /// Command to a widget (by id): open / stop / close / on / off / toggle.
     W { w: String, a: String },
+    /// Wait `s` seconds before the next step.
+    Wait { s: u32 },
+    /// Telegram message through the notification queue; `{sukien}` = what started the rule,
+    /// `{ten}` = rule name. Empty = "<rule name>: <what started it>".
+    Tg {
+        #[serde(default)]
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -225,7 +237,11 @@ pub fn problem(r: &Rule) -> Option<String> {
                     _ => return Some(format!("{}: lệnh \"{a}\" không hợp lệ", wd.name)),
                 }
             }
+            Step::Wait { .. } | Step::Tg { .. } => {}
         }
+    }
+    if r.steps.iter().all(|s| matches!(s, Step::Wait { .. })) {
+        return Some("Chỉ có bước chờ, chưa có việc gì để làm".into());
     }
     None
 }
@@ -287,6 +303,13 @@ fn check_shape(r: &mut Rule) -> Result<(), String> {
     }
     if r.steps.len() > MAX_STEPS {
         return Err(format!("tối đa {MAX_STEPS} hành động"));
+    }
+    for st in &mut r.steps {
+        match st {
+            Step::Wait { s } if *s == 0 || *s > MAX_WAIT => return Err("bước chờ từ 1 giây đến 2 giờ".into()),
+            Step::Tg { text } => *text = clip(text, MAX_TEXT),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -487,37 +510,79 @@ fn conds_ok(r: &Rule, list: &[Widget], now: Option<i64>) -> Result<(), String> {
     Ok(())
 }
 
-/// Do the steps of `r` now; returns (all ok, result text). Widgets commanded are remembered with
-/// the depth of this run (loop guard).
-fn exec(r: &Rule, depth: u8, caused: &mut Vec<(String, u8, Instant)>) -> (bool, String) {
+/// A rule run in progress (it may be waiting at a "wait" step).
+struct Job {
+    rule: Rule,
+    why: String,
+    depth: u8,
+    /// Next step to do, and when.
+    next: usize,
+    at: Instant,
+    errs: Vec<String>,
+    /// Reported a "waiting" entry already.
+    waited: bool,
+}
+
+/// Do the steps of a job from `next` until a wait step (Some = job still waiting) or the end
+/// (None, result recorded). Widgets commanded are remembered with the depth of the run (loop guard).
+fn advance(mut job: Job, caused: &mut Vec<(String, u8, Instant)>) -> Option<Job> {
     let list = widgets::get();
-    let mut errs: Vec<String> = Vec::new();
-    for s in &r.steps {
-        match s {
+    while job.next < job.rule.steps.len() {
+        let i = job.next;
+        job.next += 1;
+        match &job.rule.steps[i] {
             Step::W { w, a } => {
-                let Some(i) = list.iter().position(|x| x.id == *w) else {
-                    errs.push("widget đã bị xoá".into());
+                let Some(k) = list.iter().position(|x| x.id == *w) else {
+                    job.errs.push("widget đã bị xoá".into());
                     continue;
                 };
-                let name = &list[i].name;
+                let name = &list[k].name;
                 match Act::parse(a) {
-                    Some(act) => match widgets::run(i, act) {
+                    Some(act) => match widgets::run(k, act) {
                         Ok(()) => {
                             caused.retain(|(id, _, _)| id != w);
-                            caused.push((w.clone(), depth, Instant::now()));
+                            caused.push((w.clone(), job.depth, Instant::now()));
                         }
-                        Err(e) => errs.push(format!("{name}: {e}")),
+                        Err(e) => job.errs.push(format!("{name}: {e}")),
                     },
-                    None => errs.push(format!("{name}: lệnh \"{a}\" không hợp lệ")),
+                    None => job.errs.push(format!("{name}: lệnh \"{a}\" không hợp lệ")),
                 }
+            }
+            Step::Tg { text } => {
+                let n = crate::notify::get();
+                if !n.on || n.token.is_empty() || n.chats.is_empty() {
+                    job.errs.push("Telegram: chưa bật thông báo hoặc chưa có người nhận".into());
+                    continue;
+                }
+                let msg = if text.is_empty() {
+                    format!("{}: {}", job.rule.name, job.why)
+                } else {
+                    text.replace("{sukien}", &job.why).replace("{ten}", &job.rule.name)
+                };
+                crate::notify::push(format!("⚙️ {msg}"));
+            }
+            Step::Wait { s } => {
+                job.at = Instant::now() + Duration::from_secs(*s as u64);
+                if !job.waited && job.next < job.rule.steps.len() {
+                    job.waited = true;
+                    let mut t = format!("Đang chờ {} rồi làm tiếp", dur_text(*s));
+                    if !job.errs.is_empty() {
+                        t = format!("{}; {t}", job.errs.join("; "));
+                    }
+                    record(&job.rule.name, &job.why, job.errs.is_empty(), t);
+                }
+                return Some(job);
             }
         }
     }
-    if errs.is_empty() {
-        (true, "Đã chạy".into())
-    } else {
-        (false, errs.join("; "))
-    }
+    let ok = job.errs.is_empty();
+    let text = match (ok, job.waited) {
+        (true, false) => "Đã chạy".into(),
+        (true, true) => "Đã chạy xong".into(),
+        (false, _) => job.errs.join("; "),
+    };
+    record(&job.rule.name, &job.why, ok, text);
+    None
 }
 
 /// Watch state of a widget trigger.
@@ -555,6 +620,8 @@ struct Engine {
     last_link: Instant,
     /// Widgets commanded by a rule: (widget id, depth of that run, when).
     caused: Vec<(String, u8, Instant)>,
+    /// Runs waiting at a "wait" step.
+    jobs: Vec<Job>,
 }
 
 impl Engine {
@@ -570,6 +637,7 @@ impl Engine {
             links: Default::default(),
             last_link: Instant::now(),
             caused: Vec::new(),
+            jobs: Vec::new(),
         }
     }
 
@@ -590,8 +658,13 @@ impl Engine {
         }
         self.last_run.retain(|(i, _)| *i != r.id);
         self.last_run.push((r.id.clone(), Instant::now()));
-        let (ok, text) = exec(r, depth, &mut self.caused);
-        record(&r.name, why, ok, text);
+        // started again while waiting: start over from the first step ("light on, off in 5 min"
+        // keeps the light on while there is movement)
+        self.jobs.retain(|j| j.rule.id != r.id);
+        let job = Job { rule: r.clone(), why: why.into(), depth, next: 0, at: Instant::now(), errs: Vec::new(), waited: false };
+        if let Some(j) = advance(job, &mut self.caused) {
+            self.jobs.push(j);
+        }
     }
 
     /// Depth of a run started by a change of widget `id`: one more than the rule that commanded it lately.
@@ -744,6 +817,15 @@ impl Engine {
             self.wst = self.rules.iter().map(|_| WState::default()).collect();
             self.wgen = self.wgen.wrapping_sub(1);
             self.last_run.retain(|(i, _)| self.rules.iter().any(|r| r.id == *i));
+            // a waiting run of a rule that was edited or deleted stops
+            let rules = &self.rules;
+            self.jobs.retain(|j| {
+                let keep = rules.iter().any(|r| *r == j.rule);
+                if !keep {
+                    record(&j.rule.name, &j.why, false, "Huỷ phần đang chờ: kịch bản đã sửa hoặc xoá".into());
+                }
+                keep
+            });
         }
         self.caused.retain(|(_, _, t)| t.elapsed() < CAUSE_WINDOW);
 
@@ -751,6 +833,16 @@ impl Engine {
             let Some(id) = MANUAL.lock().unwrap().pop_front() else { break };
             if let Some(r) = self.rules.iter().find(|r| r.id == id).cloned() {
                 self.fire(&r, "Chạy thử", 1, true);
+            }
+        }
+        let now = Instant::now();
+        if self.jobs.iter().any(|j| j.at <= now) {
+            let (ready, wait): (Vec<Job>, Vec<Job>) = std::mem::take(&mut self.jobs).into_iter().partition(|j| j.at <= now);
+            self.jobs = wait;
+            for j in ready {
+                if let Some(j) = advance(j, &mut self.caused) {
+                    self.jobs.push(j);
+                }
             }
         }
         self.schedules();

@@ -106,9 +106,11 @@ khởi động lại panel giữa chừng không làm chạy bù hay chạy hai 
 
 **Việc làm**
 - Bước **chờ N giây / phút** (≤ 2 giờ) giữa các hành động. Kịch bản đang chờ mà được kích hoạt lại thì bắt đầu lại
-  từ đầu (để "có người → bật đèn, 5 phút sau tắt" kéo dài khi còn người). Khởi động lại thì phần đang chờ bị huỷ,
-  lịch sử ghi "huỷ do khởi động lại" ở lần chạy sau.
-- Bước **gửi Telegram** với nội dung tự viết, có thể chèn tên và trạng thái widget kích hoạt; đi qua hàng đợi
+  từ đầu (để "có người → bật đèn, 5 phút sau tắt" kéo dài khi còn người). Khởi động lại thì phần đang chờ bị huỷ
+  (lịch sử nằm trong RAM nên mất theo; log flash còn dòng `rule:` "đang chờ"). Sửa / xoá kịch bản đang chờ → huỷ phần
+  đang chờ, lịch sử ghi lý do.
+- Bước **gửi Telegram** với nội dung tự viết, có thể chèn `{sukien}` (điều đã kích hoạt, gồm tên và trạng thái
+  widget) và `{ten}` (tên kịch bản); để trống = "<tên kịch bản>: <sự kiện>"; đi qua hàng đợi
   `notify` (chưa cài Telegram thì bước này báo lỗi trong lịch sử, các bước khác vẫn chạy).
 
 **Cách kiểm tra**
