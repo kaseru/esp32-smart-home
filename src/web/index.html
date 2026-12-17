@@ -131,6 +131,9 @@ input:focus-visible,select:focus-visible{outline:2px solid var(--ring);outline-o
 input[aria-invalid=true]{border-color:var(--destructive)}
 input[type=range]{height:24px;padding:0;border:0;background:none;accent-color:var(--primary)}
 input[type=file]{height:auto;padding:6px}
+textarea{width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input);background:var(--card);color:var(--fg);
+  font:400 14px/20px inherit;font-family:inherit;resize:vertical}
+textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-color:var(--primary)}
 .grid2{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid3{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid4{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -200,6 +203,38 @@ input[type=file]{height:auto;padding:6px}
 .btn.icon{width:36px;padding:0}
 .dlg-b{padding:4px 20px 0;display:grid;gap:16px;max-height:min(62vh,560px);overflow-y:auto}
 dialog.wide{width:min(92vw,560px)}
+/* rule dialog: fixed height, the body scrolls (rows are added / removed inside) */
+dialog.rule{width:min(94vw,680px);height:min(88vh,720px)}
+dialog.rule[open]{display:flex}
+dialog.rule form{display:flex;flex-direction:column;flex:1;min-height:0}
+dialog.rule .dlg-b{flex:1;min-height:0;max-height:none;padding-bottom:8px}
+dialog.rule .df{margin-top:0}
+.r-sec{display:grid;gap:12px;padding:16px;border:1px solid var(--border);border-radius:10px}
+.r-sh{display:flex;align-items:center;gap:10px;min-width:0}
+.r-tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:6px;background:var(--primary-tint);color:var(--primary);font-weight:600;font-size:12px;flex:none}
+.r-rows{display:grid;gap:8px}.r-rows:empty{display:none}
+.r-row{display:flex;gap:8px;align-items:flex-start;padding:12px;border-radius:8px;background:var(--muted);min-width:0}
+.r-row .f{flex:1;min-width:0;display:grid;gap:8px}
+.r-line{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0}
+.r-line>select,.r-line>input{flex:1 1 160px;min-width:0}
+.r-line>.sm{flex:1 1 96px;max-width:160px}
+.r-line>.lbl-i{color:var(--muted-fg);flex:none}
+.r-line>.hint{flex:1 1 100%}
+.r-err{padding:8px 20px 0}
+.days{display:flex;gap:4px;flex-wrap:wrap}
+.days button{height:32px;min-width:40px;padding:0 8px;border-radius:6px;border:1px solid var(--input);background:var(--card);color:var(--muted-fg);font:500 13px/20px inherit;font-family:inherit;cursor:pointer}
+.days button[aria-pressed=true]{background:var(--primary-tint);border-color:var(--primary);color:var(--primary)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ru-row .k.on{background:var(--primary-tint);color:var(--primary)}
+.ru-row .t .err-t{white-space:normal}
+.ru-row .switch{min-height:32px}
+@media (max-width:640px){
+  .ru-row{flex-wrap:wrap}.ru-row .t{flex:1 1 calc(100% - 44px)}
+  .ru-row .t p{white-space:normal}
+  .ru-row .switch{margin-left:44px}.ru-row .acts{margin-left:auto}
+  .ru-note{flex-wrap:wrap}.ru-note .t{flex:1 1 calc(100% - 28px)}.ru-note .btn{margin-left:28px}
+}
+.ru-ev .t>p:first-child{font-weight:500}
 .imp-dev{display:grid;gap:6px}
 .imp-dev+.imp-dev{border-top:1px solid var(--border);padding-top:12px}
 .chk{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
@@ -352,6 +387,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   .savebar{padding:12px 16px;flex-wrap:wrap}.savebar .t{flex-basis:100%}
   .savebar .btn{flex:1}
   input,select{height:40px;font-size:16px}
+  textarea{font-size:16px}
   .btn{height:40px}
 }
 </style>
@@ -389,6 +425,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
@@ -425,6 +465,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <a href="#home" data-p="home"><svg class="i"><use href="#i-home"/></svg><span>Tổng quan</span></a>
     <a href="#cam" data-p="cam"><svg class="i"><use href="#i-video"/></svg><span>Camera</span></a>
     <a href="#widgets" data-p="widgets"><svg class="i"><use href="#i-grid"/></svg><span>Widget</span><span class="cnt num" id="nav-wg-n"></span></a>
+    <a href="#auto" data-p="auto"><svg class="i"><use href="#i-zap"/></svg><span>Tự động</span><span class="cnt num" id="nav-ru-n"></span><span class="dot bad hidden" id="nav-ru-dot" title="Có kịch bản không chạy được"></span></a>
     <a href="#notify" data-p="notify"><svg class="i"><use href="#i-bell"/></svg><span>Thông báo</span><span class="dot bad hidden" id="nav-nt-dot" title="Gửi thông báo đang lỗi"></span></a>
     <a href="#conn" data-p="conn"><svg class="i"><use href="#i-link"/></svg><span>Kết nối</span><span class="dot hidden" id="nav-conn-dot" title="Có kết nối đang lỗi"></span></a>
     <a href="#perf" data-p="perf"><svg class="i"><use href="#i-gauge"/></svg><span>Nhiệt độ</span></a>
@@ -569,6 +610,37 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <button class="btn primary" type="button" id="we-blank-add"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
       </div></div>
       <p class="card-f muted small" id="we-count"></p>
+    </section>
+  </section>
+
+  <!-- ======== Tự động ======== -->
+  <section class="page hidden" id="p-auto" aria-labelledby="h-ru">
+    <div class="page-h">
+      <div class="t"><h1 id="h-ru">Tự động</h1><p class="muted">Kịch bản chạy trên panel: theo giờ, khi widget đổi trạng thái hoặc khi mất kết nối, rồi điều khiển widget, chờ hay gửi Telegram. Thay đổi áp dụng ngay.</p></div>
+      <div class="actions"><button id="ru-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm kịch bản</button></div>
+    </div>
+    <div id="ru-clock" class="alert warn hidden" role="note"><svg class="i"><use href="#i-clock"/></svg>
+      <div class="t"><p><b>Panel chưa có giờ.</b> Giờ lấy qua Internet khi có mạng; tới lúc đó kịch bản theo lịch và điều kiện khung giờ, ngày chưa chạy.</p></div></div>
+    <div id="ru-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t">Không tải được danh sách kịch bản.</p>
+      <button class="btn" type="button" id="ru-retry">Thử lại</button></div>
+    <section class="card" aria-label="Danh sách kịch bản">
+      <div id="ru-list" class="we-list" aria-busy="true"><div class="we-row"><span class="skel">Đang tải danh sách kịch bản</span></div></div>
+      <div id="ru-blank" class="card-b hidden"><div class="blank" role="status">
+        <div class="ring"><svg class="i"><use href="#i-zap"/></svg></div>
+        <div><h3>Chưa có kịch bản</h3><p class="muted">Ví dụ: 6:30 thứ 2–6 mở cửa cuốn; cửa mở quá 5 phút thì báo Telegram; trời nóng hơn 35°C thì bật quạt.</p></div>
+        <button class="btn primary" type="button" id="ru-blank-add"><svg class="i"><use href="#i-plus"/></svg>Thêm kịch bản</button>
+      </div></div>
+      <p class="card-f muted small" id="ru-count"></p>
+    </section>
+    <div class="alert info-note ru-note"><svg class="i"><use href="#i-alert"/></svg>
+      <div class="t"><p>Kịch bản chỉ chạy khi panel đang bật và có Wi‑Fi. Việc an toàn như có nước thì tắt bơm, có khói thì bật còi nên đặt ngay trên gateway Zigbee: gateway tự chạy kể cả khi panel tắt.</p></div>
+      <a class="btn" id="ru-zgw" href="http://zgw.local" target="_blank" rel="noopener">Mở trang gateway</a></div>
+
+    <section class="card" aria-labelledby="h-ruh">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
+        <div class="t"><h2 id="h-ruh">Lịch sử</h2><p class="muted small">30 lần chạy gần nhất từ lúc khởi động</p></div></div>
+      <div id="ru-hist" aria-live="polite"></div>
+      <div class="card-b hidden" id="ru-hist-blank"><p class="muted">Chưa có lần chạy nào. Bấm <b>Chạy thử</b> ở một kịch bản để thử ngay.</p></div>
     </section>
   </section>
 
@@ -920,6 +992,32 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <div class="dlg-b" id="idlg-list"></div>
   <div class="df"><button class="btn" type="button" id="idlg-no">Huỷ</button><button class="btn primary" type="button" id="idlg-ok" disabled>Thêm widget</button></div>
 </dialog>
+<dialog id="rdlg" class="rule" aria-labelledby="rdlg-t">
+  <form id="rform" novalidate>
+    <div class="dh"><h2 id="rdlg-t">Thêm kịch bản</h2></div>
+    <div class="dlg-b">
+      <div class="field"><label for="r-name">Tên kịch bản</label><input id="r-name" maxlength="40" placeholder="Mở cửa buổi sáng"></div>
+      <section class="r-sec" aria-labelledby="r-when-l">
+        <div class="r-sh"><span class="r-tag" id="r-when-l">Khi</span><p class="muted small">Điều làm kịch bản chạy</p></div>
+        <div class="field"><label for="r-wt" class="sr">Loại kích hoạt</label><select id="r-wt">
+          <option value="time">Đến giờ</option><option value="w">Widget đổi trạng thái</option><option value="link">Mất hoặc có lại kết nối</option></select></div>
+        <div id="r-when"></div>
+      </section>
+      <section class="r-sec" aria-labelledby="r-if-l">
+        <div class="r-sh"><span class="r-tag" id="r-if-l">Nếu</span><p class="muted small">Không bắt buộc, tối đa 3, phải đúng hết mới chạy</p></div>
+        <div id="r-conds" class="r-rows"></div>
+        <div><button class="btn" type="button" id="r-cond-add"><svg class="i"><use href="#i-plus"/></svg>Thêm điều kiện</button></div>
+      </section>
+      <section class="r-sec" aria-labelledby="r-do-l">
+        <div class="r-sh"><span class="r-tag" id="r-do-l">Thì</span><p class="muted small">Làm lần lượt, tối đa 4 bước</p></div>
+        <div id="r-steps" class="r-rows"></div>
+        <div><button class="btn" type="button" id="r-step-add"><svg class="i"><use href="#i-plus"/></svg>Thêm bước</button></div>
+      </section>
+    </div>
+    <p class="small err-t r-err hidden" id="r-err" role="alert"></p>
+    <div class="df"><button class="btn" type="button" id="rdlg-no">Huỷ</button><button class="btn primary" type="submit" id="rdlg-ok">Lưu kịch bản</button></div>
+  </form>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -991,12 +1089,12 @@ async function startApp() {
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadWidgets(); page = null; route();
+  poll(); loadWidgets(); loadRules(true); page = null; route();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
 }
 
 // ---------- pages (#home, #cam…): each loads its slow data (snapshots, diagnostics) only when opened
-const PAGES = ['home', 'cam', 'widgets', 'notify', 'conn', 'perf', 'sys'];
+const PAGES = ['home', 'cam', 'widgets', 'auto', 'notify', 'conn', 'perf', 'sys'];
 let page = null, screenAt = 0;
 function route() {
   const p = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
@@ -1009,6 +1107,7 @@ function route() {
   if (p === 'home' && Date.now() - screenAt > 30000) loadScreen();
   if (p === 'cam' && !cams.length) loadCameras();
   if (p === 'perf') { drawChart(); loadDiag(); }
+  if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && !$('rdlg').open && loadRules(true), 5000); }
   if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
   if (p === 'conn') { loadZgwSys(); diagTimer = setInterval(() => !document.hidden && loadZgwSys(), 5000); }
   if (p === 'sys') { loadDiag(); diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
@@ -1218,6 +1317,7 @@ function renderEditor() {
   }));
   if (cfg) summaries();
   if (nt) ntWidgets();
+  if (rLoaded) renderRules(); // names of the widgets the rules use
 }
 function move(i, d) { const a = wl.slice(); [a[i], a[i + d]] = [a[i + d], a[i]]; return a; }
 async function saveWidgets(list, okMsg) {
@@ -1234,7 +1334,9 @@ async function saveWidgets(list, okMsg) {
   }
 }
 async function delWidget(i) {
-  if (!(await confirmDlg(`Xoá widget "${wl[i].name}"?`, 'Widget biến mất khỏi màn hình thiết bị và trang này. Thiết bị Tuya không bị ảnh hưởng.', 'Xoá widget'))) return;
+  const used = rl.filter((r) => ruWidgets(r).includes(wl[i].id)).map((r) => r.name);
+  const more = used.length ? ` Kịch bản dùng widget này sẽ báo lỗi và không chạy: ${used.join(', ')}.` : '';
+  if (!(await confirmDlg(`Xoá widget "${wl[i].name}"?`, 'Widget biến mất khỏi màn hình thiết bị và trang này. Thiết bị Tuya không bị ảnh hưởng.' + more, 'Xoá widget'))) return;
   saveWidgets(wl.filter((_, k) => k !== i), 'Đã xoá widget');
 }
 let wEdit = -1;
@@ -1396,6 +1498,334 @@ $('idlg-ok').onclick = async () => {
   const b = $('idlg-ok'); b.disabled = true; b.textContent = 'Đang lưu…';
   if (await saveWidgets(wl.concat(add), `Đã thêm ${add.length} widget`)) $('idlg').close();
   b.disabled = false; b.textContent = `Thêm ${add.length} widget`;
+};
+
+// ---------- automation rules (#auto): GET|POST /api/rules, every change is saved right away
+let rl = [], rProblems = [], rLoaded = false;
+const MAXR = 24, DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const LINKN = { tuya: 'Tuya', zgw: 'Gateway Zigbee', nvr: 'Đầu thu camera' };
+const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+const toMin = (v) => { const [h, m] = (v || '').split(':').map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : -1; };
+const hm2 = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function daysText(d) {
+  d &= 127;
+  return d === 127 ? 'hằng ngày' : d === 31 ? 'T2–T6' : d === 96 ? 'T7, CN' : DAYS.filter((_, i) => d & (1 << i)).join(', ');
+}
+function durText(s) {
+  return s % 3600 === 0 ? `${s / 3600} giờ` : s % 60 === 0 ? `${s / 60} phút` : s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${s % 60} giây`;
+}
+const wById = (id) => wl.find((w) => w.id === id);
+const wName = (id) => (wById(id) || {}).name || 'widget đã xoá';
+function wUnit(w) { return w && (w.unit || ({ temperature: '°C', humidity: '%', battery: '%', power: 'W', voltage: 'V', current: 'A', energy: 'kWh' })[w.field] || ''); }
+// what "is" means for a widget: [value, label]
+function isOpts(w, trigger) {
+  if (!w) return [];
+  if (w.kind === 'sensor') return [['above', 'Lên trên'], ['below', 'Xuống dưới']];
+  const [on, off] = w.kind === 'contact' ? [w.on_text || 'Bật', w.off_text || 'Tắt'] : w.kind === 'shutter' ? ['Mở', 'Đóng'] : ['Bật', 'Tắt'];
+  const o = [['on', on], ['off', off]];
+  if (trigger) o.push(['any', 'Đổi bất kỳ']);
+  return o;
+}
+const isLabel = (w, is) => ((isOpts(w, true).find((o) => o[0] === is) || [])[1] || is);
+function actOpts(w) {
+  if (!w) return [];
+  return w.kind === 'shutter' ? [['open', 'Mở'], ['stop', 'Dừng'], ['close', 'Đóng']] : [['on', 'Bật'], ['off', 'Tắt'], ['toggle', 'Đảo bật/tắt']];
+}
+function whenText(t) {
+  if (t.t === 'time') return `${hm(t.at)} ${daysText(t.days)}`;
+  if (t.t === 'link') return `${LINKN[t.src] || t.src} ${t.is === 'down' ? 'mất kết nối' : 'có lại kết nối'}`;
+  const w = wById(t.w);
+  const what = w && w.kind === 'sensor' ? `${t.is === 'above' ? '>' : '<'} ${String(t.v || 0).replace('.', ',')}${wUnit(w)}` : t.is === 'any' ? 'đổi trạng thái' : isLabel(w, t.is);
+  const sep = w && w.kind === 'sensor' ? ' ' : t.is === 'any' ? ' ' : ': ';
+  return `${wName(t.w)}${sep}${what}${t.for ? `, giữ đủ ${durText(t.for)}` : ''}`;
+}
+function stepText(st) {
+  if (st.t === 'wait') return `chờ ${durText(st.s)}`;
+  if (st.t === 'tg') return 'gửi Telegram';
+  const w = wById(st.w), o = actOpts(w).find((x) => x[0] === st.a);
+  return w ? `${o ? o[1].toLowerCase() : st.a} ${w.name}` : 'lệnh cho widget đã xoá';
+}
+const ruWidgets = (r) => [r.when.w, ...(r.if || []).map((c) => c.w), ...(r.do || []).map((s) => s.w)].filter(Boolean);
+async function loadRules(quiet) {
+  let j;
+  try { const r = await api('/api/rules'); if (!r.ok) throw new Error(await r.text()); j = await r.json(); }
+  catch (e) { if (e.message !== 'login' && !quiet) show('ru-err', !rLoaded); return; }
+  show('ru-err', false);
+  rLoaded = true; rl = j.rules || []; rProblems = j.problems || [];
+  renderRules(); renderHist(j.history || []);
+  show('ru-clock', j.now === null);
+}
+$('ru-retry').onclick = () => loadRules();
+function renderRules() {
+  const box = $('ru-list');
+  box.removeAttribute('aria-busy');
+  show('ru-blank', !rl.length); show('ru-list', !!rl.length);
+  $('ru-add').disabled = rl.length >= MAXR;
+  $('nav-ru-n').textContent = rl.length || '';
+  const bad = rProblems.some((p, i) => p && rl[i] && rl[i].on);
+  show('nav-ru-dot', bad);
+  $('ru-count').textContent = rl.length ? `${rl.length} / ${MAXR} kịch bản. Bấm nút chạy để thử ngay, bỏ qua điều kiện.` : '';
+  $('ru-zgw').href = 'http://' + ((cfg && cfg.zgw_host) || 'zgw.local');
+  show('ru-zgw', !!(cfg && cfg.zgw_key));
+  box.replaceChildren(...rl.map((r, i) => {
+    const row = el('div', 'we-row ru-row'), t = el('div', 't'), acts = el('div', 'acts'), k = el('span', 'k' + (r.on ? ' on' : ''));
+    k.append(icon(r.when.t === 'time' ? 'i-clock' : r.when.t === 'link' ? 'i-link' : 'i-zap'));
+    const desc = `Khi ${whenText(r.when)}${(r.if || []).length ? ` · ${r.if.length} điều kiện` : ''} · ${(r.do || []).map(stepText).join(', ')}`;
+    const d = el('p', 'muted small', desc); d.title = desc;
+    t.append(el('p', 'lbl', r.name), d);
+    if (rProblems[i]) t.append(el('p', 'small err-t', rProblems[i]));
+    const sw = el('button', 'switch'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', !!r.on);
+    sw.setAttribute('aria-label', `Bật kịch bản ${r.name}`); sw.title = r.on ? 'Đang bật' : 'Đang tắt'; sw.append(el('span', 'tr'));
+    sw.onclick = () => saveRules(rl.map((x, j) => (j === i ? { ...x, on: !x.on } : x)), r.on ? `Đã tắt ${r.name}` : `Đã bật ${r.name}`);
+    const ib = (ic, label, fn) => { const b = el('button', 'btn ghost icon'); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.append(icon(ic)); b.onclick = fn; return b; };
+    acts.append(ib('i-play', `Chạy thử ${r.name}`, () => runRule(r)), ib('i-edit', `Sửa ${r.name}`, () => editRule(i)), ib('i-trash', `Xoá ${r.name}`, () => delRule(i)));
+    row.append(k, t, sw, acts);
+    return row;
+  }));
+}
+function renderHist(h) {
+  show('ru-hist-blank', !h.length);
+  $('ru-hist').replaceChildren(...h.map((e) => {
+    const r = el('div', 'nt-ev ru-ev'), t = el('div', 't');
+    const when = e.local ? new Date((e.local - 7 * 3600) * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit' }) : fmtAgo(e.ago);
+    const skip = /^(Bỏ qua|Dừng|Huỷ)/.test(e.text), wait = /^Đang chờ/.test(e.text);
+    t.append(el('p', '', e.name), el('p', 'muted small', e.why), el('p', 'small ' + (e.ok || skip ? 'muted' : 'err-t'), e.text), el('p', 'muted small num', when));
+    r.append(t, badge(wait ? 'Đang chờ' : skip ? 'Bỏ qua' : e.ok ? 'Đã chạy' : 'Lỗi', wait ? 'info' : skip ? 'warn' : e.ok ? 'ok' : 'bad'));
+    return r;
+  }));
+}
+async function saveRules(list, okMsg) {
+  const btns = [...document.querySelectorAll('#ru-list button, #ru-add')];
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    const r = await postJSON('/api/rules', list);
+    if (!r.ok) throw new Error(await r.text());
+    const j = await r.json(); rl = j.rules || []; rProblems = j.problems || [];
+    toast(okMsg); renderRules(); renderHist(j.history || []);
+    return true;
+  } catch (e) {
+    if (e.message !== 'login') toast(e.message || 'Không lưu được kịch bản, thử lại.', true);
+    renderRules(); return e.message;
+  }
+}
+async function runRule(r) {
+  try {
+    const x = await postJSON('/api/rules/run', { id: r.id }), t = await x.text();
+    x.ok ? toast(`Đang chạy ${r.name}`) : toast(t, true);
+    setTimeout(() => loadRules(true), 700);
+  } catch (e) { if (e.message !== 'login') toast('Không gửi được lệnh chạy, thử lại.', true); }
+}
+async function delRule(i) {
+  if (!(await confirmDlg(`Xoá kịch bản "${rl[i].name}"?`, 'Kịch bản dừng ngay, kể cả phần đang chờ. Widget và thiết bị không bị ảnh hưởng.', 'Xoá kịch bản'))) return;
+  saveRules(rl.filter((_, k) => k !== i), 'Đã xoá kịch bản');
+}
+
+// ---- rule dialog: built from small rows, read back into the JSON the device takes
+function sel(opts, val, label) {
+  const s = el('select'); if (label) s.setAttribute('aria-label', label);
+  s.append(...opts.map(([v, l]) => { const o = el('option', '', l); o.value = v; return o; }));
+  if (val !== undefined && opts.some((o) => o[0] === val)) s.value = val;
+  return s;
+}
+function inp(type, val, label, cls) {
+  const i = el('input', cls || ''); i.type = type; if (label) i.setAttribute('aria-label', label);
+  if (val !== undefined) i.value = val; if (type === 'number') i.inputMode = 'decimal';
+  return i;
+}
+const ctlW = () => wl.filter((w) => w.kind === 'switch' || w.kind === 'shutter');
+const wOpts = (list) => list.map((w) => [w.id, `${w.name} (${KIND[w.kind].toLowerCase()})`]);
+function dayPicker(mask) {
+  const d = el('div', 'days'); d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Ngày trong tuần');
+  DAYS.forEach((n, i) => {
+    const b = el('button', '', n); b.type = 'button'; b.dataset.bit = 1 << i; b.setAttribute('aria-pressed', !!(mask & (1 << i)));
+    b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+    d.append(b);
+  });
+  return d;
+}
+const readDays = (d) => [...d.children].reduce((m, b) => m | (b.getAttribute('aria-pressed') === 'true' ? +b.dataset.bit : 0), 0);
+// a duration as number + unit (giây / phút / giờ)
+function durPicker(sec, label) {
+  const u = sec && sec % 3600 === 0 ? 3600 : sec && sec % 60 === 0 ? 60 : sec ? 1 : 60;
+  const n = inp('number', sec ? sec / u : '', label, 'sm'); n.min = 0; n.placeholder = '0';
+  const us = sel([['1', 'giây'], ['60', 'phút'], ['3600', 'giờ']], String(u), 'Đơn vị');
+  us.classList.add('sm');
+  return { n, us, read: () => Math.round((+n.value || 0) * +us.value) };
+}
+// widget + "is" (+ threshold for sensors); used by the trigger and the conditions
+function widgetIs(box, val, trigger) {
+  const ws = sel(wOpts(wl), val.w, 'Widget'), isSel = el('select'), v = inp('number', val.v !== undefined ? val.v : '', 'Ngưỡng', 'sm'), unit = el('span', 'lbl-i');
+  isSel.setAttribute('aria-label', 'Trạng thái'); v.step = 'any'; v.placeholder = 'Ngưỡng';
+  let hold = null;
+  const line2 = el('div', 'r-line'), line3 = el('div', 'r-line');
+  if (trigger) {
+    hold = durPicker(val.for || 0, 'Giữ đủ'); line3.append(el('span', 'lbl-i', 'Giữ đủ'), hold.n, hold.us);
+    line3.append(el('p', 'hint', 'Để 0 thì chạy ngay khi đổi. Đặt thời gian thì chỉ chạy khi trạng thái giữ nguyên đủ lâu, ví dụ cửa mở quá 5 phút.'));
+  }
+  const fill = (keep) => {
+    const w = wById(ws.value), o = isOpts(w, trigger);
+    const cur = keep !== undefined ? keep : isSel.value;
+    isSel.replaceChildren(...o.map(([x, l]) => { const e = el('option', '', l); e.value = x; return e; }));
+    if (o.some((x) => x[0] === cur)) isSel.value = cur;
+    const sensor = w && w.kind === 'sensor';
+    v.classList.toggle('hidden', !sensor); unit.textContent = sensor ? wUnit(w) : ''; show2(unit, sensor && !!wUnit(w));
+    if (hold) show2(line3, isSel.value !== 'any');
+  };
+  const show2 = (e, on) => e.classList.toggle('hidden', !on);
+  ws.onchange = () => fill(); isSel.onchange = () => fill();
+  line2.append(isSel, v, unit);
+  box.append(ws, line2); if (trigger) box.append(line3);
+  fill(val.is);
+  return () => {
+    const w = wById(ws.value), o = { w: ws.value, is: isSel.value };
+    if (w && w.kind === 'sensor') o.v = +String(v.value).replace(',', '.');
+    if (trigger && o.is !== 'any') { const f = hold.read(); if (f) o.for = f; }
+    return o;
+  };
+}
+let rWhenRead = null, rEdit = -1;
+function buildWhen(t) {
+  const box = $('r-when'); box.replaceChildren(); box.className = 'r-row'; const f = el('div', 'f'); box.append(f);
+  if (t.t === 'time') {
+    const at = inp('time', hm2(t.at || 0), 'Giờ', 'sm'), days = dayPicker(t.days === undefined ? 127 : t.days);
+    const l = el('div', 'r-line'); l.append(el('span', 'lbl-i', 'Lúc'), at); f.append(l, days);
+    rWhenRead = () => ({ t: 'time', at: toMin(at.value), days: readDays(days) });
+  } else if (t.t === 'link') {
+    const src = sel([['tuya', 'Tuya'], ['zgw', 'Gateway Zigbee'], ['nvr', 'Đầu thu camera']], t.src, 'Kết nối');
+    const is = sel([['down', 'Mất kết nối hơn 2 phút'], ['up', 'Có lại kết nối']], t.is, 'Sự kiện');
+    const l = el('div', 'r-line'); l.append(src, is); f.append(l);
+    rWhenRead = () => ({ t: 'link', src: src.value, is: is.value });
+  } else {
+    if (!wl.length) { f.append(el('p', 'muted', 'Chưa có widget nào. Thêm widget ở trang Widget trước.')); rWhenRead = () => ({ t: 'w', w: '', is: 'on' }); return; }
+    const read = widgetIs(f, t, true);
+    rWhenRead = () => ({ t: 'w', ...read() });
+  }
+}
+$('r-wt').onchange = () => buildWhen({ t: $('r-wt').value });
+function rowShell(list, removeLabel, onRemove) {
+  const r = el('div', 'r-row'), f = el('div', 'f'), x = el('button', 'btn ghost icon');
+  x.type = 'button'; x.setAttribute('aria-label', removeLabel); x.title = removeLabel; x.append(icon('i-x'));
+  x.onclick = () => { r.remove(); onRemove(); };
+  r.append(f, x); list.append(r);
+  return f;
+}
+function addCond(c) {
+  const f = rowShell($('r-conds'), 'Bỏ điều kiện', syncAdd);
+  const type = sel([['time', 'Trong khung giờ'], ['days', 'Vào ngày'], ['w', 'Widget đang']], c.t, 'Loại điều kiện');
+  const body = el('div', 'f'); f.append(type, body);
+  let read;
+  const build = (v) => {
+    body.replaceChildren();
+    if (type.value === 'time') {
+      const a = inp('time', hm2(v.from !== undefined ? v.from : 1320), 'Từ', 'sm'), b = inp('time', hm2(v.to !== undefined ? v.to : 300), 'Đến', 'sm');
+      const l = el('div', 'r-line'); l.append(el('span', 'lbl-i', 'Từ'), a, el('span', 'lbl-i', 'đến'), b); body.append(l, el('p', 'hint', 'Khung qua nửa đêm được, ví dụ 22:00 đến 05:00.'));
+      read = () => ({ t: 'time', from: toMin(a.value), to: toMin(b.value) });
+    } else if (type.value === 'days') {
+      const d = dayPicker(v.days === undefined ? 31 : v.days); body.append(d);
+      read = () => ({ t: 'days', days: readDays(d) });
+    } else {
+      const r2 = widgetIs(body, v, false);
+      read = () => ({ t: 'w', ...r2() });
+    }
+  };
+  type.onchange = () => build({});
+  build(c);
+  f.closest('.r-row').read = () => read();
+  syncAdd();
+}
+function addStep(st) {
+  const f = rowShell($('r-steps'), 'Bỏ bước', syncAdd);
+  const type = sel([['w', 'Điều khiển widget'], ['wait', 'Chờ'], ['tg', 'Gửi Telegram']], st.t, 'Loại bước');
+  const body = el('div', 'f'); f.append(type, body);
+  let read;
+  const build = (v) => {
+    body.replaceChildren();
+    if (type.value === 'w') {
+      const cw = ctlW();
+      if (!cw.length) { body.append(el('p', 'muted', 'Chưa có công tắc hay rèm nào để điều khiển.')); read = () => ({ t: 'w', w: '', a: '' }); return; }
+      const ws = sel(wOpts(cw), v.w, 'Widget'), a = el('select'); a.setAttribute('aria-label', 'Lệnh');
+      const fill = () => { const o = actOpts(wById(ws.value)), cur = a.value || v.a; a.replaceChildren(...o.map(([x, l]) => { const e = el('option', '', l); e.value = x; return e; })); if (o.some((x) => x[0] === cur)) a.value = cur; };
+      ws.onchange = fill; fill();
+      const l = el('div', 'r-line'); l.append(ws, a); body.append(l);
+      read = () => ({ t: 'w', w: ws.value, a: a.value });
+    } else if (type.value === 'wait') {
+      const d = durPicker(v.s || 300, 'Thời gian chờ');
+      const l = el('div', 'r-line'); l.append(d.n, d.us); body.append(l, el('p', 'hint', 'Từ 1 giây đến 2 giờ. Kịch bản chạy lại khi đang chờ thì làm lại từ bước đầu.'));
+      read = () => ({ t: 'wait', s: d.read() });
+    } else {
+      const ta = el('textarea'); ta.rows = 2; ta.maxLength = 300; ta.value = v.text || ''; ta.setAttribute('aria-label', 'Nội dung tin');
+      ta.placeholder = 'Để trống: tên kịch bản + điều đã kích hoạt';
+      body.append(ta, el('p', 'hint', 'Chèn {sukien} = điều đã kích hoạt, {ten} = tên kịch bản. Bot và người nhận cài ở trang Thông báo.'));
+      read = () => ({ t: 'tg', text: ta.value.trim() });
+    }
+  };
+  type.onchange = () => build({});
+  build(st);
+  f.closest('.r-row').read = () => read();
+  syncAdd();
+}
+function syncAdd() {
+  $('r-cond-add').disabled = $('r-conds').children.length >= 3;
+  $('r-step-add').disabled = $('r-steps').children.length >= 4;
+}
+$('r-cond-add').onclick = () => addCond({ t: 'time' });
+$('r-step-add').onclick = () => addStep({ t: 'w' });
+let rSnap = '';
+function readRule() {
+  const r = { name: $('r-name').value.trim(), on: rEdit >= 0 ? rl[rEdit].on : true, when: rWhenRead(),
+    if: [...$('r-conds').children].map((x) => x.read()), do: [...$('r-steps').children].map((x) => x.read()) };
+  if (rEdit >= 0) r.id = rl[rEdit].id;
+  if (!r.if.length) delete r.if;
+  return r;
+}
+function ruleBad(r) {
+  const w = r.when;
+  if (!r.name) return ['Nhập tên kịch bản.', 'r-name'];
+  if (w.t === 'time' && (w.at < 0 || !w.days)) return [w.at < 0 ? 'Nhập giờ chạy.' : 'Chọn ít nhất một ngày.'];
+  if (w.t === 'w' && !w.w) return ['Chọn widget kích hoạt.'];
+  if (w.t === 'w' && 'v' in w && !Number.isFinite(w.v)) return ['Nhập ngưỡng là một số.'];
+  for (const c of r.if || []) {
+    if (c.t === 'time' && (c.from < 0 || c.to < 0 || c.from === c.to)) return ['Khung giờ cần giờ bắt đầu khác giờ kết thúc.'];
+    if (c.t === 'days' && !c.days) return ['Điều kiện ngày: chọn ít nhất một ngày.'];
+    if (c.t === 'w' && 'v' in c && !Number.isFinite(c.v)) return ['Điều kiện widget: nhập ngưỡng là một số.'];
+  }
+  if (!r.do.length) return ['Thêm ít nhất một bước ở phần Thì.'];
+  if (r.do.some((s) => s.t === 'w' && !s.w)) return ['Chọn widget cho bước điều khiển.'];
+  if (r.do.some((s) => s.t === 'wait' && (s.s < 1 || s.s > 7200))) return ['Bước chờ từ 1 giây đến 2 giờ.'];
+  if (r.do.every((s) => s.t === 'wait')) return ['Thêm một bước điều khiển widget hoặc gửi Telegram.'];
+  return null;
+}
+function editRule(i) {
+  rEdit = i;
+  const r = i >= 0 ? rl[i] : { name: '', when: { t: 'time', at: 390, days: 31 }, do: [{ t: 'w' }] };
+  $('rdlg-t').textContent = i >= 0 ? 'Sửa kịch bản' : 'Thêm kịch bản';
+  $('r-name').value = r.name; $('r-name').removeAttribute('aria-invalid');
+  $('r-wt').value = r.when.t; buildWhen(r.when);
+  $('r-conds').replaceChildren(); (r.if || []).forEach(addCond);
+  $('r-steps').replaceChildren(); (r.do || []).forEach(addStep);
+  syncAdd(); show('r-err', false);
+  $('rdlg').showModal(); $('rdlg').querySelector('.dlg-b').scrollTop = 0; $('r-name').focus();
+  rSnap = JSON.stringify(readRule());
+}
+$('ru-add').onclick = () => editRule(-1);
+$('ru-blank-add').onclick = () => editRule(-1);
+async function closeRule() {
+  if (JSON.stringify(readRule()) !== rSnap && !(await confirmDlg('Bỏ các thay đổi?', 'Kịch bản chưa được lưu.', 'Bỏ thay đổi'))) return;
+  $('rdlg').close();
+}
+$('rdlg-no').onclick = closeRule;
+$('rdlg').addEventListener('cancel', (e) => { e.preventDefault(); closeRule(); });
+$('rform').onsubmit = async (e) => {
+  e.preventDefault();
+  const r = readRule(), bad = ruleBad(r);
+  $('r-name').setAttribute('aria-invalid', !!(bad && bad[1] === 'r-name'));
+  $('r-err').textContent = bad ? bad[0] : ''; show('r-err', !!bad);
+  if (bad) { if (bad[1]) $(bad[1]).focus(); return; }
+  const list = rl.slice(); rEdit >= 0 ? (list[rEdit] = r) : list.push(r);
+  const ok = $('rdlg-ok'); ok.disabled = true; ok.textContent = 'Đang lưu…';
+  const res = await saveRules(list, rEdit >= 0 ? 'Đã lưu kịch bản' : 'Đã thêm kịch bản');
+  ok.disabled = false; ok.textContent = 'Lưu kịch bản';
+  if (res === true) $('rdlg').close(); else if (typeof res === 'string') { $('r-err').textContent = res; show('r-err', true); }
 };
 
 // ---------- Telegram notifications (#notify): settings saved with their own button, applied live

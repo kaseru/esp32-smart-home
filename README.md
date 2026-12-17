@@ -31,7 +31,9 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   tới `api.telegram.org` bằng bộ chứng chỉ của ESP-IDF trên tác vụ `notify` (stack 16 KB ở PSRAM), bộ đệm mbedTLS ở
   PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). API: `GET|POST /api/notify` (cài đặt, token trả về `***`, kèm 30 sự kiện
   gần nhất), `POST /api/notify/test`, `POST /api/notify/find`; `/api/status` có `notify_err`.
-- **Tự động** (kịch bản "khi … thì …", lưu NVS `app`/`rules`, áp dụng ngay, tối đa 24 kịch bản / 3900 byte JSON): chạy
+- **Tự động** (trang Tự động trên web: danh sách kịch bản có công tắc bật/tắt, chạy thử, sửa, xoá, lý do kịch bản
+  không chạy được, lịch sử; hộp sửa gồm 3 phần Khi / Nếu / Thì; xoá widget đang được kịch bản dùng thì hỏi lại, kịch
+  bản đó báo lỗi và không chạy. Kịch bản "khi … thì …", lưu NVS `app`/`rules`, áp dụng ngay, tối đa 24 kịch bản / 3900 byte JSON): chạy
   trên tác vụ `rules` (stack 8 KB ở PSRAM, xét 5 lần/giây). Kích hoạt **theo lịch**: giờ:phút (giờ Việt Nam từ SNTP) +
   ngày trong tuần. Chưa có giờ thì không chạy; lịch lỡ (mất điện, khởi động lại đúng phút hẹn) bỏ qua, không chạy bù hay
   chạy hai lần. Kích hoạt **theo widget**: công tắc / cảm biến bật-tắt / rèm chuyển sang bật (mở) hoặc tắt (đóng), đổi
