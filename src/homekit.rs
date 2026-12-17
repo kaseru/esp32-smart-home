@@ -203,8 +203,10 @@ fn wanted() -> BTreeMap<u32, (String, i32, String)> {
         .collect()
 }
 
-/// Tuya shutters only tell the last command: open = 100, close = 0, stop = where it was.
-static TUYA_POS: Mutex<BTreeMap<u32, u8>> = Mutex::new(BTreeMap::new());
+/// Covers whose position is not known: Tuya shutters only tell the last command (open = 100,
+/// close = 0, stop = where it was); Zigbee covers that never reported a position (TS130F before
+/// its first full run) show the last position asked from Apple Home. Default: closed.
+static GUESS_POS: Mutex<BTreeMap<u32, u8>> = Mutex::new(BTreeMap::new());
 
 /// Push the state of one widget to its accessory.
 fn push(aid: u32, w: &Widget, t: i32) {
@@ -237,12 +239,17 @@ fn push(aid: u32, w: &Widget, t: i32) {
                 };
                 let state = if target > p { 1 } else if target < p { 0 } else { 2 };
                 unsafe { hk_set_cover(aid, p as i32, target as i32, state) };
+            } else if crate::zgw::thing(&w.thing).is_some() {
+                // the cover is there but has no position yet: still controllable (open / close)
+                online = up;
+                let p = GUESS_POS.lock().unwrap().get(&aid).copied().unwrap_or(0) as i32;
+                unsafe { hk_set_cover(aid, p, p, 2) };
             }
         }
         HK_COVER => {
             if let Some(v) = widgets::raw(w) {
                 online = up;
-                let mut pos = TUYA_POS.lock().unwrap();
+                let mut pos = GUESS_POS.lock().unwrap();
                 let p = match v.as_str() {
                     Some(s) if s == w.open => 100,
                     Some(s) if s == w.close => 0,
@@ -316,8 +323,9 @@ unsafe extern "C" fn on_write(aid: u32, value: i32) -> i32 {
             if w.kind == Kind::Shutter && w.is_zgw() {
                 MOVING.lock().unwrap().insert(aid, (value.clamp(0, 100) as u8, Instant::now()));
             }
-            if w.kind == Kind::Shutter && !w.is_zgw() {
-                TUYA_POS.lock().unwrap().insert(aid, if value > 0 { 100 } else { 0 });
+            if w.kind == Kind::Shutter {
+                let p = if w.is_zgw() { value.clamp(0, 100) as u8 } else if value > 0 { 100 } else { 0 };
+                GUESS_POS.lock().unwrap().insert(aid, p);
             }
             0
         }
