@@ -51,8 +51,65 @@ impl M {
     }
 }
 
+/// What the screen shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    /// Video with the buttons over it.
+    Video,
+    /// Status text + button bar.
+    Info,
+    /// Widget board (camera hidden) + button bar.
+    Board,
+}
+
+impl View {
+    pub fn parse(s: &str) -> Option<View> {
+        match s {
+            "video" => Some(View::Video),
+            "info" => Some(View::Info),
+            "board" => Some(View::Board),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Video => "video",
+            View::Info => "info",
+            View::Board => "board",
+        }
+    }
+}
+
+std::thread_local! {
+    /// Set while this thread draws / taps a preview: screen size and view to use instead of
+    /// the real ones (the web server thread; the real screen is never touched then).
+    static SIM: std::cell::Cell<Option<(i32, i32, View)>> = const { std::cell::Cell::new(None) };
+}
+
+fn with_sim<R>(w: i32, h: i32, v: View, f: impl FnOnce() -> R) -> R {
+    SIM.with(|s| s.set(Some((w, h, v))));
+    let r = f();
+    SIM.with(|s| s.set(None));
+    r
+}
+
+/// What the screen shows right now (or the simulated view).
+fn view() -> View {
+    if let Some((_, _, v)) = SIM.with(|s| s.get()) {
+        return v;
+    }
+    if video_on() {
+        View::Video
+    } else if board_mode() {
+        View::Board
+    } else {
+        View::Info
+    }
+}
+
 fn m() -> M {
-    let (w, h) = (crate::board::w(), crate::board::h());
+    let (w, h) = SIM.with(|s| s.get()).map(|(w, h, _)| (w, h)).unwrap_or((crate::board::w(), crate::board::h()));
     let big = w >= 480;
     M { w, h, view_h: h * 3 / 4, big, f: if big { &FONT_22 } else { &FONT_16 }, fl: if big { &FONT_30 } else { &FONT_22 } }
 }
@@ -485,35 +542,40 @@ pub fn draw_bar(down: &[bool; BTN_COUNT]) {
     if crate::touch::calibrating() {
         return;
     }
+    let k = m();
+    lcd::with(|s| {
+        paint_bar(&mut s.canvas(), down);
+        s.flush(0, k.view_h, k.w, k.h - k.view_h);
+    });
+}
+
+/// The button bar under the status screens.
+fn paint_bar(c: &mut Canvas, down: &[bool; BTN_COUNT]) {
     let list = widgets::get();
     let pages = pages(&list);
     let p = page_index(pages.len());
     let k = m();
-    lcd::with(|s| {
-        let mut c = s.canvas();
-        c.fill(0, k.view_h, k.w, k.h - k.view_h, BG);
-        match pages.get(p) {
-            None => c.text_center(k.f, k.w / 2, k.view_h + k.s(20), "Thêm widget trên trang web", MUTED),
-            Some(Page::Shutter(_)) => {
-                draw_button(&mut c, 0, "Mở", GREEN, down[0]);
-                draw_button(&mut c, 1, "Dừng", AMBER, down[1]);
-                draw_button(&mut c, 2, "Đóng", RED, down[2]);
-            }
-            Some(Page::Switches(v)) => {
-                for (slot, &i) in v.iter().enumerate() {
-                    draw_switch(&mut c, slot, &list[i], down[slot]);
-                }
+    c.fill(0, k.view_h, k.w, k.h - k.view_h, BG);
+    match pages.get(p) {
+        None => c.text_center(k.f, k.w / 2, k.view_h + k.s(20), "Thêm widget trên trang web", MUTED),
+        Some(Page::Shutter(_)) => {
+            draw_button(c, 0, "Mở", GREEN, down[0]);
+            draw_button(c, 1, "Dừng", AMBER, down[1]);
+            draw_button(c, 2, "Đóng", RED, down[2]);
+        }
+        Some(Page::Switches(v)) => {
+            for (slot, &i) in v.iter().enumerate() {
+                draw_switch(c, slot, &list[i], down[slot]);
             }
         }
-        // page dots under the buttons
-        if pages.len() > 1 {
-            let x0 = k.w / 2 - (pages.len() as i32 * 8 - 4) / 2;
-            for n in 0..pages.len() {
-                c.fill(x0 + n as i32 * 8, k.h - 4, 4, 3, if n == p { WHITE } else { PANEL });
-            }
+    }
+    // page dots under the buttons
+    if pages.len() > 1 {
+        let x0 = k.w / 2 - (pages.len() as i32 * 8 - 4) / 2;
+        for n in 0..pages.len() {
+            c.fill(x0 + n as i32 * 8, k.h - 4, 4, 3, if n == p { WHITE } else { PANEL });
         }
-        s.flush(0, k.view_h, k.w, k.h - k.view_h);
-    });
+    }
 }
 
 /// Split `m` at the last space that keeps the first line within `max` px.
@@ -586,35 +648,42 @@ fn draw_board(c: &mut Canvas) {
     }
 }
 
-/// Top area (0..view_h) when there is no video: widget board when the camera is hidden,
-/// otherwise status text.
 /// The status screen shows the widget board (camera hidden, nothing else to say).
 fn board_mode() -> bool {
     let cfg = config::get();
     cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && web::ota_progress() < 0
 }
 
+/// Top area (0..view_h) when there is no video: widget board when the camera is hidden,
+/// otherwise status text.
 pub fn draw_info() {
     if crate::touch::calibrating() {
         return;
     }
     let k = m();
-    if board_mode() {
-        return lcd::with(|s| {
-            let mut c = s.canvas();
+    let board = board_mode();
+    lcd::with(|s| {
+        let mut c = s.canvas();
+        if board {
             draw_board(&mut c);
-            overlay(&mut c, false);
-            s.flush(0, 0, k.w, k.view_h);
-        });
-    }
+        } else {
+            paint_info(&mut c);
+        }
+        overlay(&mut c, false);
+        s.flush(0, 0, k.w, k.view_h);
+    });
+}
+
+/// Status text (Wi-Fi, camera, setup AP, update progress) in the top area.
+fn paint_info(c: &mut Canvas) {
+    let k = m();
     let cfg = config::get();
     let cam_msg = cam::message();
     let tw = k.w - 24; // text width
-    lcd::with(|s| {
-        let mut c = s.canvas();
+    {
         c.fill(0, 0, k.w, k.view_h, BG);
         c.text(k.fl, 12, k.s(8), "NVR Panel", WHITE);
-        draw_battery(&mut c, k.w - 12, k.s(12));
+        draw_battery(c, k.w - 12, k.s(12));
 
         let mut y = k.s(44);
         let line = |c: &mut Canvas, y: &mut i32, t: &str, col: u16, adv: i32| {
@@ -623,22 +692,22 @@ pub fn draw_info() {
         };
         match net::sta_state() {
             net::StaState::Connected => {
-                line(&mut c, &mut y, &format!("IP {}  ({} dBm)", net::ip(), net::rssi()), GREEN, 22)
+                line(c, &mut y, &format!("IP {}  ({} dBm)", net::ip(), net::rssi()), GREEN, 22)
             }
             net::StaState::Connecting => {
-                line(&mut c, &mut y, &format!("Đang nối Wi-Fi {}…", cfg.wifi_ssid), AMBER, 22)
+                line(c, &mut y, &format!("Đang nối Wi-Fi {}…", cfg.wifi_ssid), AMBER, 22)
             }
             net::StaState::Idle => {}
         }
         if net::ap_active() {
-            line(&mut c, &mut y, "Cài đặt: nối Wi-Fi", ACCENT, 22);
-            line(&mut c, &mut y, &net::ap_ssid(), WHITE, 22);
-            line(&mut c, &mut y, &format!("Mật khẩu {}", net::AP_PASS), WHITE, 22);
-            line(&mut c, &mut y, "Mở http://192.168.4.1", WHITE, 22);
+            line(c, &mut y, "Cài đặt: nối Wi-Fi", ACCENT, 22);
+            line(c, &mut y, &net::ap_ssid(), WHITE, 22);
+            line(c, &mut y, &format!("Mật khẩu {}", net::AP_PASS), WHITE, 22);
+            line(c, &mut y, "Mở http://192.168.4.1", WHITE, 22);
         }
         let ota = web::ota_progress();
         if ota >= 0 {
-            line(&mut c, &mut y, &format!("Đang cập nhật {ota}%"), AMBER, 22);
+            line(c, &mut y, &format!("Đang cập nhật {ota}%"), AMBER, 22);
             c.fill(12, y, tw, k.s(6), PANEL);
             c.fill(12, y, tw * ota / 100, k.s(6), ACCENT);
             y += k.s(12);
@@ -651,29 +720,27 @@ pub fn draw_info() {
             // wrap long messages over two lines at a space
             match (k.f.text_width(&cam_msg) > tw).then(|| wrap2(&cam_msg, tw)).flatten() {
                 Some((a, b)) => {
-                    line(&mut c, &mut y, a, col, 20);
-                    line(&mut c, &mut y, b, col, 22);
+                    line(c, &mut y, a, col, 20);
+                    line(c, &mut y, b, col, 22);
                 }
-                None => line(&mut c, &mut y, &cam_msg, col, 22),
+                None => line(c, &mut y, &cam_msg, col, 22),
             }
         }
         if !widgets::get().is_empty() && y < k.view_h - k.s(44) {
             if let Some(p) = widgets::link_problem() {
-                line(&mut c, &mut y, p, AMBER, 22);
+                line(c, &mut y, p, AMBER, 22);
             }
             {
                 for w in widgets::get().iter().filter(|w| w.overlay && !w.kind.is_control()) {
                     if y >= k.view_h - k.s(44) {
                         break;
                     }
-                    line(&mut c, &mut y, &fit(&format!("{}: {}", w.name, widgets::text(w)), tw), WHITE, 22);
+                    line(c, &mut y, &fit(&format!("{}: {}", w.name, widgets::text(w)), tw), WHITE, 22);
                 }
             }
         }
         c.text(k.f, 12, k.view_h - k.s(22), concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
-        overlay(&mut c, false);
-        s.flush(0, 0, k.w, k.view_h);
-    });
+    }
 }
 
 pub fn splash(title: &str, sub: Option<&str>) {
@@ -707,7 +774,7 @@ pub fn slot_at(x: i32, y: i32) -> Option<usize> {
     let k = m();
     let pad = k.s(4); // a finger is not a pixel
     (0..slots).find(|&slot| {
-        let (rx, ry, rw, rh) = if video_on() { video_rect(matches!(page, Page::Shutter(_)), slot) } else { bar_rect(&k, slot) };
+        let (rx, ry, rw, rh) = if view() == View::Video { video_rect(matches!(page, Page::Shutter(_)), slot) } else { bar_rect(&k, slot) };
         x >= rx - pad && x < rx + rw + pad && y >= ry - pad && y < ry + rh + pad
     })
 }
@@ -718,7 +785,7 @@ pub fn tap(x: i32, y: i32) {
     if let Some(slot) = slot_at(x, y) {
         return press(slot);
     }
-    if video_on() || !board_mode() {
+    if view() != View::Board {
         return;
     }
     let k = m();
@@ -771,4 +838,56 @@ pub fn draw_cal(x: i32, y: i32, title: &str, hint: &str, col: u16) {
         }
         s.flush_all();
     });
+}
+
+// ---------------------------------------------------------------- preview on the web page
+
+/// The screen of board `board` ("zc154" / "s3_35") as a BMP, drawn off-screen with the same code
+/// as the real one: `view` None = what the device shows now. The video is the live picture
+/// when the camera plays. Returns the BMP and the view drawn.
+pub fn preview(board: &str, view_req: Option<View>) -> Option<(Vec<u8>, View)> {
+    let (w, h) = crate::board::Hw::preset(board)?.size();
+    let v = view_req.unwrap_or_else(view);
+    let frame = if v == View::Video { cam::frame_for(w, h) } else { None };
+    let has_frame = frame.is_some();
+    let mut px = frame.unwrap_or_else(|| vec![BLACK; (w * h) as usize]); // PSRAM
+    with_sim(w, h, v, || {
+        let mut c = Canvas { px: &mut px, w, h };
+        let k = m();
+        match v {
+            View::Video => {
+                if !has_frame {
+                    c.text_center(k.f, w / 2, h / 2 - k.s(10), "Chưa có hình camera", MUTED);
+                }
+                overlay(&mut c, true);
+            }
+            View::Info | View::Board => {
+                if v == View::Board {
+                    draw_board(&mut c);
+                } else {
+                    paint_info(&mut c);
+                }
+                overlay(&mut c, false);
+                paint_bar(&mut c, &[false; BTN_COUNT]);
+            }
+        }
+    });
+    Some((lcd::bmp565(&px, w, h), v))
+}
+
+/// A touch on the preview: same handling as the touch panel ("tap", "long" at x, y; "swipe"
+/// with `dir` +1 next / -1 previous). The command really runs.
+pub fn sim_touch(board: &str, view_req: Option<View>, ev: &str, x: i32, y: i32, dir: i32) -> Result<(), &'static str> {
+    let (w, h) = crate::board::Hw::preset(board).ok_or("Loại bo không hợp lệ")?.size();
+    if !(0..w).contains(&x) || !(0..h).contains(&y) {
+        return Err("Toạ độ nằm ngoài màn hình");
+    }
+    let v = view_req.unwrap_or_else(view);
+    log::info!("touch sim {ev} ({x}, {y}) on {board} {v:?}");
+    with_sim(w, h, v, || match ev {
+        "tap" => Ok(tap(x, y)),
+        "long" => Ok(long_press(x, y)),
+        "swipe" => Ok(swipe(dir)),
+        _ => Err("Thao tác không hợp lệ"),
+    })
 }

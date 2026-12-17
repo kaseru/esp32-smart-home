@@ -281,6 +281,16 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         return; // OTA / touch calibration screen owns the display
     }
     let (lw, lh) = (crate::board::w(), crate::board::h());
+    lcd::with(|s| {
+        scale_i420(buf, sw, sh, s.fb(), lw, lh);
+        ui::overlay(&mut s.canvas(), true);
+        s.flush_all();
+    });
+}
+
+/// Scale an I420 picture to cover a `lw` x `lh` RGB565 surface (aspect kept, overflow cropped
+/// on one axis, centred).
+fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
     let (dw, dh) = if sw * lh >= lw * sh { (sw * lh / sh, lh) } else { (lw, sh * lw / sw) };
     let (cx0, cy0) = ((dw - lw) / 2, (dh - lh) / 2);
     let (swu, shu) = (sw as usize, sh as usize);
@@ -295,8 +305,7 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         *v = (((x as i32 + cx0) as u32 * sx_step + sx_step / 2) >> 16).min(sw as u32 - 1) as u16;
     }
 
-    lcd::with(|s| {
-        let fb = s.fb();
+    {
         for y in 0..lh {
             let sy = ((((y + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
             let yr = &y_pl[sy * swu..];
@@ -312,9 +321,7 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
                 *d = R_T[pk(c + RV_T[v])] | G_T[pk(c + GU_T[u] + GV_T[v])] | B_T[pk(c + BU_T[u])];
             }
         }
-        ui::overlay(&mut s.canvas(), true);
-        s.flush_all();
-    });
+    }
 }
 
 // ---------------------------------------------------------------- H.264
@@ -867,6 +874,35 @@ fn hand_over(pic: &[u8], w: i32, h: i32) {
         *GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some(i420_to_bmp(pic, w as usize, h as usize));
         GRAB_CV.notify_all();
     }
+    let size = PREV_REQ.swap(0, Ordering::AcqRel);
+    if size != 0 {
+        let (pw, ph) = ((size >> 16) as i32, (size & 0xFFFF) as i32);
+        let mut px = vec![0u16; (pw * ph) as usize]; // PSRAM
+        scale_i420(pic, w, h, &mut px, pw, ph);
+        *PREV.lock().unwrap_or_else(|e| e.into_inner()) = Some(px);
+        PREV_CV.notify_all();
+    }
+}
+
+/// Set by `frame_for`: the live decoder scales its next picture to this size (w << 16 | h).
+static PREV_REQ: AtomicU32 = AtomicU32::new(0);
+static PREV: Mutex<Option<Vec<u16>>> = Mutex::new(None);
+static PREV_CV: std::sync::Condvar = std::sync::Condvar::new();
+
+/// The picture on view right now, scaled to cover `w` x `h` the way the screen shows it
+/// (RGB565 as in the framebuffer). None = no video playing / no picture within 3 s.
+pub fn frame_for(w: i32, h: i32) -> Option<Vec<u16>> {
+    if state() != CamState::Playing {
+        return None;
+    }
+    let mut g = PREV.lock().unwrap_or_else(|e| e.into_inner());
+    *g = None;
+    PREV_REQ.store(((w as u32) << 16) | h as u32, Ordering::Release);
+    let (mut g, _) = PREV_CV
+        .wait_timeout_while(g, Duration::from_secs(3), |b| b.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    PREV_REQ.store(0, Ordering::Release);
+    g.take()
 }
 
 /// A picture of channel `ch` (1-based) as a 24-bit BMP, at most GRAB_W wide.

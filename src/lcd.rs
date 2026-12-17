@@ -137,8 +137,12 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
             }
         },
     };
-    let px = px?;
-    let (w, h) = (board::w() as u32, board::h() as u32);
+    Some(bmp565(&px?, board::w(), board::h()))
+}
+
+/// RGB565 pixels as stored in a framebuffer (byte-swapped) -> 16-bit top-down BMP.
+pub fn bmp565(px: &[u16], w: i32, h: i32) -> Vec<u8> {
+    let (w, h) = (w as u32, h as u32);
     let data = w * h * 2;
     let off = 14 + 40 + 12;
     let mut b = Vec::with_capacity((off + data) as usize);
@@ -156,7 +160,7 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
     for p in px {
         b.extend_from_slice(&p.to_be_bytes());
     }
-    Some(b)
+    b
 }
 
 // ---- SPI transfers. The panel is driven with polling transactions on a device that owns the

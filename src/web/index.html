@@ -275,6 +275,14 @@ dialog.rule .df{margin-top:0}
   background:#000;color:var(--muted-fg);border:1px solid var(--border)}
 .scr .frame img{position:absolute;inset:0;width:100%;height:100%}
 .scr .frame .spin{position:relative;z-index:1}
+.pv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:24px;align-items:start}
+.pv .scr{justify-items:start}
+.pv-ctl{max-width:520px}.pv-ctl .seg{justify-self:start}
+.pv-frame img{user-select:none;-webkit-user-drag:none;pointer-events:none}
+.pv-frame.live{cursor:pointer;touch-action:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
+  border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
+@media (max-width:1100px){.pv{grid-template-columns:minmax(0,1fr)}}
 .cam .cap{display:flex;min-width:0;align-items:center;gap:8px;padding:10px 12px;min-height:40px}
 .cam .cap .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .cam.skel-t .cap .n{color:transparent;background:var(--muted);border-radius:6px;flex:0 1 60%}
@@ -957,6 +965,32 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             <option value="20">20 MHz</option><option value="40">40 MHz</option><option value="60">60 MHz</option><option value="80">80 MHz</option></select>
             <p class="hint">Màn bị sọc hoặc nhiễu màu thì hạ xuống.</p></div>
         </div>
+        <section class="stack" aria-labelledby="hw-l-pv">
+          <h3 id="hw-l-pv">Xem trước màn hình</h3>
+          <div class="pv">
+            <div class="scr">
+              <div class="frame pv-frame" id="pv-frame" aria-busy="true" aria-describedby="pv-sub"><div class="spin sm"></div></div>
+              <p class="muted small" id="pv-sub" aria-live="polite"></p>
+            </div>
+            <div class="stack pv-ctl">
+              <div class="field">
+                <span class="lbl" id="pv-view-l">Màn đang xem</span>
+                <div class="seg" role="radiogroup" aria-labelledby="pv-view-l" id="pv-view">
+                  <button type="button" role="radio" aria-checked="true" data-v="0">Như thiết bị</button>
+                  <button type="button" role="radio" aria-checked="false" data-v="1">Camera</button>
+                  <button type="button" role="radio" aria-checked="false" data-v="2">Trạng thái</button>
+                  <button type="button" role="radio" aria-checked="false" data-v="3">Widget</button>
+                </div>
+              </div>
+              <div class="field">
+                <button id="pv-live" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Bấm thử lên thiết bị thật</button>
+                <p class="hint" id="pv-live-h">Tắt: chỉ xem. Bật: bấm vào ảnh là chạm, giữ 1 giây là nhấn giữ, kéo ngang là vuốt; lệnh chạy thật trên thiết bị.</p>
+              </div>
+              <div class="actions"><button id="pv-reload" class="btn" type="button">Vẽ lại</button></div>
+              <div id="pv-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
+            </div>
+          </div>
+        </section>
         <section class="stack" aria-labelledby="hw-l-lcd">
           <h3 id="hw-l-lcd">Màn hình</h3>
           <div class="grid3 pins" id="hw-lcd"></div>
@@ -1205,7 +1239,7 @@ function route() {
   if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && !$('rdlg').open && loadRules(true), 5000); }
   if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
   if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden) { loadZgwSys(); loadHk(); } }, 5000); }
-  if (p === 'sys') { loadDiag(); diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
+  if (p === 'sys') { loadPreview(); loadDiag();diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
 }
 window.addEventListener('hashchange', () => { if (cfg) route(); });
 // gateway health (RAM, CPU, temperature…), asked only while the Kết nối page is open
@@ -1294,8 +1328,9 @@ async function loadHw() {
   } catch (e) { if (e.message !== 'login') { $('hw-err').querySelector('.t').textContent = 'Không đọc được cấu hình phần cứng, thử tải lại trang.'; show('hw-err'); } return; }
   hwFill(hw.saved); show('hw-pending', hw.pending);
   form.querySelector('[data-sum=hw]').replaceChildren(chip(BOARDN[hw.active.board] || hw.active.board));
+  if (page === 'sys') loadPreview();
 }
-$('hw-board').onchange = () => hw && hwFill(hw.presets[$('hw-board').value]);
+$('hw-board').onchange = () => { if (hw) hwFill(hw.presets[$('hw-board').value]); loadPreview(); };
 $('hw-reset').onclick = () => hw && hwFill(hw.presets[$('hw-board').value]);
 $('hw-save').onclick = async () => {
   const o = hwRead(), err = $('hw-err');
@@ -1322,6 +1357,76 @@ $('hw-cal').onclick = async () => {
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không mở được, thử lại.', true); }
   b.disabled = false;
 };
+// ---------- preview of the chosen board's screen, drawn by the device (one shot, never on a timer)
+const PV_SIZE = { zc154: [240, 240], s3_35: [480, 320] };
+const PV_VIEWS = ['', 'video', 'info', 'board'];
+const PV_NAME = { video: 'Camera', info: 'Trạng thái', board: 'Widget' };
+const pvView = seg('pv-view', () => loadPreview());
+let pvSeq = 0;
+async function loadPreview() {
+  const board = $('hw-board').value, [w, h] = PV_SIZE[board] || [240, 240], fr = $('pv-frame'), btn = $('pv-reload');
+  const seq = ++pvSeq, view = PV_VIEWS[pvView.get()];
+  fr.style.setProperty('--ar', `${w}/${h}`); fr.style.width = w + 'px'; fr.dataset.w = w; fr.dataset.h = h;
+  btn.disabled = true; show('pv-err', false); fr.setAttribute('aria-busy', 'true');
+  if (!fr.querySelector('.spin')) fr.append(el('div', 'spin sm'));
+  try {
+    const r = await api(`/api/screen/preview?board=${board}${view ? '&view=' + view : ''}`);
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob()), img = new Image(), drawn = r.headers.get('X-View');
+    img.alt = `Xem trước màn ${BOARDN[board]}, ${PV_NAME[drawn] || ''}`;
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Ảnh xem trước bị lỗi, thử vẽ lại.')); img.src = url; });
+    if (seq !== pvSeq) { URL.revokeObjectURL(url); return; }
+    if (loadPreview.url) URL.revokeObjectURL(loadPreview.url);
+    loadPreview.url = url; fr.replaceChildren(img);
+    $('pv-sub').textContent = `${w}×${h} · màn ${PV_NAME[drawn] || drawn} · vẽ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+  } catch (e) {
+    if (e.message === 'login' || seq !== pvSeq) return;
+    fr.querySelector('.spin')?.remove();
+    $('pv-err').querySelector('.t').textContent = e.message || 'Không vẽ được, thử lại.';
+    show('pv-err');
+  } finally { if (seq === pvSeq) { btn.disabled = false; fr.removeAttribute('aria-busy'); } }
+}
+$('pv-reload').onclick = loadPreview;
+$('pv-live').onclick = () => {
+  const on = $('pv-live').getAttribute('aria-checked') !== 'true';
+  $('pv-live').setAttribute('aria-checked', on); $('pv-frame').classList.toggle('live', on);
+};
+// pointer on the preview → tap / long press / swipe, same thresholds as the touch panel
+{
+  const fr = $('pv-frame');
+  let st = null;
+  const pos = (e) => {
+    const b = fr.getBoundingClientRect();
+    return [Math.round((e.clientX - b.left) * fr.dataset.w / b.width), Math.round((e.clientY - b.top) * fr.dataset.h / b.height), e.clientX - b.left, e.clientY - b.top];
+  };
+  fr.onpointerdown = (e) => {
+    if (!fr.dataset.w || fr.getAttribute('aria-busy') || e.button > 0) return;
+    if ($('pv-live').getAttribute('aria-checked') !== 'true') { toast('Bật "Bấm thử lên thiết bị thật" để chạm vào ảnh.'); return; }
+    e.preventDefault(); fr.setPointerCapture(e.pointerId);
+    st = { p: pos(e), t: Date.now() };
+  };
+  fr.onpointercancel = () => (st = null);
+  fr.onpointerup = async (e) => {
+    if (!st) return;
+    const [x, y] = st.p, p = pos(e), dx = p[0] - x, dy = p[1] - y, dt = Date.now() - st.t;
+    st = null;
+    const far = Math.hypot(dx, dy) > 25;
+    let o;
+    if (Math.abs(dx) >= 80 && Math.abs(dx) > 2 * Math.abs(dy)) o = { ev: 'swipe', x, y, dir: dx < 0 ? 1 : -1 };
+    else if (far) return toast('Kéo ngang dài hơn để vuốt.');
+    else o = { ev: dt >= 800 ? 'long' : 'tap', x, y };
+    const w = +fr.dataset.w, h = +fr.dataset.h;
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const mk = el('div', 'mark'); mk.style.left = (x * 100 / w) + '%'; mk.style.top = (y * 100 / h) + '%'; fr.append(mk);
+    try {
+      const view = PV_VIEWS[pvView.get()];
+      const r = await postJSON('/api/touch/sim', { board: $('hw-board').value, ...(view && { view }), ...o });
+      if (!r.ok) throw new Error(await r.text());
+      await new Promise((ok) => setTimeout(ok, 600));
+      loadPreview();
+    } catch (e) { mk.remove(); if (e.message !== 'login') toast(e.message || 'Không gửi được, thử lại.', true); }
+  };
+}
 // screen size / touch from /api/status
 function fillScreen(s) {
   const [w, h] = s.screen || [240, 240], wide = w > h;

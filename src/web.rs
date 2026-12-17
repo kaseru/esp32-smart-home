@@ -371,7 +371,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 44,
+        max_uri_handlers: 52,
         ..Default::default()
     })?;
 
@@ -573,6 +573,41 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 Ok(())
             }
             None => send(req, 503, "text/plain; charset=utf-8", "Màn hình đang bị khoá (có thể bị treo)".as_bytes()),
+        }
+    })?;
+
+    // The screen of another (or this) board drawn off-screen, for the preview on the hardware
+    // card: ?board=zc154|s3_35&view=auto|video|info|board. X-View = the view drawn.
+    s.fn_handler("/api/screen/preview", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let uri = req.uri().to_string();
+        let board = query_param(&uri, "board").unwrap_or(crate::board::hw().board.as_str()).to_string();
+        let view = query_param(&uri, "view").and_then(crate::ui::View::parse);
+        match crate::ui::preview(&board, view) {
+            Some((bmp, v)) => {
+                req.into_response(200, None, &[("Content-Type", "image/bmp"), ("Cache-Control", "no-store"), ("X-View", v.name())])?
+                    .write_all(&bmp)?;
+                Ok(())
+            }
+            None => send(req, 400, "text/plain; charset=utf-8", "Loại bo không hợp lệ".as_bytes()),
+        }
+    })?;
+
+    // A touch on that preview, handled like the touch panel (the command really runs).
+    // body: {"board", "view", "ev": "tap|long|swipe", "x", "y", "dir": 1|-1}
+    s.fn_handler("/api/touch/sim", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 256)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let num = |k: &str| j.get(k).and_then(|v| v.as_i64()).unwrap_or(-1) as i32;
+        let board = j.get("board").and_then(|v| v.as_str()).unwrap_or(crate::board::hw().board.as_str()).to_string();
+        let view = j.get("view").and_then(|v| v.as_str()).and_then(crate::ui::View::parse);
+        let ev = j.get("ev").and_then(|v| v.as_str()).unwrap_or("");
+        match crate::ui::sim_touch(&board, view, ev, num("x"), num("y"), num("dir").signum()) {
+            Ok(()) => send(req, 200, "text/plain; charset=utf-8", "Đã chạm".as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 

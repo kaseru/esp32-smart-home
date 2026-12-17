@@ -180,9 +180,15 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 - Màn ILI9488 nhận màu 18-bit qua SPI nên mỗi khung là 460 KB: ở 40 MHz tối đa khoảng 10 khung/giây (thời gian gửi
   một khung ở `/api/status` › `frame_ms`). Luồng phụ nên đặt 640×360 hoặc 640×480, 10–12 khung/giây.
 - Xoay màn chỉ có 0° và 180°.
+- **Xem trước** (trang web › Hệ thống › Phần cứng): thiết bị tự vẽ màn của bo đang chọn trong ô "Loại bo" (kể cả bo
+  chưa lắp), có hình camera thật khi camera đang chạy. Chọn màn Camera / Trạng thái / Widget hoặc "Như thiết bị". Bật
+  **Bấm thử lên thiết bị thật** (mặc định tắt) thì bấm vào ảnh = chạm, giữ 1 giây = nhấn giữ, kéo ngang ≥ 80 điểm ảnh
+  = vuốt; lệnh chạy thật (bật công tắc, mở rèm, đổi kênh…) như chạm trên màn cảm ứng, rồi ảnh tự vẽ lại.
 - API: `GET /api/hw` (cấu hình đang chạy / đã lưu / mặc định từng bo), `POST /api/hw` (lưu rồi khởi động lại; sai thì
   400 kèm lý do), `POST /api/touch/cal` (mở bước hiệu chỉnh trên thiết bị). `/api/status` có `board`, `screen`,
   `touch` (`on`, `cal`, `calibrating`, `last` = điểm chạm gần nhất, toạ độ thô và toạ độ màn) và `frame_ms`.
+  `GET /api/screen/preview?board=zc154|s3_35&view=video|info|board` (ảnh BMP vẽ ngoài màn, header `X-View` = màn đã
+  vẽ; bỏ `view` = như thiết bị), `POST /api/touch/sim {"board","view","ev":"tap|long|swipe","x","y","dir":1|-1}`.
   Lệnh serial: `hw` (xem), `hw s3_35` / `hw zc154` (đặt mặc định của bo), `hw {json}`.
 
 ## Cấu trúc
