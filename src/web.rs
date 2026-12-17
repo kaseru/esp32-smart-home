@@ -729,14 +729,17 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         send(req, 200, "text/plain", msg)
     })?;
 
-    // Press a widget from the web page.  body: {"i": index, "a": "open|stop|close|toggle|on|off"}
+    // Press a widget from the web page.  body: {"i": index | "id": widget id, "a": "open|stop|close|toggle|on|off"}
     s.fn_handler("/api/widget", Method::Post, |req| -> HResult {
         let Some(mut req) = authorized(req)? else { return Ok(()) };
         let Some(body) = read_body(&mut req, 256)? else {
             return send(req, 400, "text/plain", b"too large");
         };
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-        let i = j.get("i").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+        let i = match j.get("id").and_then(|v| v.as_str()) {
+            Some(id) => widgets::index_of(id).unwrap_or(usize::MAX),
+            None => j.get("i").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize,
+        };
         let Some(a) = j.get("a").and_then(|v| v.as_str()).and_then(widgets::Act::parse) else {
             return send(req, 400, "text/plain; charset=utf-8", "Lệnh không hợp lệ".as_bytes());
         };

@@ -43,6 +43,9 @@ fn one16() -> u16 {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Widget {
+    /// Short id that never changes (rules point at it); made when the widget is created.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub kind: Kind,
     /// Zigbee node id behind the gateway; empty = the Wi-Fi device itself (tuya_id).
@@ -101,6 +104,7 @@ fn clip(s: &str, max: usize) -> String {
 
 impl Widget {
     fn sanitize(mut self) -> Self {
+        self.id = self.id.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_ascii_lowercase();
         self.name = clip(&self.name, 40);
         self.cid = clip(&self.cid, 23);
         self.dp = self.dp.max(1);
@@ -172,6 +176,7 @@ fn migrate(c: &Config) -> Vec<Widget> {
         return v;
     }
     let base = Widget {
+        id: String::new(),
         name: String::new(),
         kind: Kind::Shutter,
         cid: String::new(),
@@ -189,7 +194,9 @@ fn migrate(c: &Config) -> Vec<Widget> {
         field: String::new(),
         notify: 0,
     };
+    // fixed ids: this list is built again on every boot until the user saves a widget list
     v.push(Widget {
+        id: "door".into(),
         name: "Cửa cuốn".into(),
         cid: c.tuya_cid.clone(),
         dp: c.tuya_dp,
@@ -201,6 +208,7 @@ fn migrate(c: &Config) -> Vec<Widget> {
     if !c.tuya_door_cid.is_empty() {
         v.push(Widget {
             name: "Cảm biến cửa".into(),
+            id: "doorsens".into(),
             kind: Kind::Contact,
             cid: c.tuya_door_cid.clone(),
             on_text: "Mở".into(),
@@ -212,11 +220,39 @@ fn migrate(c: &Config) -> Vec<Widget> {
     v.into_iter().map(Widget::sanitize).collect()
 }
 
+fn new_id() -> String {
+    format!("{:06x}", unsafe { esp_idf_svc::sys::esp_random() } & 0xff_ffff)
+}
+
+/// Give a new id to widgets without one (new, or saved by an older version) and to repeats.
+fn give_ids(list: &mut [Widget]) {
+    for i in 0..list.len() {
+        if list[i].id.is_empty() || list[..i].iter().any(|w| w.id == list[i].id) {
+            list[i].id = loop {
+                let id = new_id();
+                if !list.iter().any(|w| w.id == id) {
+                    break id;
+                }
+            };
+        }
+    }
+}
+
+/// Position of the widget with this id now.
+pub fn index_of(id: &str) -> Option<usize> {
+    LIST.lock().unwrap().iter().position(|w| w.id == id)
+}
+
 /// Load from NVS, or build from the old door settings on the first boot of this version.
 pub fn load() {
+    let mut save = false;
     let list = match config::load_str(NVS_KEY) {
         Some(s) => match parse(&serde_json::from_str(&s).unwrap_or(Value::Null)) {
-            Ok(l) => l,
+            Ok(l) => {
+                // saved before widgets had ids: parse() just made them, keep them
+                save = serde_json::from_str::<Vec<Value>>(&s).is_ok_and(|a| a.iter().any(|w| w.get("id").is_none()));
+                l
+            }
             Err(e) => {
                 log::error!("stored widgets invalid ({e}), using the door settings");
                 migrate(&config::get())
@@ -225,6 +261,12 @@ pub fn load() {
         None => migrate(&config::get()),
     };
     log::info!("{} widgets", list.len());
+    if save && !list.is_empty() {
+        match serde_json::to_string(&list) {
+            Ok(s) if config::save_str(NVS_KEY, &s) => log::info!("widgets: ids saved"),
+            _ => log::error!("widgets: could not save ids"),
+        }
+    }
     *LIST.lock().unwrap() = list;
     GEN.fetch_add(1, Ordering::Relaxed);
 }
@@ -235,7 +277,8 @@ pub fn parse(j: &Value) -> Result<Vec<Widget>, String> {
     if arr.len() > MAX {
         return Err(format!("Tối đa {MAX} widget"));
     }
-    arr.iter()
+    let mut list = arr
+        .iter()
         .enumerate()
         .map(|(i, w)| {
             let w = serde_json::from_value::<Widget>(w.clone())
@@ -246,7 +289,9 @@ pub fn parse(j: &Value) -> Result<Vec<Widget>, String> {
             }
             Ok(w)
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    give_ids(&mut list);
+    Ok(list)
 }
 
 /// Replace the whole list, persist it and apply it live.
@@ -513,7 +558,7 @@ pub fn status_json() -> Value {
             .iter()
             .map(|w| {
                 serde_json::json!({
-                    "name": w.name, "kind": w.kind, "text": text(w), "on": is_on(w), "overlay": w.overlay,
+                    "id": w.id, "name": w.name, "kind": w.kind, "text": text(w), "on": is_on(w), "overlay": w.overlay,
                     "src": if w.is_zgw() { "zgw" } else { "tuya" }, "up": link_up(w),
                 })
             })

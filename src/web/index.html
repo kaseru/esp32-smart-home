@@ -1330,6 +1330,7 @@ $('wform').onsubmit = async (e) => {
     off_text: $('w-off').value.trim(), overlay: $('w-overlay').getAttribute('aria-checked') === 'true' };
   if (w.kind !== 'sensor' && +$('w-notify').value) w.notify = +$('w-notify').value;
   if (src === 'zgw') Object.assign(w, { src, thing, field: ['sensor', 'contact'].includes(w.kind) ? $('w-field').value : '', cid: '', dp: 1, scale: 1 });
+  if (wEdit >= 0 && wl[wEdit].id) w.id = wl[wEdit].id; // the id stays: rules point at it
   const list = wl.slice(); wEdit >= 0 ? (list[wEdit] = w) : list.push(w);
   const ok = $('wdlg-ok'); ok.disabled = true; ok.textContent = 'Đang lưu…';
   if (await saveWidgets(list, wEdit >= 0 ? 'Đã lưu widget' : 'Đã thêm widget')) $('wdlg').close();
