@@ -21,6 +21,16 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `POST /api/v1/things/<id>/command`. Widget chọn nguồn "Gateway Zigbee": công tắc (`on/off/toggle`), rèm
   (`open/stop/close`, hiện vị trí %), cảm biến số (chọn giá trị: nhiệt độ, độ ẩm, công suất, pin…), cảm biến bật/tắt
   (cửa, khói, nước… theo `active`). Widget Tuya vẫn chạy song song.
+- **Thông báo Telegram** (trang Thông báo, lưu NVS `app`/`notify`, áp dụng ngay): một bot (token lấy từ
+  @BotFather) gửi tin tới tối đa 10 chat ID (cá nhân, nhóm có dấu `-`, kênh `@tên`). Nút "Tìm chat ID" đọc
+  `getUpdates` để lấy chat của những người vừa bấm Start với bot; "Gửi thử" gửi ngay tới danh sách đang nhập (chưa lưu
+  cũng được). Báo khi: widget đổi trạng thái (chọn trong từng widget: mỗi lần đổi / chỉ khi bật-mở; rèm Zigbee chỉ báo
+  lúc mở hẳn / đóng hẳn; đổi quá 8 lần trong 2 phút thì tạm ngừng báo widget đó 10 phút), Tuya / gateway / đầu thu mất
+  kết nối quá 2 phút và khi có lại, panel mất Wi-Fi lâu, panel khởi động lại (kèm lý do), bị kẹt, pin dưới 15%.
+  Tin chờ trong hàng đợi (tối đa 40) khi mất mạng, gửi lại sau 5 s … 15 phút, tin trễ ghi "(trễ N phút)". Gọi HTTPS
+  tới `api.telegram.org` bằng bộ chứng chỉ của ESP-IDF trên tác vụ `notify` (stack 16 KB ở PSRAM), bộ đệm mbedTLS ở
+  PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). API: `GET|POST /api/notify` (cài đặt, token trả về `***`, kèm 30 sự kiện
+  gần nhất), `POST /api/notify/test`, `POST /api/notify/find`; `/api/status` có `notify_err`.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
@@ -94,6 +104,7 @@ thiết bị cũ (không xoá flash) vẫn giữ nguyên cài đặt.
 | `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu, danh sách kênh, ảnh chụp |
 | `src/widgets.rs` | danh sách widget Tuya / gateway Zigbee (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
 | `src/zgw.rs` | client gateway Zigbee: WebSocket `/api/v1/events` + lệnh HTTP, khoá API |
+| `src/notify.rs` | thông báo Telegram: theo dõi widget / kết nối / pin, hàng đợi, HTTPS tới Bot API |
 
 ## Build
 

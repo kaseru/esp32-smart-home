@@ -80,6 +80,13 @@ pub struct Widget {
     /// `battery` = the thing's battery %). Contacts: default `active`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
+    /// Telegram message on change (notify.rs): 0 off, 1 every change, 2 only when it turns on / opens.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notify: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// At most `max` bytes, cut on a char boundary.
@@ -122,6 +129,7 @@ impl Widget {
         self.src = if self.src == "zgw" { "zgw".into() } else { String::new() };
         self.thing = clip(&self.thing, 23);
         self.field = clip(&self.field, 15);
+        self.notify = if self.kind == Kind::Sensor { 0 } else { self.notify.min(2) };
         if self.is_zgw() {
             if self.field.is_empty() {
                 self.field = match self.kind {
@@ -179,6 +187,7 @@ fn migrate(c: &Config) -> Vec<Widget> {
         src: String::new(),
         thing: String::new(),
         field: String::new(),
+        notify: 0,
     };
     v.push(Widget {
         name: "Cửa cuốn".into(),

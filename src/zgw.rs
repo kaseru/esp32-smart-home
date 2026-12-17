@@ -227,6 +227,23 @@ pub fn command(id: &str, body: &Value) -> Result<Value, (u16, String)> {
     unreachable!()
 }
 
+/// Gateway health (`GET /api/v1/system`: firmware, RAM, CPU, temperature, WiFi, Zigbee network).
+/// Asked only while the web page shows it, never in the background.
+pub fn system() -> Result<Value, (u16, String)> {
+    let c = config::get();
+    if c.zgw_key.is_empty() {
+        return Err((409, "Chưa cài gateway Zigbee".into()));
+    }
+    let (host, port) = host_port(&c);
+    let addr = resolve(&host, port, false).map_err(|e| (502, e))?;
+    let (st, body) = request(addr, &host, &c.zgw_key, "GET", "/api/v1/system", None).map_err(|e| (502, e))?;
+    match st {
+        200 => serde_json::from_str(&body).map_err(|_| (502, "Gateway trả lời sai định dạng".to_string())),
+        404 => Err((404, "Firmware gateway chưa có thông tin tình trạng (/api/v1/system), cần cập nhật gateway".into())),
+        _ => Err((if matches!(st, 401 | 503) { st } else { 502 }, err_text(st, &body))),
+    }
+}
+
 // ---------------------------------------------------------------- event stream (WebSocket)
 
 /// Client frame (always masked, RFC 6455).

@@ -15,6 +15,7 @@ mod gfx;
 mod http;
 mod lcd;
 mod net;
+mod notify;
 mod nvr;
 mod rtsp;
 mod sysmon;
@@ -42,7 +43,6 @@ use esp_idf_svc::sys::*;
 
 use buttons::{Btn, BtnEv, BTN_COUNT};
 
-/// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
 /// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
 pub fn spawn(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, f: impl FnOnce() + Send + 'static) {
     spawn_with(name, stack, prio, core, false, f)
@@ -95,7 +95,7 @@ pub fn stuck() -> String {
 
 /// Reset reason of this boot, for the flash log.
 #[allow(non_upper_case_globals)]
-fn reset_reason() -> &'static str {
+pub fn reset_reason() -> &'static str {
     match unsafe { esp_reset_reason() } {
         esp_reset_reason_t_ESP_RST_POWERON => "bật nguồn",
         esp_reset_reason_t_ESP_RST_SW => "khởi động lại bằng phần mềm (web/OTA)",
@@ -197,6 +197,7 @@ fn main() -> anyhow::Result<()> {
     let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
     config::load(nvs);
     widgets::load();
+    notify::load();
     tune::apply(&config::get(), false);
 
     let bq = buttons::start();
@@ -208,6 +209,7 @@ fn main() -> anyhow::Result<()> {
     zgw::start();
     sysmon::start();
     battery::start();
+    notify::start();
     tune::wifi_started();
     let _sntp = EspSntp::new_default()?;
 

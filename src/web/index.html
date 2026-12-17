@@ -84,6 +84,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:16px 20px;border-top:1px solid var(--border)}
 .facts dt{color:var(--muted-fg);font-size:12px;line-height:16px}
 .facts dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}
+.facts+.card-b,.zs-note+.card-b{border-top:1px solid var(--border)}
+.zs-note{margin:0;padding:12px 20px;border-top:1px solid var(--border);color:var(--muted-fg)}
 .skel{display:inline-block;min-width:3ch;color:transparent;background:var(--muted);border-radius:6px}
 
 /* ---- badges */
@@ -122,6 +124,7 @@ a.btn{text-decoration:none}
 .field label,.lbl{font-weight:500}
 .hint,.field .hint{color:var(--muted-fg);font-size:12px;line-height:16px}
 .field .err{color:var(--destructive);font-size:12px;line-height:16px}
+.err-t{color:var(--destructive)}
 input,select{width:100%;height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--input);background:var(--card);
   color:var(--fg);font:400 14px/20px inherit;font-family:inherit}
 input:focus-visible,select:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-color:var(--primary)}
@@ -202,6 +205,16 @@ dialog.wide{width:min(92vw,560px)}
 .chk{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
 .chk input{width:16px;height:16px;flex:none;accent-color:var(--primary)}
 .chk .muted{margin-left:auto;white-space:nowrap}
+.chk.top{align-items:flex-start}.chk.top input{margin-top:2px}.chk .d{display:grid;gap:2px}
+.nt-chat{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:8px;align-items:center;padding:10px 12px 10px 20px;border-top:1px solid var(--border)}
+.nt-chat:first-child{border-top:0}
+.nt-ev{display:flex;gap:12px;align-items:flex-start;padding:12px 20px;border-top:1px solid var(--border)}
+.nt-ev:first-child{border-top:0}
+.nt-ev .t{flex:1;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+.nt-ev .badge{flex:none}
+.nt-found{display:grid;gap:4px;padding:12px;border-radius:8px;background:var(--muted)}
+.nt-found .row1{display:flex;align-items:center;gap:12px;min-height:36px}
+.nt-found .row1 .t{flex:1;min-width:0}
 
 /* ---- cameras */
 .cams{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
@@ -271,6 +284,7 @@ dialog.wide{width:min(92vw,560px)}
 .alert.warn{background:rgb(154 100 18/.08);border-color:rgb(154 100 18/.3);color:var(--fg)}
 .alert.warn>svg{color:var(--warning)}
 .alert.bad{background:rgb(196 60 60/.08);border-color:rgb(196 60 60/.3)}
+.alert.info-note{background:var(--muted);border-color:var(--border)}.alert.info-note>svg{color:var(--muted-fg)}
 .alert.bad>svg{color:var(--destructive)}
 .savebar{position:fixed;left:240px;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:12px;padding:12px 32px;
   background:var(--card);border-top:1px solid var(--border);box-shadow:0 -4px 12px rgb(16 24 40/.06)}
@@ -320,6 +334,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   .grid3,.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:640px){
+  .nt-chat{grid-template-columns:minmax(0,1fr) auto;padding-left:12px}.nt-chat .nid{grid-row:2;grid-column:1}
   .main{padding:16px 16px 140px;gap:16px}
   .page-h h1{font-size:20px;line-height:28px}
   .page-h .actions{width:100%}.page-h .actions .btn{flex:1}
@@ -373,6 +388,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1Z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
 </svg>
 
@@ -406,6 +425,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <a href="#home" data-p="home"><svg class="i"><use href="#i-home"/></svg><span>Tổng quan</span></a>
     <a href="#cam" data-p="cam"><svg class="i"><use href="#i-video"/></svg><span>Camera</span></a>
     <a href="#widgets" data-p="widgets"><svg class="i"><use href="#i-grid"/></svg><span>Widget</span><span class="cnt num" id="nav-wg-n"></span></a>
+    <a href="#notify" data-p="notify"><svg class="i"><use href="#i-bell"/></svg><span>Thông báo</span><span class="dot bad hidden" id="nav-nt-dot" title="Gửi thông báo đang lỗi"></span></a>
     <a href="#conn" data-p="conn"><svg class="i"><use href="#i-link"/></svg><span>Kết nối</span><span class="dot hidden" id="nav-conn-dot" title="Có kết nối đang lỗi"></span></a>
     <a href="#perf" data-p="perf"><svg class="i"><use href="#i-gauge"/></svg><span>Nhiệt độ</span></a>
     <a href="#sys" data-p="sys"><svg class="i"><use href="#i-sliders"/></svg><span>Hệ thống</span><span class="dot hidden" id="nav-sys-dot" title="Chưa đặt mật khẩu"></span></a>
@@ -552,6 +572,66 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     </section>
   </section>
 
+  <!-- ======== Thông báo ======== -->
+  <section class="page hidden" id="p-notify" aria-labelledby="h-nt">
+    <div class="page-h">
+      <div class="t"><h1 id="h-nt">Thông báo</h1><p class="muted">Tin nhắn Telegram khi cửa mở, có chuyển động hoặc panel gặp sự cố. Tin đi qua Internet nên ở ngoài vẫn nhận được, không cần mở trang này.</p></div>
+      <div class="actions"><span id="nt-badge" class="badge">Đang tắt</span><button id="nt-save" class="btn primary" type="button" disabled>Lưu</button></div>
+    </div>
+    <div id="nt-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><div class="t"><p><b>Chưa gửi được thông báo.</b> <span id="nt-err-t"></span></p></div></div>
+
+    <section class="card" aria-labelledby="h-ntb">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-bell"/></svg></div>
+        <div class="t"><h2 id="h-ntb">Bot Telegram</h2><p class="muted small">Tạo một bot, mọi người nhận dùng chung</p></div></div>
+      <div class="card-b stack">
+        <button id="nt-on" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Gửi thông báo</button>
+        <div class="field"><label for="nt-token">Token bot</label><input id="nt-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="80">
+          <p class="hint">Trên Telegram, nhắn <code>/newbot</code> cho <b>@BotFather</b>, đặt tên cho bot rồi dán token nó gửi lại (dạng <code>123456789:AA…</code>).</p></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-ntc">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-users"/></svg></div>
+        <div class="t"><h2 id="h-ntc">Người nhận</h2><p class="muted small">Tối đa 10: cá nhân, nhóm hoặc kênh</p></div><span class="val" id="nt-cnt"></span></div>
+      <div id="nt-chats"></div>
+      <div class="card-b stack" id="nt-chats-b">
+        <div id="nt-blank" class="blank sm hidden" role="status">
+          <div class="ring"><svg class="i"><use href="#i-users"/></svg></div>
+          <div><h3>Chưa có người nhận</h3><p class="muted">Mỗi người mở bot trên Telegram, bấm <b>Start</b>, rồi bấm <b>Tìm chat ID</b> ở dưới. Với nhóm: thêm bot vào nhóm rồi nhắn một câu trong nhóm.</p></div>
+        </div>
+        <div id="nt-found" class="nt-found hidden" aria-live="polite"></div>
+        <div class="actions">
+          <button id="nt-find" class="btn" type="button"><svg class="i"><use href="#i-search"/></svg>Tìm chat ID</button>
+          <button id="nt-add" class="btn" type="button"><svg class="i"><use href="#i-plus"/></svg>Nhập tay</button>
+          <span class="grow"></span>
+          <button id="nt-test" class="btn" type="button"><svg class="i"><use href="#i-send"/></svg>Gửi thử</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-nte">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-alert"/></svg></div>
+        <div class="t"><h2 id="h-nte">Báo khi</h2><p class="muted small">Sự cố của panel và nguồn thiết bị</p></div></div>
+      <div class="card-b stack">
+        <div class="stack" style="gap:8px">
+          <label class="chk top"><input type="checkbox" id="nt-ev_link"><span class="d"><span class="lbl">Mất kết nối</span><span class="hint">Tuya, gateway Zigbee hoặc đầu thu mất kết nối quá 2 phút, và khi có lại. Panel mất Wi‑Fi lâu thì báo lúc có mạng lại.</span></span></label>
+          <label class="chk top"><input type="checkbox" id="nt-ev_boot"><span class="d"><span class="lbl">Panel khởi động lại</span><span class="hint">Kèm lý do: mất điện, cập nhật firmware, lỗi phần mềm…</span></span></label>
+          <label class="chk top"><input type="checkbox" id="nt-ev_stuck"><span class="d"><span class="lbl">Panel bị kẹt</span><span class="hint">Màn hình, camera hoặc vòng lặp chính đứng lâu.</span></span></label>
+          <label class="chk top"><input type="checkbox" id="nt-ev_battery"><span class="d"><span class="lbl">Pin yếu</span><span class="hint">Pin còn dưới 15% mà không cắm sạc.</span></span></label>
+        </div>
+        <div class="alert info-note" id="nt-wg-box"><svg class="i"><use href="#i-grid"/></svg><div class="t"><p id="nt-wg"></p></div>
+          <button class="btn" type="button" id="nt-wg-go">Mở trang Widget</button></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-nth">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
+        <div class="t"><h2 id="h-nth">Gần đây</h2><p class="muted small">30 sự kiện mới nhất từ lúc khởi động</p></div><span class="val" id="nt-q"></span></div>
+      <div id="nt-evs"></div>
+      <div class="card-b hidden" id="nt-evs-blank"><p class="muted">Chưa có sự kiện nào.</p></div>
+    </section>
+  </section>
+
   <!-- ======== Kết nối ======== -->
   <section class="page hidden" id="p-conn" aria-labelledby="h-conn">
     <div class="page-h">
@@ -587,6 +667,29 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <section class="card" id="g-zgw" aria-labelledby="h-zgw">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-link"/></svg></div>
         <div class="t"><h2 id="h-zgw">Gateway Zigbee</h2><p class="muted small" id="zgw-st">Gateway ESP32‑C6 (esp32-zigbee-router) trong mạng nhà</p></div><span class="val" data-sum="zgw"></span></div>
+      <div id="zs" class="hidden" aria-live="polite">
+        <div class="metrics">
+          <div class="metric"><span class="l"><svg class="i"><use href="#i-temp"/></svg>Nhiệt độ chip</span>
+            <span class="v" id="zs-temp"><span class="skel">00</span></span><div class="bar" id="zb-temp"><i></i></div></div>
+          <div class="metric"><span class="l"><svg class="i"><use href="#i-cpu"/></svg>CPU</span>
+            <span class="v" id="zs-cpu"><span class="skel">00</span></span><div class="bar" id="zb-cpu"><i></i></div><span class="muted small" id="zs-tasks" title="Tác vụ chiếm CPU nhiều nhất"></span></div>
+          <div class="metric"><span class="l"><svg class="i"><use href="#i-mem"/></svg>RAM trống</span>
+            <span class="v" id="zs-ram"><span class="skel">000</span></span><div class="bar" id="zb-ram"><i></i></div><span class="muted small" id="zs-ram-min" title="RAM trống thấp nhất từ lúc khởi động"></span></div>
+          <div class="metric"><span class="l"><svg class="i"><use href="#i-link"/></svg>Mạng Zigbee</span>
+            <span class="v" id="zs-dev"><span class="skel">00</span></span><span class="muted small" id="zs-zb"></span></div>
+        </div>
+        <dl class="facts">
+          <div><dt>Wi‑Fi</dt><dd class="num" id="zs-rssi">–</dd></div>
+          <div><dt>Địa chỉ IP</dt><dd class="num" id="zs-ip">–</dd></div>
+          <div><dt>Thời gian chạy</dt><dd class="num" id="zs-up">–</dd></div>
+          <div><dt>Firmware</dt><dd class="num" id="zs-fw">–</dd></div>
+          <div><dt>Kênh · PAN ID</dt><dd class="num" id="zs-pan">–</dd></div>
+          <div><dt>Công suất phát</dt><dd class="num" id="zs-tx">–</dd></div>
+          <div><dt>Bộ nhớ cài đặt (NVS)</dt><dd class="num" id="zs-nvs">–</dd></div>
+          <div><dt>Khởi động lại do</dt><dd id="zs-reset">–</dd></div>
+        </dl>
+      </div>
+      <p class="zs-note small hidden" id="zs-note" role="status"></p>
       <div class="card-b grid2">
         <div class="field"><label for="zgw_host">Địa chỉ gateway</label><input id="zgw_host" name="zgw_host" maxlength="63" autocapitalize="off" spellcheck="false" placeholder="zgw.local"><p class="hint">Tên mDNS hoặc IP, thêm <code>:cổng</code> nếu khác 80. Để trống là dùng <code>zgw.local</code>.</p></div>
         <div class="field"><label for="zgw_key">Khoá API</label><input id="zgw_key" name="zgw_key" type="password" data-secret autocomplete="new-password" maxlength="80" spellcheck="false"><p class="hint">Tạo ở trang gateway: Settings › API keys › Create key. Để trống là không dùng gateway.</p></div>
@@ -799,6 +902,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="field"><label for="w-on">Chữ khi bật</label><input id="w-on" maxlength="24" placeholder="Mở"></div>
         <div class="field"><label for="w-off">Chữ khi tắt</label><input id="w-off" maxlength="24" placeholder="Đóng"></div>
       </div>
+      <div class="grid2" data-k="switch shutter contact">
+        <div class="field"><label for="w-notify">Báo Telegram</label><select id="w-notify">
+          <option value="0">Không báo</option><option value="1">Mỗi lần đổi trạng thái</option><option value="2">Chỉ khi bật / mở</option></select>
+          <p class="hint">Cài bot và người nhận ở trang Thông báo.</p></div>
+      </div>
       <div data-k="sensor contact">
         <button id="w-overlay" class="switch" type="button" role="switch" aria-checked="false"><span class="tr"></span>Hiện nổi trên video</button>
       </div>
@@ -888,7 +996,7 @@ async function startApp() {
 }
 
 // ---------- pages (#home, #cam…): each loads its slow data (snapshots, diagnostics) only when opened
-const PAGES = ['home', 'cam', 'widgets', 'conn', 'perf', 'sys'];
+const PAGES = ['home', 'cam', 'widgets', 'notify', 'conn', 'perf', 'sys'];
 let page = null, screenAt = 0;
 function route() {
   const p = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
@@ -901,9 +1009,50 @@ function route() {
   if (p === 'home' && Date.now() - screenAt > 30000) loadScreen();
   if (p === 'cam' && !cams.length) loadCameras();
   if (p === 'perf') { drawChart(); loadDiag(); }
+  if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
+  if (p === 'conn') { loadZgwSys(); diagTimer = setInterval(() => !document.hidden && loadZgwSys(), 5000); }
   if (p === 'sys') { loadDiag(); diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
 }
 window.addEventListener('hashchange', () => { if (cfg) route(); });
+// gateway health (RAM, CPU, temperature…), asked only while the Kết nối page is open
+const kb = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
+const RESET = { 'power on': 'Cấp điện', 'software restart': 'Khởi động lại bằng lệnh', crash: 'Lỗi phần mềm (crash)',
+  watchdog: 'Watchdog', 'wake from deep sleep': 'Thức dậy từ ngủ sâu', brownout: 'Sụt áp nguồn', 'reset button': 'Nút reset', usb: 'USB', other: 'Khác' };
+const ZSTATE = { off: 'đang tắt', starting: 'đang khởi động', error: 'lỗi' };
+function zsNote(t) { show('zs', false); $('zs-note').textContent = t; show('zs-note', !!t); }
+async function loadZgwSys() {
+  if (!cfg || !cfg.zgw_key) return zsNote('');
+  let r;
+  try { r = await api('/api/zgw/system'); } catch (e) { if (e.message !== 'login') zsNote('Không hỏi được panel, thử tải lại trang.'); return; }
+  if (!r.ok) return zsNote(`Không đọc được tình trạng gateway: ${(await r.text()) || 'lỗi ' + r.status}`);
+  const d = await r.json(), sy = d.system || {}, w = d.wifi || {}, zb = d.zigbee || {}, fw = d.firmware || {};
+  show('zs-note', false); show('zs');
+  const t = sy.temp_c;
+  $('zs-temp').innerHTML = t == null ? '–' : `${t.toFixed(1)}<small>°C</small>`;
+  setBar('zb-temp', t == null ? 0 : t / 85 * 100, t == null ? '' : lvl(t, 60, 75));
+  const c = sy.cpu_pct;
+  $('zs-cpu').innerHTML = c == null ? '–' : `${Math.round(c)}<small>%</small>`;
+  setBar('zb-cpu', c || 0, c == null ? '' : lvl(c, 60, 85));
+  $('zs-tasks').textContent = (sy.tasks || []).filter((x) => x.pct >= 1).slice(0, 2).map((x) => `${x.name} ${Math.round(x.pct)}%`).join(' · ');
+  const free = sy.heap_free, tot = sy.heap_total;
+  $('zs-ram').innerHTML = free == null ? '–' : `${Math.round(free / 1024)}<small>KB${tot ? ' / ' + Math.round(tot / 1024) : ''}</small>`;
+  const used = tot ? (1 - free / tot) * 100 : 0;
+  setBar('zb-ram', used, lvl(used, 75, 90));
+  $('zs-ram-min').textContent = sy.heap_min != null ? `Thấp nhất ${kb(sy.heap_min)}` : '';
+  const n = zb.devices ?? 0, off = zb.devices_offline ?? 0;
+  $('zs-dev').innerHTML = `${n}<small>thiết bị</small>`;
+  $('zs-zb').textContent = zb.state && zb.state !== 'running' ? `Mạng Zigbee ${ZSTATE[zb.state] || zb.state}`
+    : off ? `${off} thiết bị không phản hồi` : (zb.permit_join_s > 0 ? `Đang cho ghép nối ${zb.permit_join_s} s` : 'Tất cả đang phản hồi');
+  $('zs-rssi').textContent = w.rssi != null ? `${w.rssi} dBm${w.ssid ? ' · ' + w.ssid : ''}` : (w.state || '–');
+  $('zs-ip').textContent = w.ip || '–';
+  $('zs-up').textContent = sy.uptime_s != null ? fmtUp(sy.uptime_s) : '–';
+  $('zs-fw').textContent = fw.version ? `${fw.version}${fw.idf ? ' · IDF ' + fw.idf : ''}` : '–';
+  $('zs-pan').textContent = zb.channel ? `${zb.channel} · ${zb.pan_id != null ? '0x' + Number(zb.pan_id).toString(16).toUpperCase().padStart(4, '0') : '–'}` : '–';
+  $('zs-tx').textContent = zb.tx_power_dbm != null ? `${zb.tx_power_dbm} dBm` : '–';
+  $('zs-nvs').textContent = sy.nvs_total ? `${sy.nvs_used} / ${sy.nvs_total} mục` : '–';
+  const rr = String(sy.reset_reason || '').toLowerCase();
+  $('zs-reset').textContent = RESET[rr] || sy.reset_reason || '–';
+}
 // open a page and put the cursor in a field ("Cài đầu thu", "Đặt mật khẩu"…)
 function goTo(p, focusId) {
   if (location.hash !== '#' + p) location.hash = p; else route();
@@ -965,6 +1114,7 @@ async function poll() {
     $('zgw-st').textContent = z.up ? 'Đang nhận trạng thái trực tiếp từ gateway' : `Đang thử kết nối lại${z.error ? ': ' + z.error : '…'}`;
   }
   if (s.tuya_cfg) form.querySelector('[data-sum=tuya]').replaceChildren(chip(cfg.tuya_ip), s.tuya ? badge('Đã kết nối', 'ok') : badge('Mất kết nối', 'bad'));
+  show('nav-nt-dot', !!s.notify_err);
   const connBad = (z.cfg && !z.up) || (s.tuya_cfg && !s.tuya);
   show('nav-conn-dot', connBad); $('nav-conn-dot').className = 'dot bad' + (connBad ? '' : ' hidden');
 }
@@ -1046,7 +1196,7 @@ const KICON = { switch: 'i-power', shutter: 'i-door', sensor: 'i-temp', contact:
 function wDesc(w) {
   const at = w.src === 'zgw' ? `gateway · ${w.thing}${w.field ? ' · ' + (FIELD[w.field] || w.field) : ''}`
     : `${w.cid ? 'cid ' + w.cid : 'thiết bị Wi‑Fi'} · DP ${w.dp}`;
-  return `${KIND[w.kind]} · ${at}${w.overlay ? ' · hiện nổi trên video' : ''}`;
+  return `${KIND[w.kind]} · ${at}${w.overlay ? ' · hiện nổi trên video' : ''}${w.notify ? ' · báo Telegram' : ''}`;
 }
 function renderEditor() {
   const box = $('we-list');
@@ -1067,6 +1217,7 @@ function renderEditor() {
     return row;
   }));
   if (cfg) summaries();
+  if (nt) ntWidgets();
 }
 function move(i, d) { const a = wl.slice(); [a[i], a[i + d]] = [a[i + d], a[i]]; return a; }
 async function saveWidgets(list, okMsg) {
@@ -1150,6 +1301,7 @@ function editWidget(i) {
   $('w-scale').value = String([1, 10, 100, 1000].includes(w.scale) ? w.scale : 1); $('w-unit').value = w.unit || '';
   $('w-on').value = w.on_text || ''; $('w-off').value = w.off_text || '';
   $('w-overlay').setAttribute('aria-checked', !!w.overlay);
+  $('w-notify').value = String(w.notify || 0);
   $('w-name').removeAttribute('aria-invalid'); show('w-err', false);
   $('w-src').value = w.src || ''; $('w-name').dataset.auto = '';
   setKindFields(); $('wdlg').showModal(); $('w-name').focus();
@@ -1176,6 +1328,7 @@ $('wform').onsubmit = async (e) => {
   const w = { name, kind: $('w-kind').value, cid: $('w-cid').value.trim(), dp, open: $('w-open').value.trim(), stop: $('w-stop').value.trim(),
     close: $('w-close').value.trim(), scale: +$('w-scale').value, unit: $('w-unit').value.trim(), on_text: $('w-on').value.trim(),
     off_text: $('w-off').value.trim(), overlay: $('w-overlay').getAttribute('aria-checked') === 'true' };
+  if (w.kind !== 'sensor' && +$('w-notify').value) w.notify = +$('w-notify').value;
   if (src === 'zgw') Object.assign(w, { src, thing, field: ['sensor', 'contact'].includes(w.kind) ? $('w-field').value : '', cid: '', dp: 1, scale: 1 });
   const list = wl.slice(); wEdit >= 0 ? (list[wEdit] = w) : list.push(w);
   const ok = $('wdlg-ok'); ok.disabled = true; ok.textContent = 'Đang lưu…';
@@ -1243,6 +1396,137 @@ $('idlg-ok').onclick = async () => {
   if (await saveWidgets(wl.concat(add), `Đã thêm ${add.length} widget`)) $('idlg').close();
   b.disabled = false; b.textContent = `Thêm ${add.length} widget`;
 };
+
+// ---------- Telegram notifications (#notify): settings saved with their own button, applied live
+let nt = null, ntSaved = '';
+const NT_EV = ['ev_link', 'ev_boot', 'ev_stuck', 'ev_battery'];
+const NT_ID = /^(-?\d{1,16}|@[A-Za-z0-9_]{5,32})$/;
+function ntToken() { const t = $('nt-token').value.trim(); return t || (nt && nt.token === '***' ? '***' : ''); }
+function ntChats() {
+  return [...$('nt-chats').children].map((r) => ({ name: r.querySelector('.nname').value.trim(), id: r.querySelector('.nid').value.trim() }))
+    .filter((c) => c.id || c.name);
+}
+function ntRead() {
+  const o = { on: $('nt-on').getAttribute('aria-checked') === 'true', token: ntToken(), chats: ntChats() };
+  NT_EV.forEach((k) => (o[k] = $('nt-' + k).checked));
+  return o;
+}
+function ntDirty() {
+  const n = $('nt-chats').children.length;
+  $('nt-cnt').replaceChildren(...(n ? [chip(`${n} / 10`)] : []));
+  show('nt-blank', !n); $('nt-add').disabled = n >= 10;
+  $('nt-save').disabled = !nt || JSON.stringify(ntRead()) === ntSaved;
+}
+function ntChatRow(c) {
+  const r = el('div', 'nt-chat'), nm = el('input', 'nname'), id = el('input', 'nid');
+  nm.value = c.name || ''; nm.placeholder = 'Tên, ví dụ Bố'; nm.maxLength = 32; nm.setAttribute('aria-label', 'Tên người nhận');
+  id.value = c.id || ''; id.placeholder = 'Chat ID, ví dụ 123456789'; id.maxLength = 40; id.spellcheck = false; id.autocapitalize = 'off';
+  id.setAttribute('aria-label', 'Chat ID');
+  id.oninput = () => id.removeAttribute('aria-invalid');
+  const del = el('button', 'btn ghost icon'); del.type = 'button'; del.title = 'Xoá người nhận'; del.setAttribute('aria-label', 'Xoá người nhận'); del.append(icon('i-trash'));
+  del.onclick = () => { r.remove(); ntDirty(); ntFoundMark(); };
+  r.append(nm, id, del);
+  return r;
+}
+function ntRender() {
+  $('nt-on').setAttribute('aria-checked', !!nt.on);
+  $('nt-token').value = ''; $('nt-token').placeholder = nt.token === '***' ? 'Đã đặt, để trống nếu giữ nguyên' : 'Chưa đặt';
+  NT_EV.forEach((k) => ($('nt-' + k).checked = nt[k] !== false));
+  $('nt-chats').replaceChildren(...(nt.chats || []).map(ntChatRow));
+  const b = $('nt-badge'); b.className = 'badge ' + (nt.on ? 'ok' : ''); b.textContent = nt.on ? 'Đang bật' : 'Đang tắt';
+  ntSaved = JSON.stringify(ntRead()); ntDirty(); ntWidgets();
+}
+function ntWidgets() {
+  const on = wl.filter((w) => w.notify);
+  $('nt-wg').textContent = on.length ? `Widget báo khi đổi trạng thái: ${on.map((w) => w.name).join(', ')}.`
+    : 'Chưa widget nào bật "Báo Telegram". Mở từng widget (cảm biến cửa, chuyển động, công tắc, rèm) và chọn kiểu báo.';
+}
+$('nt-wg-go').onclick = () => goTo('widgets');
+const fmtAgo = (s) => s < 60 ? 'vừa xong' : s < 3600 ? `${Math.floor(s / 60)} phút trước` : s < 86400 ? `${Math.floor(s / 3600)} giờ trước` : `${Math.floor(s / 86400)} ngày trước`;
+function ntStatus(st) {
+  const evs = st.events || [];
+  show('nt-evs-blank', !evs.length);
+  $('nt-evs').replaceChildren(...evs.map((e) => {
+    const r = el('div', 'nt-ev'), t = el('div', 't');
+    const when = e.unix ? new Date(e.unix * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : fmtAgo(e.ago);
+    t.append(el('p', '', e.text), el('p', 'muted small num', when));
+    if (e.error && e.sent < e.total) t.append(el('p', 'small err-t', e.error));
+    const b = !e.total ? badge('Chỉ ghi lại', '') : e.sent === e.total ? badge(e.total > 1 ? `Đã gửi ${e.sent}` : 'Đã gửi', 'ok')
+      : e.sent + e.failed === e.total ? badge(`Lỗi ${e.failed}/${e.total}`, 'bad') : badge('Đang gửi', 'warn');
+    if (!e.total) b.title = 'Lúc đó thông báo đang tắt';
+    r.append(t, b);
+    return r;
+  }));
+  $('nt-q').replaceChildren(...(st.queued ? [badge(`${st.queued} tin chờ gửi`, 'warn')] : []));
+  $('nt-err-t').textContent = st.error || ''; show('nt-err', !!(st.error && nt && nt.on));
+}
+async function loadNotify(statusOnly) {
+  let j;
+  try { const r = await api('/api/notify'); if (!r.ok) throw new Error(await r.text()); j = await r.json(); }
+  catch (e) { if (e.message !== 'login' && !statusOnly) toast('Không tải được cài đặt thông báo.', true); return; }
+  if (!statusOnly || !nt) { nt = j.settings; ntRender(); }
+  ntStatus(j.status || {});
+}
+// rows with a bad chat id are marked; returns false when there is one
+function ntCheckIds() {
+  let ok = true;
+  [...$('nt-chats').children].forEach((r) => {
+    const i = r.querySelector('.nid'), v = i.value.trim(), nm = r.querySelector('.nname').value.trim();
+    const bad = (v || nm) && !NT_ID.test(v);
+    i.setAttribute('aria-invalid', !!bad); if (bad && ok) { i.focus(); ok = false; }
+  });
+  if (!ok) toast('Chat ID là số (nhóm có dấu - ở đầu) hoặc @tên_kênh.', true);
+  return ok;
+}
+async function ntBusy(btn, label, fn) {
+  const old = [...btn.childNodes]; btn.disabled = true; btn.textContent = label;
+  try { await fn(); } catch (e) { if (e.message !== 'login') toast(e.message || 'Không kết nối được thiết bị, thử lại.', true); }
+  btn.replaceChildren(...old); btn.disabled = false; ntDirty();
+}
+$('nt-on').onclick = () => { $('nt-on').setAttribute('aria-checked', $('nt-on').getAttribute('aria-checked') !== 'true'); ntDirty(); };
+['nt-token', 'nt-chats'].forEach((id) => $(id).addEventListener('input', ntDirty));
+NT_EV.forEach((k) => $('nt-' + k).addEventListener('change', ntDirty));
+$('nt-add').onclick = () => { const r = ntChatRow({}); $('nt-chats').append(r); ntDirty(); r.querySelector('.nname').focus(); };
+$('nt-save').onclick = () => {
+  if (!ntCheckIds()) return;
+  ntBusy($('nt-save'), 'Đang lưu…', async () => {
+    const r = await postJSON('/api/notify', ntRead()), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    nt = JSON.parse(t); ntRender(); toast(nt.on ? 'Đã lưu, thông báo đang bật' : 'Đã lưu');
+  });
+};
+$('nt-test').onclick = () => {
+  if (!ntCheckIds()) return;
+  if (!ntChats().length) return toast('Thêm ít nhất một người nhận trước.', true);
+  ntBusy($('nt-test'), 'Đang gửi…', async () => {
+    const r = await postJSON('/api/notify/test', { token: ntToken(), chats: ntChats() }), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    const res = JSON.parse(t), bad = res.filter((x) => !x.ok);
+    [...$('nt-chats').children].forEach((row) => { const i = row.querySelector('.nid'); i.setAttribute('aria-invalid', bad.some((x) => x.id === i.value.trim())); });
+    if (!bad.length) toast(`Đã gửi thử tới ${res.length} người nhận, xem trên Telegram.`);
+    else toast(bad.map((x) => `${(ntChats().find((c) => c.id === x.id) || {}).name || x.id}: ${x.error}`).join(' · '), true);
+  });
+};
+let ntFoundList = [];
+function ntFoundMark() {
+  const have = ntChats().map((c) => c.id);
+  $('nt-found').querySelectorAll('button[data-id]').forEach((b) => { const has = have.includes(b.dataset.id); b.disabled = has || $('nt-chats').children.length >= 10; b.textContent = has ? 'Đã có' : 'Thêm'; });
+}
+$('nt-find').onclick = () => ntBusy($('nt-find'), 'Đang tìm…', async () => {
+  const tok = ntToken(); if (!tok) throw new Error('Nhập token bot trước.');
+  const r = await postJSON('/api/notify/find', { token: tok }), t = await r.text();
+  if (!r.ok) throw new Error(t);
+  const j = JSON.parse(t), box = $('nt-found'), bot = j.bot ? '@' + j.bot : 'bot';
+  ntFoundList = j.chats || [];
+  const head = el('p', 'small muted', ntFoundList.length ? `Những chat đã nhắn cho ${bot} trong 24 giờ qua:` : `Chưa thấy ai nhắn cho ${bot}. Mở t.me/${j.bot || 'tên_bot'} trên Telegram, bấm Start rồi tìm lại.`);
+  box.replaceChildren(head, ...ntFoundList.map((c) => {
+    const row = el('div', 'row1'), tt = el('div', 't'), b = el('button', 'btn'); b.type = 'button'; b.dataset.id = c.id;
+    tt.append(el('p', 'lbl', c.name || c.id), el('p', 'muted small num', [c.type, c.user ? '@' + c.user : '', c.id].filter(Boolean).join(' · ')));
+    b.onclick = () => { $('nt-chats').append(ntChatRow({ id: c.id, name: c.name })); ntDirty(); ntFoundMark(); };
+    row.append(tt, b); return row;
+  }));
+  show('nt-found'); ntFoundMark();
+});
 
 // ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
 let cams = [], camRun = 0;

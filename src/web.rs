@@ -13,7 +13,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, net, nvr, sysmon, tune, tuya, widgets, zgw};
+use crate::{battery, cam, config, net, notify, nvr, sysmon, tune, tuya, widgets, zgw};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -184,6 +184,8 @@ fn status_json() -> String {
         "ap": net::ap_active(),
         "ota": ota_progress(),
         "widgets": widgets::status_json(),
+        // Telegram delivery problem ("" = fine / off)
+        "notify_err": if notify::get().on { notify::last_error() } else { String::new() },
     })
     .to_string()
 }
@@ -273,6 +275,28 @@ fn snapshot_stream(req: Req<'_, '_>, mut r: crate::http::Response, ch: u8) -> HR
     Ok(())
 }
 
+/// Settings sent by the page for a test / chat search: the saved ones overridden by the body,
+/// "on" ignored (a test works before notifications are switched on).
+fn notify_body(j: &serde_json::Value) -> Result<notify::Settings, String> {
+    let saved = notify::get();
+    let mut j = j.clone();
+    if !j.is_object() {
+        j = json!({});
+    }
+    j["on"] = json!(false);
+    if j.get("token").and_then(|v| v.as_str()).map_or(true, |t| t.trim().is_empty()) {
+        j["token"] = json!("***");
+    }
+    if j.get("chats").is_none() {
+        j["chats"] = serde_json::to_value(&saved.chats).unwrap_or_default();
+    }
+    let s = notify::Settings::parse(&j, &saved)?;
+    if s.token.is_empty() {
+        return Err("Chưa nhập token bot".into());
+    }
+    Ok(s)
+}
+
 fn ota(mut req: Req<'_, '_>) -> HResult {
     let total = req.content_len().unwrap_or(0) as usize;
     let mut ota = EspOta::new()?;
@@ -340,7 +364,7 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 30,
+        max_uri_handlers: 36,
         ..Default::default()
     })?;
 
@@ -590,6 +614,15 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         send(req, 200, "application/json", body.as_bytes())
     })?;
 
+    // Gateway health, asked from the gateway now (the page calls it every few seconds while it shows it).
+    s.fn_handler("/api/zgw/system", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match zgw::system() {
+            Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
+            Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
     // Command to a gateway thing, passed through:  {"id": "<thing id>", "cmd": "on|off|toggle|open|close|stop|position",
     // "position": 0..100}. 202 + the gateway's answer once sent over Zigbee; the new state shows in
     // /api/zgw/things and /api/status after the device reports it.
@@ -610,6 +643,58 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         match zgw::command(&id, &b) {
             Ok(r) => send(req, 202, "application/json", r.to_string().as_bytes()),
             Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Telegram notifications (notify.rs): GET = settings (token masked) + recent events,
+    // POST = save the settings (applied live).
+    s.fn_handler("/api/notify", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let body = json!({ "settings": notify::get().masked(), "status": notify::status_json() }).to_string();
+        send(req, 200, "application/json", body.as_bytes())
+    })?;
+
+    s.fn_handler("/api/notify", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 2048)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match notify::Settings::parse(&j, &notify::get()).and_then(notify::set) {
+            Ok(()) => send(req, 200, "application/json", notify::get().masked().to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Test message / chats that wrote to the bot. Body may carry the unsaved token ("***" or
+    // missing = the saved one) and chat list, so they can be tried before saving.
+    s.fn_handler("/api/notify/test", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 2048)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let res = notify_body(&j).and_then(|s| {
+            if s.chats.is_empty() {
+                return Err("Chưa có người nhận nào".into());
+            }
+            notify::test(s.token, s.chats)
+        });
+        match res {
+            Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    s.fn_handler("/api/notify/find", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 2048)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match notify_body(&j).and_then(|s| notify::find(s.token)) {
+            Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 
