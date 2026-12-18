@@ -717,6 +717,76 @@ pub fn pct_decode(v: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+// ---------------------------------------------------------------- search (mDNS)
+
+/// C string from the mDNS library ("" for NULL).
+unsafe fn c_text(p: *const core::ffi::c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        core::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+}
+
+/// IPP printers announcing themselves on the LAN (`_ipp._tcp`, ~3 s): [{"name", "addr"}], addr ready
+/// for the address box (IPv4:port/rp). Uses the mDNS service already running (memory in PSRAM).
+pub fn find() -> Result<Value, String> {
+    use esp_idf_svc::sys::{mdns_query_ptr, mdns_query_results_free, mdns_result_t, EspError};
+    let mut res: *mut mdns_result_t = core::ptr::null_mut();
+    let err = unsafe { mdns_query_ptr(c"_ipp".as_ptr(), c"_tcp".as_ptr(), 3000, 10, &mut res) };
+    EspError::convert(err).map_err(|e| format!("Không dò được mạng ({e})"))?;
+    let mut out: Vec<Value> = Vec::new();
+    let mut r = res;
+    while !r.is_null() {
+        let x = unsafe { &*r };
+        r = x.next;
+        // first IPv4 address of the answer
+        let mut ip = None;
+        let mut a = x.addr;
+        while !a.is_null() {
+            let ad = unsafe { &*a };
+            if ad.addr.type_ == 0 {
+                // ESP_IPADDR_TYPE_V4; stored in network order
+                ip = Some(std::net::Ipv4Addr::from(unsafe { ad.addr.u_addr.ip4.addr }.to_le_bytes()));
+                break;
+            }
+            a = ad.next;
+        }
+        let Some(ip) = ip else { continue };
+        // TXT "rp" = resource path ("ipp/print"), "ty" = make and model
+        let (mut rp, mut ty) = (String::new(), String::new());
+        for i in 0..x.txt_count {
+            let t = unsafe { &*x.txt.add(i) };
+            let key = unsafe { c_text(t.key) };
+            let val = if t.value.is_null() {
+                String::new()
+            } else if x.txt_value_len.is_null() {
+                unsafe { c_text(t.value) }
+            } else {
+                let n = unsafe { *x.txt_value_len.add(i) } as usize;
+                String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(t.value as *const u8, n) }).into_owned()
+            };
+            match key.to_ascii_lowercase().as_str() {
+                "rp" => rp = val,
+                "ty" => ty = val,
+                _ => {}
+            }
+        }
+        let path = if rp.is_empty() { DEFAULT_PATH.to_string() } else { format!("/{}", rp.trim_start_matches('/')) };
+        let addr = format!("{ip}:{}{path}", if x.port == 0 { IPP_PORT } else { x.port });
+        if out.iter().any(|v| v["addr"] == addr.as_str()) {
+            continue; // same printer answered on several interfaces
+        }
+        let inst = unsafe { c_text(x.instance_name) };
+        let name = if inst.is_empty() { ty.clone() } else { inst };
+        out.push(json!({ "name": if name.is_empty() { ip.to_string() } else { name }, "model": ty, "addr": addr }));
+    }
+    if !res.is_null() {
+        unsafe { mdns_query_results_free(res) };
+    }
+    Ok(Value::Array(out))
+}
+
 // ---------------------------------------------------------------- web page
 
 /// GET /api/printer: settings + the printer asked now (null when none is set).

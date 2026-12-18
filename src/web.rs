@@ -887,6 +887,15 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         }
     })?;
 
+    // Printers announcing IPP on the LAN (mDNS, ~3 s): [{"name", "model", "addr"}].
+    s.fn_handler("/api/printer/find", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        match printer::find() {
+            Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
+            Err(e) => send(req, 500, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
     // Print the uploaded file: POST /api/print?name=<file name, %-encoded>&type=<mime>&sides=1|2&pages=N,
     // body = the file. Checked with the printer before the body is read; the body is passed on 4 KB at
     // a time and never kept. 200 + "Máy in đã nhận (job N)", otherwise 4xx/5xx + the reason.

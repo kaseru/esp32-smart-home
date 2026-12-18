@@ -117,6 +117,9 @@ trong `GET /api/printer` (`history`, `busy`), dòng `print:` trong log. Chưa bu
 
 ### 3. Firmware: tìm máy in trong mạng
 
+**Đã làm** (18/12/2026): `POST /api/printer/find` gọi thẳng `mdns_query_ptr` của dịch vụ mDNS đang chạy (`_ipp._tcp`,
+3 s, tối đa 10 máy), trả `[{name, model, addr}]` với `addr` = IPv4:cổng/đường dẫn lấy từ TXT `rp`. Chưa build được.
+
 **Việc làm**
 - API `POST /api/printer/find`: dò mDNS `_ipp._tcp` khoảng 3 giây (dùng mDNS sẵn có), trả danh sách tên máy + địa chỉ
   + đường dẫn in (lấy từ bản ghi TXT `rp`).
