@@ -197,3 +197,7 @@ S3 và chạy 2 giờ.
 ## Thông số bo
 
 (điền ở giai đoạn 0)
+
+Dự kiến (18/12/2026, chưa kiểm trên bo thật): bo dòng Guition JC-P4. Người dùng gửi ảnh bản 10.1" `JC8012P4A1C`
+(800×1280 màn dọc, chip P4 **v3.2**, firmware mẫu ESP-Brookesia, có camera, loa). Bản 7" cùng dòng nhiều khả năng là
+`JC1060P470C`: 1024×600 nằm ngang, màn JD9165, cảm ứng GT911. Có bo thì đối chiếu lại từng dòng.
