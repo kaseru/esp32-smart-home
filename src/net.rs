@@ -182,6 +182,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             let ip: Ipv4Addr = a.ip();
             *IP.lock().unwrap() = ip.to_string();
             set_sta(StaState::Connected);
+            crate::weather::kick();
             arm_ap_timer(false);
             stop_ap();
             log::info!("got ip {ip}");

@@ -117,6 +117,9 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 
 ### Giai đoạn 1 — Lưới, mẫu bố cục, thẻ camera
 
+> Đã code ở v0.7.44 (`src/grid.rs`, thẻ "Màn hình 7"" ở trang Hệ thống). Chưa build, chưa kiểm bằng bộ mô phỏng
+> trên thiết bị. Đường video vào thẻ camera tạm dùng `scale_i420` có stride; giai đoạn 5 của P4_7INCH_PLAN thay sau.
+
 **Việc làm:**
 - Trong `src/ui.rs`, khi màn rộng ≥ 1024 thì vẽ theo lưới thay cho giao diện cũ.
 - Bố cục gồm mẫu đã chọn và danh sách thẻ theo ô. Đọc từ NVS lúc khởi động và khi web lưu.
@@ -135,6 +138,9 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 
 ### Giai đoạn 2 — Thẻ nút và thẻ cảm biến (widget đang có)
 
+> Đã code ở v0.7.44. Chưa build, chưa kiểm. Thẻ đã gán: bấm vào ô để đổi loại hoặc chọn "Để trống" để gỡ (một hộp
+> thoại thay cho hai nút đổi / gỡ).
+
 **Việc làm:**
 - Các thẻ: công tắc, rèm / cửa cuốn, nhóm nút, cảm biến, cửa / chuyển động, trong nhà. Dữ liệu và lệnh đi qua widget
   như thanh nút hiện tại, nên Tuya, Zigbee, Telegram, Tự động, Apple Home không phải sửa.
@@ -150,6 +156,9 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 
 ### Giai đoạn 3 — Thẻ giờ và lịch, thẻ hệ thống
 
+> Đã code ở v0.7.44 (`src/lunar.rs`). Bản Python của thuật toán khớp lịch Việt Nam ở 6 ngày thử (Tết 2025, 2026,
+> 2027; 1/6 nhuận và 1/7 năm 2025; 5/5 năm 2023). Chưa build trên thiết bị.
+
 **Việc làm:**
 - Thẻ giờ và lịch: giờ theo đồng hồ mạng (SNTP đang có), thứ, ngày dương lịch và ngày âm lịch ở mọi cỡ thẻ. Cỡ ≥ 3×1
   thêm tháng âm (có "nhuận"), năm can chi, và đánh dấu ngày mùng 1, ngày rằm. Âm lịch tính ngay trên máy theo múi
@@ -163,6 +172,8 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 - Số trên thẻ hệ thống khớp mục "Chẩn đoán".
 
 ### Giai đoạn 4 — Thẻ thời tiết ngoài trời
+
+> Đã code ở v0.7.44 (`src/weather.rs`). Chưa build, chưa đo heap khi hỏi thời tiết.
 
 **Việc làm:**
 - Trang web thêm ô nhập vĩ độ / kinh độ, kèm ghi chú dữ liệu gửi tới Open-Meteo.
@@ -195,6 +206,9 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 - Danh sách góp ý gửi lại để chỉnh.
 
 ### Giai đoạn 6 — Thẻ Tự động và thẻ camera phụ
+
+> Phần chạy được trên S3 đã code ở v0.7.44: thẻ Tự động, thẻ camera phụ hiện số kênh và chạm để đổi kênh chính.
+> Ảnh chụp giải mã JPEG phần cứng chờ bo P4.
 
 **Việc làm:**
 - Thẻ Tự động: liệt kê các quy tắc trong `src/rules.rs`. Chạm vào một quy tắc thì bật/tắt nó, lưu như khi bật/tắt

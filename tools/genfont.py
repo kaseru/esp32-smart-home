@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Render a TTF into a 4bpp anti-aliased bitmap font Rust source (ASCII + Vietnamese).
 
-usage: genfont.py <font.ttf> <pixel_size> <name> <out.rs>
+usage: genfont.py <font.ttf> <pixel_size> <name> <out.rs> [digits]
   e.g. genfont.py BeVietnamPro-SemiBold.ttf 16 font_16 src/fonts/font_16.rs
+  "digits" = only numbers, time / temperature signs and '?' (big fonts of the 7" tiles)
 """
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
 VI = ("àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ")
 CHARS = sorted(set(chr(c) for c in range(0x20, 0x7F)) | set(VI) | set(VI.upper()) | set("°•…–"))
+DIGITS = sorted(set("0123456789 :,.-+%°?–CW"))
 
 
 def main():
     ttf, size, name, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    chars = DIGITS if sys.argv[5:] == ["digits"] else CHARS
     font = ImageFont.truetype(ttf, size)
     ascent, descent = font.getmetrics()
     line_h = ascent + descent
     glyphs, bitmap = [], bytearray()
-    for ch in CHARS:
+    for ch in chars:
         adv = round(font.getlength(ch))
         x0, y0, x1, y1 = font.getbbox(ch)  # relative to baseline-origin at (0, ascent)
         w, h = max(0, x1 - x0), max(0, y1 - y0)

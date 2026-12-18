@@ -1,0 +1,1176 @@
+//! 7" screen (1024x600 and wider): a grid of tiles like the Windows Start screen, 8 columns x 5
+//! rows of 128x120 cells. The user picks a layout template (A–D) on the web page and puts a tile
+//! in each slot: camera (5x3 = 640x360, the sub-stream at its own size), widget tiles (switch,
+//! shutter, button group, sensor, contact, indoor), outdoor weather, clock with the lunar date,
+//! system, automations, extra camera. Tiles point at widgets by their fixed id, like the rules.
+//!
+//! Stored as one JSON string in NVS ("app"/"grid"), applied live. Nothing saved yet = template A
+//! filled with the widgets there are. The code does not depend on the chip: the S3 build draws it
+//! off-screen for the preview on the web page (board "p4_7").
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::font::{Font, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
+use crate::gfx::*;
+use crate::widgets::{self, Act, Kind, Widget};
+use crate::{cam, config, lcd, lunar, net, rules, sysmon, weather};
+
+/// Screen size the grid is made for.
+pub const SW: i32 = 1024;
+pub const SH: i32 = 600;
+/// One cell.
+const CW: i32 = 128;
+const CH: i32 = 120;
+/// Inset of a tile inside its cells (half the gap between two tiles).
+const GAP: i32 = 4;
+const R: i32 = 14;
+const NVS_KEY: &str = "grid";
+/// Buttons inside a tile, a little lighter than the tile.
+const PANEL2: u16 = rgb(48, 56, 70);
+/// Open door / motion: darker amber so white text stays readable.
+const ALERT: u16 = rgb(196, 112, 0);
+/// A tapped tile stays highlighted this long, or until its device reports back.
+const PRESS_MS: u128 = 1500;
+
+// ---------------------------------------------------------------- templates
+
+/// A slot of a template, in cells: column, row, width, height.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    c: u8,
+    r: u8,
+    w: u8,
+    h: u8,
+}
+
+const fn s(c: u8, r: u8, w: u8, h: u8) -> Slot {
+    Slot { c, r, w, h }
+}
+
+/// A: camera, right column (3x1 + 3x2), a row of 8 tall buttons.
+const TPL_A: [Slot; 11] =
+    [s(0, 0, 5, 3), s(5, 0, 3, 1), s(5, 1, 3, 2), s(0, 3, 1, 2), s(1, 3, 1, 2), s(2, 3, 1, 2), s(3, 3, 1, 2), s(4, 3, 1, 2), s(5, 3, 1, 2), s(6, 3, 1, 2), s(7, 3, 1, 2)];
+/// B: camera, two right columns (1x1 + 2x1 three times), a bottom row 3x2, 3x2, 2x2.
+const TPL_B: [Slot; 10] =
+    [s(0, 0, 5, 3), s(5, 0, 1, 1), s(6, 0, 2, 1), s(5, 1, 1, 1), s(6, 1, 2, 1), s(5, 2, 1, 1), s(6, 2, 2, 1), s(0, 3, 3, 2), s(3, 3, 3, 2), s(6, 3, 2, 2)];
+/// C: no camera, two rows of four 2x2 tiles and a bottom row of four 2x1.
+const TPL_C: [Slot; 12] = [
+    s(0, 0, 2, 2),
+    s(2, 0, 2, 2),
+    s(4, 0, 2, 2),
+    s(6, 0, 2, 2),
+    s(0, 2, 2, 2),
+    s(2, 2, 2, 2),
+    s(4, 2, 2, 2),
+    s(6, 2, 2, 2),
+    s(0, 4, 2, 1),
+    s(2, 4, 2, 1),
+    s(4, 4, 2, 1),
+    s(6, 4, 2, 1),
+];
+/// D: camera over the whole screen, four buttons floating down the right edge.
+const TPL_D: [Slot; 5] = [s(0, 0, 8, 5), s(7, 0, 1, 1), s(7, 1, 1, 1), s(7, 2, 1, 1), s(7, 3, 1, 1)];
+
+pub const TPLS: [&str; 4] = ["A", "B", "C", "D"];
+
+fn slots(tpl: &str) -> &'static [Slot] {
+    match tpl {
+        "B" => &TPL_B,
+        "C" => &TPL_C,
+        "D" => &TPL_D,
+        _ => &TPL_A,
+    }
+}
+
+impl Slot {
+    /// Pixel rectangle of the slot's cells (x, y, w, h).
+    fn cells(&self) -> (i32, i32, i32, i32) {
+        (self.c as i32 * CW, self.r as i32 * CH, self.w as i32 * CW, self.h as i32 * CH)
+    }
+
+    /// The tile drawn in it, inset by half a gap.
+    fn rect(&self) -> (i32, i32, i32, i32) {
+        let (x, y, w, h) = self.cells();
+        (x + GAP, y + GAP, w - 2 * GAP, h - 2 * GAP)
+    }
+}
+
+// ---------------------------------------------------------------- tile kinds
+
+struct KindInfo {
+    t: &'static str,
+    name: &'static str,
+    /// Smallest slot (columns, rows).
+    min: (u8, u8),
+    /// Widget kind picked for it ("" = no widget).
+    pick: &'static str,
+    /// How many widgets (min, max).
+    n: (usize, usize),
+}
+
+const fn k(t: &'static str, name: &'static str, min: (u8, u8), pick: &'static str, n: (usize, usize)) -> KindInfo {
+    KindInfo { t, name, min, pick, n }
+}
+
+const KINDS: [KindInfo; 12] = [
+    k("cam", "Camera", (5, 3), "", (0, 0)),
+    k("sw", "Công tắc", (1, 1), "switch", (1, 1)),
+    k("sh", "Rèm / cửa cuốn", (2, 1), "shutter", (1, 1)),
+    k("grp", "Nhóm nút", (2, 2), "switch", (2, 6)),
+    k("sen", "Cảm biến", (1, 1), "sensor", (1, 1)),
+    k("con", "Cửa / chuyển động", (1, 1), "contact", (1, 1)),
+    k("in", "Trong nhà", (2, 1), "sensor", (1, 4)),
+    k("wx", "Thời tiết ngoài trời", (2, 1), "", (0, 0)),
+    k("clk", "Giờ và lịch", (2, 1), "", (0, 0)),
+    k("sys", "Hệ thống", (2, 1), "", (0, 0)),
+    k("rule", "Tự động", (2, 2), "", (0, 0)),
+    k("cam2", "Camera phụ", (2, 2), "", (0, 0)),
+];
+
+fn kind_info(t: &str) -> Option<&'static KindInfo> {
+    KINDS.iter().find(|k| k.t == t)
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Switch => "switch",
+        Kind::Shutter => "shutter",
+        Kind::Sensor => "sensor",
+        Kind::Contact => "contact",
+    }
+}
+
+// ---------------------------------------------------------------- layout
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tile {
+    /// Kind (`KINDS`), "" = empty slot.
+    #[serde(default)]
+    pub t: String,
+    /// Widget ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub w: Vec<String>,
+    /// Extra camera: NVR channel (1-based).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ch: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub tpl: String,
+    /// One per slot of the template.
+    #[serde(default)]
+    pub tiles: Vec<Tile>,
+    /// Home coordinates for the weather (sent to Open-Meteo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
+}
+
+static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
+/// Bumped on every change of the layout (full redraw).
+static GEN: AtomicU32 = AtomicU32::new(0);
+/// The camera tile covers the whole screen.
+static ZOOM: AtomicBool = AtomicBool::new(false);
+/// Tapped tile (slot, part, when) for the highlight.
+static PRESS: Mutex<Option<(usize, usize, Instant)>> = Mutex::new(None);
+
+fn tile(t: &str, w: Option<&Widget>) -> Tile {
+    Tile { t: t.into(), w: w.map(|w| vec![w.id.clone()]).unwrap_or_default(), ch: 0 }
+}
+
+/// Nothing saved yet: template A with the camera, the clock, the first shutter (else the
+/// weather) and the other widgets on the bottom row.
+fn default_layout() -> Layout {
+    let list = widgets::get();
+    let mut tiles = vec![Tile::default(); TPL_A.len()];
+    tiles[0] = tile("cam", None);
+    tiles[1] = tile("clk", None);
+    let shutter = list.iter().find(|w| w.kind == Kind::Shutter);
+    tiles[2] = match shutter {
+        Some(w) => tile("sh", Some(w)),
+        None => tile("wx", None),
+    };
+    let mut n = 3;
+    for w in list.iter().filter(|w| w.kind != Kind::Shutter && !w.id.is_empty()) {
+        if n >= tiles.len() {
+            break;
+        }
+        let t = match w.kind {
+            Kind::Switch => "sw",
+            Kind::Sensor => "sen",
+            Kind::Contact => "con",
+            Kind::Shutter => continue,
+        };
+        tiles[n] = tile(t, Some(w));
+        n += 1;
+    }
+    Layout { tpl: "A".into(), tiles, lat: None, lon: None }
+}
+
+/// Layout in force.
+pub fn get() -> Layout {
+    LAYOUT.lock().unwrap().clone().unwrap_or_else(default_layout)
+}
+
+pub fn gen() -> u32 {
+    GEN.load(Ordering::Relaxed)
+}
+
+/// Home coordinates, when set.
+pub fn coords() -> Option<(f64, f64)> {
+    let l = get();
+    l.lat.zip(l.lon)
+}
+
+/// The layout has a weather tile.
+pub fn uses_weather() -> bool {
+    get().tiles.iter().any(|t| t.t == "wx")
+}
+
+pub fn load() {
+    let l = config::load_str(NVS_KEY).and_then(|s| match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|j| parse(&j)) {
+        Ok(l) => Some(l),
+        Err(e) => {
+            log::error!("stored grid layout invalid: {e}");
+            None
+        }
+    });
+    log::info!("grid layout: {}", l.as_ref().map_or("default".to_string(), |l| l.tpl.clone()));
+    *LAYOUT.lock().unwrap() = l;
+    GEN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Check a layout sent by the web page. Widgets deleted later just show "Chưa gán".
+pub fn parse(j: &Value) -> Result<Layout, String> {
+    let mut l: Layout = serde_json::from_value(j.clone()).map_err(|e| format!("Bố cục không hợp lệ: {e}"))?;
+    if !TPLS.contains(&l.tpl.as_str()) {
+        return Err("Mẫu bố cục không hợp lệ".into());
+    }
+    let sl = slots(&l.tpl);
+    l.tiles.resize(sl.len(), Tile::default());
+    let list = widgets::get();
+    for (i, (t, s)) in l.tiles.iter_mut().zip(sl).enumerate() {
+        if t.t.is_empty() {
+            *t = Tile::default();
+            continue;
+        }
+        let k = kind_info(&t.t).ok_or(format!("Ô {}: loại thẻ không hợp lệ", i + 1))?;
+        if s.w < k.min.0 || s.h < k.min.1 {
+            return Err(format!("Ô {}: thẻ {} cần ô ít nhất {}×{}", i + 1, k.name, k.min.0, k.min.1));
+        }
+        if k.pick.is_empty() {
+            t.w.clear();
+        } else {
+            if t.w.len() < k.n.0 || t.w.len() > k.n.1 {
+                return Err(if k.n.0 == k.n.1 {
+                    format!("Ô {}: chọn {} widget", i + 1, k.n.0)
+                } else {
+                    format!("Ô {}: chọn {} đến {} widget", i + 1, k.n.0, k.n.1)
+                });
+            }
+            for id in &t.w {
+                match list.iter().find(|w| &w.id == id) {
+                    Some(w) if kind_name(w.kind) == k.pick => {}
+                    Some(_) => return Err(format!("Ô {}: widget không đúng loại cho thẻ {}", i + 1, k.name)),
+                    None => return Err(format!("Ô {}: widget không còn", i + 1)),
+                }
+            }
+        }
+        if t.t == "cam2" {
+            if !(1..=64).contains(&t.ch) {
+                return Err(format!("Ô {}: kênh camera phụ từ 1 đến 64", i + 1));
+            }
+        } else {
+            t.ch = 0;
+        }
+    }
+    match (l.lat, l.lon) {
+        (None, None) => {}
+        (Some(a), Some(o)) if (-90.0..=90.0).contains(&a) && (-180.0..=180.0).contains(&o) => {
+            // 4 decimals = ~11 m, plenty for the weather and not more precise than needed
+            l.lat = Some((a * 1e4).round() / 1e4);
+            l.lon = Some((o * 1e4).round() / 1e4);
+        }
+        _ => return Err("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180".into()),
+    }
+    Ok(l)
+}
+
+/// Save a checked layout and apply it now.
+pub fn set(l: Layout) -> Result<(), String> {
+    let s = serde_json::to_string(&l).map_err(|e| e.to_string())?;
+    if !config::save_str(NVS_KEY, &s) {
+        return Err("Lỗi lưu NVS".into());
+    }
+    if !l.tiles.iter().any(|t| t.t == "cam") {
+        ZOOM.store(false, Ordering::Relaxed);
+    }
+    *LAYOUT.lock().unwrap() = Some(l);
+    GEN.fetch_add(1, Ordering::Relaxed);
+    weather::kick();
+    Ok(())
+}
+
+/// GET /api/grid: layout in force, templates, tile kinds, weather.
+pub fn status_json() -> Value {
+    let tpls: serde_json::Map<String, Value> =
+        TPLS.iter().map(|t| (t.to_string(), Value::from(slots(t).iter().map(|s| json!([s.c, s.r, s.w, s.h])).collect::<Vec<_>>()))).collect();
+    let kinds: Vec<Value> = KINDS.iter().map(|k| json!({ "t": k.t, "name": k.name, "min": [k.min.0, k.min.1], "pick": k.pick, "n": [k.n.0, k.n.1] })).collect();
+    json!({
+        "layout": get(),
+        "saved": LAYOUT.lock().unwrap().is_some(),
+        "tpls": tpls,
+        "kinds": kinds,
+        "screen": [SW, SH],
+        "wx": weather::status_json(),
+    })
+}
+
+// ---------------------------------------------------------------- camera
+
+/// The camera tile is shown full screen.
+pub fn zoomed() -> bool {
+    ZOOM.load(Ordering::Relaxed)
+}
+
+/// Where the live video goes (x, y, w, h): the whole screen when zoomed, else the camera tile;
+/// None = the layout has no camera tile.
+pub fn cam_rect(zoom: bool) -> Option<(i32, i32, i32, i32)> {
+    let l = get();
+    let cam = l.tiles.iter().zip(slots(&l.tpl)).find(|(t, _)| t.t == "cam").map(|(_, s)| s.cells())?;
+    Some(if zoom { (0, 0, SW, SH) } else { cam })
+}
+
+// ---------------------------------------------------------------- text helpers
+
+/// `t` cut with "…" to fit `max` px in font `f`.
+fn fit(f: &Font, t: &str, max: i32) -> String {
+    if f.text_width(t) <= max {
+        return t.to_string();
+    }
+    let mut s = String::new();
+    for ch in t.chars() {
+        s.push(ch);
+        if f.text_width(&s) + f.text_width("…") > max {
+            s.pop();
+            break;
+        }
+    }
+    s.trim_end().to_string() + "…"
+}
+
+/// Up to `lines` lines of `t` within `max` px, cut at spaces; the last one ends with "…" when
+/// there is more.
+fn wrap(f: &Font, t: &str, max: i32, lines: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let words: Vec<&str> = t.split_whitespace().collect();
+    for (n, w) in words.iter().enumerate() {
+        let next = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+        if f.text_width(&next) <= max || cur.is_empty() {
+            cur = next;
+            continue;
+        }
+        if out.len() + 1 >= lines {
+            // last line: keep the rest, `fit` cuts it with "…"
+            cur = format!("{cur} {}", words[n..].join(" "));
+            break;
+        }
+        out.push(std::mem::take(&mut cur));
+        cur = w.to_string();
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out.truncate(lines);
+    out.iter().map(|l| fit(f, l, max)).collect()
+}
+
+/// Only characters of the big digit fonts.
+fn digits_only(t: &str) -> bool {
+    t.chars().all(|c| "0123456789 :,.-+%°?–CW".contains(c))
+}
+
+/// Biggest font for value `t` within `max_w` x `max_h` (the digit fonts only for numbers).
+fn big_font(t: &str, max_w: i32, max_h: i32) -> &'static Font {
+    let fonts: [&'static Font; 5] = [&FONT_72, &FONT_48, &FONT_30, &FONT_22, &FONT_16];
+    for f in fonts {
+        let digit = std::ptr::eq(f, &FONT_72) || std::ptr::eq(f, &FONT_48);
+        if digit && !digits_only(t) {
+            continue;
+        }
+        if f.text_width(t) <= max_w && f.ascent as i32 <= max_h {
+            return f;
+        }
+    }
+    &FONT_16
+}
+
+/// Top of a text line whose ascent ends `bottom` px down (the line's baseline at `bottom`).
+fn top_for_baseline(f: &Font, bottom: i32) -> i32 {
+    bottom - f.ascent as i32
+}
+
+// ---------------------------------------------------------------- painting
+
+fn card(c: &mut Canvas, r: (i32, i32, i32, i32), col: u16, over: bool) {
+    let (x, y, w, h) = r;
+    if over {
+        c.round_rect_a(x, y, w, h, R, if col == PANEL { BLACK } else { col }, if col == PANEL { 9 } else { 12 });
+    } else {
+        c.round_rect(x, y, w, h, R, col);
+    }
+}
+
+fn pressed(slot: usize, part: usize) -> bool {
+    PRESS.lock().unwrap().is_some_and(|(s, p, t)| s == slot && p == part && t.elapsed().as_millis() < PRESS_MS)
+}
+
+fn widget<'a>(list: &'a [Widget], id: &str) -> Option<&'a Widget> {
+    list.iter().find(|w| w.id == id)
+}
+
+/// The widget's source is up and the device answers.
+fn up(w: &Widget) -> bool {
+    widgets::link_up(w) && !widgets::zgw_offline(w)
+}
+
+/// Name of the widget in the top-left corner, up to `lines` lines. Returns the y under it.
+fn name(c: &mut Canvas, r: (i32, i32, i32, i32), t: &str, col: u16, lines: usize) -> i32 {
+    let (x, y, w, _) = r;
+    let mut ty = y + 8;
+    for l in wrap(&FONT_22, t, w - 24, lines) {
+        c.text(&FONT_22, x + 12, ty, &l, col);
+        ty += FONT_22.line_height as i32 - 2;
+    }
+    ty
+}
+
+/// Lines of the name that fit above a value of height `value_h` in a tile `h` high.
+fn name_lines(h: i32, value_h: i32) -> usize {
+    (((h - 16 - value_h) / (FONT_22.line_height as i32 - 2)).max(1) as usize).min(3)
+}
+
+fn paint_empty(c: &mut Canvas, r: (i32, i32, i32, i32)) {
+    let (x, y, w, h) = r;
+    c.round_rect(x, y, w, h, R, PANEL);
+    c.round_rect(x + 2, y + 2, w - 4, h - 4, R - 2, BG);
+}
+
+/// A tile whose widget was deleted.
+fn paint_unset(c: &mut Canvas, r: (i32, i32, i32, i32), kind: &str, over: bool) {
+    card(c, r, PANEL, over);
+    let (x, y, w, h) = r;
+    name(c, r, kind, MUTED, 2);
+    c.text(&FONT_16, x + 12, y + h - 12 - FONT_16.line_height as i32, &fit(&FONT_16, "Chưa gán", w - 24), MUTED);
+}
+
+fn paint_switch(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, hl: bool, over: bool) {
+    let (x, y, tw, th) = r;
+    let ok = up(w);
+    let on = widgets::is_on(w) == Some(true);
+    let bg = if !ok {
+        PANEL
+    } else if hl {
+        ACCENT
+    } else if on {
+        GREEN
+    } else {
+        PANEL
+    };
+    card(c, r, bg, over);
+    let (fg, sub) = if bg == PANEL { (WHITE, MUTED) } else { (BLACK, BLACK) };
+    let (st, f): (&str, &Font) = if !ok {
+        ("Mất kết nối", &FONT_16)
+    } else {
+        (
+            match widgets::is_on(w) {
+                Some(true) => "Bật",
+                Some(false) => "Tắt",
+                None => "–",
+            },
+            &FONT_30,
+        )
+    };
+    name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
+    c.text(f, x + 12, y + th - 10 - f.line_height as i32, &fit(f, st, tw - 24), if ok { fg } else { MUTED });
+}
+
+fn paint_contact(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool) {
+    let (x, y, tw, th) = r;
+    let ok = up(w);
+    let on = ok && widgets::is_on(w) == Some(true);
+    card(c, r, if on { ALERT } else { PANEL }, over);
+    let sub = if on { WHITE } else { MUTED };
+    let t = widgets::text(w);
+    let f: &Font = if !ok || t.chars().count() > 10 { &FONT_22 } else { &FONT_30 };
+    name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
+    c.text(f, x + 12, y + th - 10 - f.line_height as i32, &fit(f, &t, tw - 24), if ok { WHITE } else { MUTED });
+}
+
+fn paint_sensor(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    let num = widgets::number(w).filter(|_| up(w)).map(widgets::fmt_num);
+    let Some(num) = num else {
+        let t = widgets::text(w);
+        name(c, r, &w.name, MUTED, name_lines(th, FONT_30.line_height as i32));
+        c.text(&FONT_22, x + 12, y + th - 12 - FONT_22.line_height as i32, &fit(&FONT_22, &t, tw - 24), MUTED);
+        return;
+    };
+    let unit = widgets::unit(w).to_string();
+    // the unit in the digit font when it can, else in the normal font next to the number
+    let joined = if unit.starts_with('°') || unit.starts_with('%') { format!("{num}{unit}") } else { num.clone() };
+    let rest = if joined == num && !unit.is_empty() { unit.clone() } else { String::new() };
+    let rest_w = if rest.is_empty() { 0 } else { FONT_22.text_width(&rest) + 6 };
+    let max_h = (th - 16 - (FONT_22.line_height as i32 - 2)).min(if th > 200 { 72 } else { 48 });
+    let f = big_font(&joined, tw - 24 - rest_w, max_h);
+    name(c, r, &w.name, MUTED, name_lines(th, f.ascent as i32));
+    let base = y + th - 14;
+    let wv = c.text(f, x + 12, top_for_baseline(f, base), &joined, WHITE);
+    if !rest.is_empty() {
+        c.text(&FONT_22, x + 12 + wv + 6, top_for_baseline(&FONT_22, base), &fit(&FONT_22, &rest, tw - 30 - wv), MUTED);
+    }
+}
+
+/// Open / stop / close buttons of a shutter tile (x, y, w, h).
+fn shutter_btn(r: (i32, i32, i32, i32), i: usize) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = r;
+    let bh = (h - 52).clamp(40, 72);
+    let bw = (w - 24 - 2 * 8) / 3;
+    (x + 12 + i as i32 * (bw + 8), y + h - 10 - bh, bw, bh)
+}
+
+fn paint_shutter(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, w: &Widget, over: bool) {
+    let (x, y, tw, _) = r;
+    let ok = up(w);
+    card(c, r, PANEL, over);
+    let st = widgets::text(w);
+    let stw = FONT_16.text_width(&st).min(tw / 2);
+    c.text(&FONT_22, x + 12, y + 8, &fit(&FONT_22, &w.name, tw - 36 - stw), WHITE);
+    c.text(&FONT_16, x + tw - 12 - stw, y + 12, &fit(&FONT_16, &st, stw), MUTED);
+    const LABEL: [&str; 3] = ["Mở", "Dừng", "Đóng"];
+    let accent = [GREEN, AMBER, RED];
+    for i in 0..3 {
+        let (bx, by, bw, bh) = shutter_btn(r, i);
+        let hl = ok && pressed(slot, i);
+        c.round_rect(bx, by, bw, bh, 10, if hl { accent[i] } else { PANEL2 });
+        let fg = if !ok {
+            MUTED
+        } else if hl {
+            BLACK
+        } else {
+            WHITE
+        };
+        let cx = bx + bw / 2;
+        let label_y = by + bh - 6 - FONT_16.line_height as i32;
+        let icon_y = by + (label_y - by) / 2 + 2;
+        match i {
+            0 => c.triangle_up(cx, icon_y, 9, fg),
+            1 => c.fill(cx - 5, icon_y - 5, 10, 10, fg),
+            _ => c.triangle_down(cx, icon_y, 9, fg),
+        }
+        c.text_center(&FONT_16, cx, label_y, LABEL[i], fg);
+    }
+}
+
+/// Cell `i` of `n` in a button group (x, y, w, h).
+fn group_cell(r: (i32, i32, i32, i32), n: usize, i: usize) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = r;
+    let cols = if n <= 2 { n.max(1) } else if w >= 360 || n == 3 { 3.min(n) } else { 2 };
+    let rows = n.div_ceil(cols);
+    let (cw, ch) = ((w - 16 - 6 * (cols as i32 - 1)) / cols as i32, (h - 16 - 6 * (rows as i32 - 1)) / rows as i32);
+    let (cc, rr) = ((i % cols) as i32, (i / cols) as i32);
+    (x + 8 + cc * (cw + 6), y + 8 + rr * (ch + 6), cw, ch)
+}
+
+fn paint_group(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, ids: &[String], list: &[Widget], over: bool) {
+    card(c, r, PANEL, over);
+    for (i, id) in ids.iter().enumerate() {
+        let (bx, by, bw, bh) = group_cell(r, ids.len(), i);
+        let Some(w) = widget(list, id) else {
+            c.round_rect(bx, by, bw, bh, 10, PANEL2);
+            c.text(&FONT_16, bx + 8, by + 6, &fit(&FONT_16, "Chưa gán", bw - 16), MUTED);
+            continue;
+        };
+        let ok = up(w);
+        let on = widgets::is_on(w) == Some(true);
+        let bg = if !ok {
+            PANEL2
+        } else if pressed(slot, i) {
+            ACCENT
+        } else if on {
+            GREEN
+        } else {
+            PANEL2
+        };
+        c.round_rect(bx, by, bw, bh, 10, bg);
+        let (fg, sub) = if bg == PANEL2 { (WHITE, MUTED) } else { (BLACK, BLACK) };
+        let lines = if bh >= 80 { 2 } else { 1 };
+        let mut ty = by + 6;
+        for l in wrap(&FONT_16, &w.name, bw - 16, lines) {
+            c.text(&FONT_16, bx + 8, ty, &l, sub);
+            ty += FONT_16.line_height as i32;
+        }
+        let st = if !ok {
+            "Mất kết nối"
+        } else {
+            match widgets::is_on(w) {
+                Some(true) => "Bật",
+                Some(false) => "Tắt",
+                None => "–",
+            }
+        };
+        let f: &Font = if ok && bh >= 64 { &FONT_22 } else { &FONT_16 };
+        c.text(f, bx + 8, by + bh - 6 - f.line_height as i32, &fit(f, st, bw - 16), if ok { fg } else { MUTED });
+    }
+}
+
+/// Indoor tile: 1–4 sensors of a room, one per row (one sensor = like a sensor tile).
+fn paint_indoor(c: &mut Canvas, r: (i32, i32, i32, i32), ids: &[String], list: &[Widget], over: bool) {
+    if ids.len() == 1 {
+        if let Some(w) = widget(list, &ids[0]) {
+            return paint_sensor(c, r, w, over);
+        }
+    }
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    let n = ids.len().max(1) as i32;
+    let row = (th - 16) / n;
+    let vf: &Font = if row >= 44 {
+        &FONT_30
+    } else if row >= 30 {
+        &FONT_22
+    } else {
+        &FONT_16
+    };
+    for (i, id) in ids.iter().enumerate() {
+        let ry = y + 8 + i as i32 * row;
+        let (label, value, ok) = match widget(list, id) {
+            Some(w) => (w.name.clone(), widgets::text(w), up(w)),
+            None => ("Chưa gán".to_string(), String::new(), false),
+        };
+        let vw = vf.text_width(&value).min(tw / 2);
+        c.text(vf, x + tw - 12 - vw, ry + (row - vf.line_height as i32) / 2, &fit(vf, &value, vw), if ok { WHITE } else { MUTED });
+        c.text(&FONT_16, x + 12, ry + (row - FONT_16.line_height as i32) / 2, &fit(&FONT_16, &label, tw - 36 - vw), MUTED);
+    }
+}
+
+/// Weather icon about `s` px wide centred on (cx, cy); `bg` = colour behind it (for the moon).
+fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
+    const SUN: u16 = rgb(255, 196, 40);
+    const MOON: u16 = rgb(226, 232, 240);
+    const CLOUD: u16 = rgb(200, 208, 220);
+    const DARK_CLOUD: u16 = rgb(140, 150, 166);
+    const DROP: u16 = rgb(90, 170, 255);
+    let sky = |c: &mut Canvas, x: i32, y: i32, r: i32| {
+        if day {
+            c.disc(x, y, r, SUN);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = ((a.cos() * r as f32 * 1.55) as i32, (a.sin() * r as f32 * 1.55) as i32);
+                c.disc(x + dx, y + dy, (r / 5).max(2), SUN);
+            }
+        } else {
+            c.disc(x, y, r, MOON);
+            c.disc(x + r / 2, y - r / 3, r, bg);
+        }
+    };
+    let cloud = |c: &mut Canvas, x: i32, y: i32, s: i32, col: u16| {
+        c.disc(x - s * 18 / 100, y + s * 4 / 100, s * 17 / 100, col);
+        c.disc(x + s * 2 / 100, y - s * 7 / 100, s * 23 / 100, col);
+        c.disc(x + s * 22 / 100, y + s * 5 / 100, s * 16 / 100, col);
+        c.round_rect(x - s * 36 / 100, y + s * 2 / 100, s * 74 / 100, s * 19 / 100, s * 9 / 100, col);
+    };
+    let drops = |c: &mut Canvas, x: i32, y: i32, s: i32, n: i32| {
+        for k in 0..n {
+            let dx = x - s * 20 / 100 + k * s * 20 / 100;
+            for j in 0..s * 18 / 100 {
+                c.fill(dx - j / 3, y + j, 3, 1, DROP);
+            }
+        }
+    };
+    match code {
+        0 => sky(c, cx, cy, s * 24 / 100),
+        1 | 2 => {
+            sky(c, cx - s * 14 / 100, cy - s * 12 / 100, s * 18 / 100);
+            cloud(c, cx + s * 6 / 100, cy + s * 8 / 100, s * 80 / 100, CLOUD);
+        }
+        45 | 48 => {
+            for k in 0..3 {
+                c.round_rect(cx - s * 36 / 100 + (k % 2) * s * 8 / 100, cy - s * 18 / 100 + k * s * 16 / 100, s * 64 / 100, s * 8 / 100, s * 4 / 100, CLOUD);
+            }
+        }
+        51..=67 | 80..=82 => {
+            if (80..=82).contains(&code) {
+                sky(c, cx - s * 16 / 100, cy - s * 18 / 100, s * 15 / 100);
+            }
+            cloud(c, cx, cy - s * 10 / 100, s, CLOUD);
+            drops(c, cx, cy + s * 16 / 100, s, if code >= 61 { 3 } else { 2 });
+        }
+        95..=99 => {
+            cloud(c, cx, cy - s * 10 / 100, s, DARK_CLOUD);
+            // lightning bolt
+            let (bx, by) = (cx - s * 4 / 100, cy + s * 10 / 100);
+            for j in 0..s * 30 / 100 {
+                let off = if j < s * 15 / 100 { -j / 2 } else { -(s * 15 / 100) / 2 + (j - s * 15 / 100) / 2 - s * 4 / 100 };
+                c.fill(bx + off + s * 6 / 100, by + j, (s * 8 / 100).max(3), 1, SUN);
+            }
+        }
+        _ => cloud(c, cx, cy, s, CLOUD),
+    }
+}
+
+/// "16:00" of a local time.
+fn hhmm(local: i64) -> String {
+    let m = local.rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+fn deg(v: f32) -> String {
+    format!("{}°", v.round() as i32)
+}
+
+fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    let Some(_) = coords() else {
+        c.text(&FONT_22, x + 12, y + 8, "Thời tiết", MUTED);
+        c.text(&FONT_22, x + 12, y + th / 2 - 6, &fit(&FONT_22, "Chưa đặt vị trí", tw - 24), WHITE);
+        c.text(&FONT_16, x + 12, y + th / 2 + 22, &fit(&FONT_16, "Nhập toạ độ trên trang web", tw - 24), MUTED);
+        return;
+    };
+    let Some(w) = weather::get() else {
+        let e = weather::error();
+        c.text(&FONT_22, x + 12, y + 8, "Thời tiết", MUTED);
+        let msg = if e.is_empty() { "Đang lấy thời tiết…".to_string() } else { e };
+        let mut ty = y + 40;
+        for l in wrap(&FONT_16, &msg, tw - 24, ((th - 48) / FONT_16.line_height as i32).max(1) as usize) {
+            c.text(&FONT_16, x + 12, ty, &l, MUTED);
+            ty += FONT_16.line_height as i32;
+        }
+        return;
+    };
+    let stale = !weather::error().is_empty();
+    let updated = format!("cập nhật {}", hhmm(w.at));
+    let big = tw >= 360 && th >= 220;
+    let icon = if big { 96 } else { 64 };
+    wx_icon(c, x + 10 + icon / 2, y + if big { 12 + icon / 2 } else { th / 2 - 6 }, icon, w.code, w.day, PANEL);
+    let tx = x + 20 + icon;
+    let tf: &Font = if big { &FONT_72 } else { &FONT_48 };
+    let temp = deg(w.temp);
+    let top = if big { y + 4 } else { y + 2 };
+    let tww = c.text(tf, tx, top - tf.ascent as i32 * 20 / 100, &temp, WHITE);
+    let hilo = format!("Cao {} · Thấp {}", deg(w.hi), deg(w.lo));
+    let line2 = top + tf.ascent as i32 * 82 / 100;
+    if big {
+        c.text(&FONT_22, tx + tww + 12, top + 18, &fit(&FONT_22, weather::describe(w.code), x + tw - 12 - tx - tww - 12), WHITE);
+        c.text(&FONT_16, tx + tww + 12, top + 50, &fit(&FONT_16, &hilo, x + tw - 12 - tx - tww - 12), MUTED);
+        let line = format!("Độ ẩm {}% · Gió {} km/h", w.hum, w.wind.round() as i32);
+        c.text(&FONT_16, x + 12, y + 12 + icon + 6, &fit(&FONT_16, &line, tw - 24), WHITE);
+        // rain chance for the next hours: a bar per hour
+        let n = w.rain.len().max(1) as i32;
+        let (bx0, by0) = (x + 12, y + 12 + icon + 34);
+        let bh_max = y + th - 10 - FONT_16.line_height as i32 * 2 - by0;
+        let colw = (tw - 24) / n;
+        for (i, (h, p)) in w.rain.iter().enumerate() {
+            let cx = bx0 + i as i32 * colw;
+            let bh = (bh_max * *p as i32 / 100).max(2);
+            c.text_center(&FONT_16, cx + colw / 2, by0 + bh_max - bh - FONT_16.line_height as i32, &format!("{p}%"), if *p >= 50 { WHITE } else { MUTED });
+            c.round_rect(cx + colw / 2 - 8, by0 + bh_max - bh, 16, bh, 4, rgb(90, 170, 255));
+            c.text_center(&FONT_16, cx + colw / 2, y + th - 8 - FONT_16.line_height as i32 * 2 + 4, &format!("{h}h"), MUTED);
+        }
+        c.text(&FONT_16, x + 12, y + th - 8 - FONT_16.line_height as i32, &fit(&FONT_16, &updated, tw - 24), if stale { AMBER } else { MUTED });
+    } else {
+        c.text(&FONT_16, tx, line2, &fit(&FONT_16, &hilo, x + tw - 12 - tx), WHITE);
+        c.text(&FONT_16, tx, line2 + FONT_16.line_height as i32, &fit(&FONT_16, &updated, x + tw - 12 - tx), if stale { AMBER } else { MUTED });
+    }
+}
+
+const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
+
+fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    let Some(now) = rules::local_now() else {
+        c.text(&FONT_48, x + 12, y + 4, "--:--", MUTED);
+        c.text(&FONT_16, x + 12, y + th - 10 - FONT_16.line_height as i32, &fit(&FONT_16, "Chưa có giờ mạng", tw - 24), MUTED);
+        return;
+    };
+    let (yy, mm, dd, wd) = lunar::civil(now);
+    let lu = lunar::from_solar(dd, mm, yy);
+    let time = hhmm(now);
+    let mark = match lu.day {
+        1 => Some("Mùng 1"),
+        15 => Some("Rằm"),
+        _ => None,
+    };
+    let wide = tw >= 360;
+    let lunar_short = format!("{}/{}{} âm lịch", lu.day, lu.month, if lu.leap { " nhuận" } else { "" });
+    let lunar_long = format!(
+        "{} tháng {}{} {}",
+        mark.map_or(format!("Ngày {}", lu.day), str::to_string),
+        lu.month,
+        if lu.leap { " nhuận" } else { "" },
+        lu.year_name()
+    );
+    let lunar_col = if mark.is_some() { AMBER } else { MUTED };
+    let date = format!("{}, {}/{}/{}", WEEKDAY[wd as usize], dd, mm, yy);
+    if !wide {
+        // 2 columns: time, then weekday + date, then the lunar date
+        let tf: &Font = if th >= 220 { &FONT_72 } else { &FONT_48 };
+        let ty = y + 4 - tf.ascent as i32 * 18 / 100;
+        c.text(tf, x + 12, ty, &time, WHITE);
+        let l1 = y + th - 8 - 2 * FONT_16.line_height as i32;
+        c.text(&FONT_16, x + 12, l1, &fit(&FONT_16, &date, tw - 24), WHITE);
+        let lt = if let Some(m) = mark { format!("{m} · {lunar_short}") } else { lunar_short };
+        c.text(&FONT_16, x + 12, l1 + FONT_16.line_height as i32, &fit(&FONT_16, &lt, tw - 24), lunar_col);
+        return;
+    }
+    // 3 columns and more: big time on the left, the date lines on the right
+    let tf: &Font = if th >= 100 { &FONT_72 } else { &FONT_48 };
+    let tww = c.text(tf, x + 12, y + (th - tf.ascent as i32 * 82 / 100) / 2 - tf.ascent as i32 * 18 / 100, &time, WHITE);
+    let rx = x + 12 + tww + 16;
+    let rw = x + tw - 12 - rx;
+    let lines: [(&Font, String, u16); 3] =
+        [(&FONT_22, WEEKDAY[wd as usize].to_string(), WHITE), (&FONT_16, format!("{dd}/{mm}/{yy}"), WHITE), (&FONT_16, lunar_long, lunar_col)];
+    let total: i32 = lines.iter().map(|(f, _, _)| f.line_height as i32).sum();
+    let mut ly = y + (th - total) / 2;
+    for (f, t, col) in lines.iter() {
+        for l in wrap(f, t, rw, 1) {
+            c.text(f, rx, ly, &l, *col);
+        }
+        ly += f.line_height as i32;
+    }
+}
+
+fn paint_system(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    let m = sysmon::get();
+    let rssi = net::rssi();
+    let rows: [(&str, String, bool); 5] = [
+        ("Wi-Fi", if rssi == 0 { "mất kết nối".into() } else { format!("{rssi} dBm") }, rssi == 0 || rssi < -75),
+        ("CPU", format!("{}% · {}%", m.cpu[0], m.cpu[1]), m.cpu[0] > 90 || m.cpu[1] > 90),
+        ("RAM", format!("{} KB trống", m.ram_free >> 10), m.ram_free < 20 * 1024),
+        ("Chip", if m.temp_c.is_nan() { "–".into() } else { format!("{:.0}°C", m.temp_c) }, !m.temp_c.is_nan() && m.temp_c > 70.0),
+        ("Camera", format!("{} fps", widgets::fmt_num(cam::fps() as f64)), false),
+    ];
+    let lh = ((th - 12) / rows.len() as i32).min(FONT_22.line_height as i32);
+    let f: &Font = if lh >= FONT_22.line_height as i32 { &FONT_22 } else { &FONT_16 };
+    let y0 = y + (th - lh * rows.len() as i32) / 2;
+    for (i, (k, v, bad)) in rows.iter().enumerate() {
+        let ry = y0 + i as i32 * lh;
+        c.text(f, x + 12, ry, k, MUTED);
+        let vw = f.text_width(v).min(tw - 24 - 70);
+        c.text(f, x + tw - 12 - vw, ry, &fit(f, v, vw), if *bad { AMBER } else { WHITE });
+    }
+}
+
+/// Row `i` of the automation tile (x, y, w, h); the title takes the first row.
+fn rule_row(r: (i32, i32, i32, i32), i: usize) -> (i32, i32, i32, i32) {
+    let (x, y, w, _) = r;
+    (x + 8, y + 42 + i as i32 * 38, w - 16, 34)
+}
+
+fn rule_rows(r: (i32, i32, i32, i32)) -> usize {
+    ((r.3 - 42 - 6) / 38).max(0) as usize
+}
+
+fn paint_rules(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, PANEL, over);
+    c.text(&FONT_22, x + 12, y + 8, "Tự động", MUTED);
+    let list = rules::get();
+    if list.is_empty() {
+        c.text(&FONT_16, x + 12, y + th / 2, &fit(&FONT_16, "Chưa có kịch bản", tw - 24), MUTED);
+        return;
+    }
+    let n = rule_rows(r);
+    for (i, ru) in list.iter().enumerate().take(n) {
+        let (rx, ry, rw, rh) = rule_row(r, i);
+        let hl = pressed(slot, i);
+        c.round_rect(rx, ry, rw, rh, 8, if hl { ACCENT } else { PANEL2 });
+        let (pill, col) = if ru.on { ("Bật", GREEN) } else { ("Tắt", BG) };
+        let pw = FONT_16.text_width("Bật").max(FONT_16.text_width("Tắt")) + 16;
+        c.round_rect(rx + rw - 6 - pw, ry + 5, pw, rh - 10, (rh - 10) / 2, col);
+        c.text_center(&FONT_16, rx + rw - 6 - pw / 2, ry + (rh - FONT_16.line_height as i32) / 2, pill, if ru.on { BLACK } else { MUTED });
+        c.text(&FONT_16, rx + 10, ry + (rh - FONT_16.line_height as i32) / 2, &fit(&FONT_16, &ru.name, rw - 26 - pw), if hl { BLACK } else { WHITE });
+    }
+    if list.len() > n {
+        c.text(&FONT_16, x + tw - 12 - FONT_16.text_width("…"), y + 10, "…", MUTED);
+    }
+}
+
+fn paint_cam2(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, ch: u8, over: bool) {
+    let (x, y, tw, th) = r;
+    card(c, r, if pressed(slot, 0) { ACCENT } else { PANEL }, over);
+    // camera glyph: body + lens
+    let (cx, cy) = (x + tw / 2, y + th / 2 - 18);
+    c.round_rect(cx - 30, cy - 18, 60, 36, 8, PANEL2);
+    c.disc(cx, cy, 11, MUTED);
+    c.disc(cx, cy, 6, PANEL2);
+    c.text_center(&FONT_22, cx, cy + 26, &format!("Kênh {ch}"), WHITE);
+    c.text_center(&FONT_16, cx, cy + 54, &fit(&FONT_16, "Chạm để xem kênh này", tw - 24), MUTED);
+    // the snapshot itself needs the P4's JPEG decoder (plans/P4_DASHBOARD_PLAN.md stage 6)
+}
+
+fn paint_cam(c: &mut Canvas, cells: (i32, i32, i32, i32), frame: Option<&[u16]>) {
+    let (x, y, w, h) = cells;
+    match frame {
+        Some(px) => c.blit(x, y, w, h, px),
+        None => {
+            c.fill(x, y, w, h, BLACK);
+            let msg = if cam::state() == cam::CamState::Playing { "Chưa có hình camera".to_string() } else { cam::message() };
+            c.text_center(&FONT_22, x + w / 2, y + h / 2 - 14, &fit(&FONT_22, &msg, w - 40), MUTED);
+        }
+    }
+}
+
+/// Paint slot `i`. `frame` = the camera picture at the camera slot's size; `over` = drawn over the
+/// video (template D buttons).
+fn paint_slot(c: &mut Canvas, l: &Layout, i: usize, list: &[Widget], frame: Option<&[u16]>, over: bool) {
+    let sl = slots(&l.tpl)[i];
+    let r = sl.rect();
+    let t = &l.tiles[i];
+    let first = t.w.first().and_then(|id| widget(list, id));
+    let kname = kind_info(&t.t).map_or("", |k| k.name);
+    match t.t.as_str() {
+        "" => {
+            if !over {
+                paint_empty(c, r)
+            }
+        }
+        "cam" => paint_cam(c, sl.cells(), frame),
+        "sw" => match first {
+            Some(w) => paint_switch(c, r, w, pressed(i, 0), over),
+            None => paint_unset(c, r, kname, over),
+        },
+        "con" => match first {
+            Some(w) => paint_contact(c, r, w, over),
+            None => paint_unset(c, r, kname, over),
+        },
+        "sen" => match first {
+            Some(w) => paint_sensor(c, r, w, over),
+            None => paint_unset(c, r, kname, over),
+        },
+        "sh" => match first {
+            Some(w) => paint_shutter(c, r, i, w, over),
+            None => paint_unset(c, r, kname, over),
+        },
+        "grp" => paint_group(c, r, i, &t.w, list, over),
+        "in" => paint_indoor(c, r, &t.w, list, over),
+        "wx" => paint_weather(c, r, over),
+        "clk" => paint_clock(c, r, over),
+        "sys" => paint_system(c, r, over),
+        "rule" => paint_rules(c, r, i, over),
+        "cam2" => paint_cam2(c, r, i, t.ch, over),
+        _ => paint_unset(c, r, "Thẻ lạ", over),
+    }
+}
+
+/// The whole screen off-screen (web preview). `frame` = camera picture at the camera slot's size,
+/// or at the full screen size when `zoom`.
+pub fn paint(c: &mut Canvas, frame: Option<&[u16]>, zoom: bool) {
+    let l = get();
+    let list = widgets::get();
+    let (w, h) = (c.w, c.h);
+    if zoom {
+        paint_cam(c, (0, 0, w, h), frame);
+        return;
+    }
+    c.fill(0, 0, w, h, BG);
+    let d = l.tpl == "D";
+    for i in 0..l.tiles.len() {
+        paint_slot(c, &l, i, &list, frame, d && i > 0);
+    }
+}
+
+/// Drawn by the camera task over a full-screen picture: the buttons of template D.
+pub fn overlay(c: &mut Canvas) {
+    let l = get();
+    if zoomed() || l.tpl != "D" {
+        return;
+    }
+    let list = widgets::get();
+    for i in 1..l.tiles.len() {
+        paint_slot(c, &l, i, &list, None, true);
+    }
+}
+
+// ---------------------------------------------------------------- real screen
+
+/// What tile `i` shows, hashed: the tile is redrawn only when this changes.
+fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
+    let mut h = DefaultHasher::new();
+    let t = &l.tiles[i];
+    t.hash(&mut h);
+    for part in 0..6 {
+        pressed(i, part).hash(&mut h);
+    }
+    for id in &t.w {
+        match widget(list, id) {
+            Some(w) => (&w.name, widgets::text(w), widgets::is_on(w), up(w)).hash(&mut h),
+            None => "-".hash(&mut h),
+        }
+    }
+    match t.t.as_str() {
+        "clk" => rules::local_now().map(|t| t / 60).hash(&mut h),
+        "wx" => (weather::gen(), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
+        "sys" => (cam::now_ms() / 5000).hash(&mut h),
+        "rule" => rules::get().iter().for_each(|r| (&r.name, r.on).hash(&mut h)),
+        "cam" => (cam::state() as u8, cam::message()).hash(&mut h),
+        _ => {}
+    }
+    h.finish()
+}
+
+/// Layout generation and content key of every tile on the real screen.
+static SHOWN: Mutex<(u32, Vec<u64>)> = Mutex::new((u32::MAX, Vec::new()));
+
+/// Main loop (every 500 ms and after a touch): redraw the tiles whose content changed. The
+/// camera tile is left to the camera task while the video plays.
+pub fn draw() {
+    let video = cam::state() == cam::CamState::Playing;
+    if zoomed() {
+        if video {
+            return; // the camera task owns the whole screen
+        }
+        ZOOM.store(false, Ordering::Relaxed);
+        SHOWN.lock().unwrap().0 = u32::MAX;
+    }
+    let l = get();
+    let list = widgets::get();
+    let d = l.tpl == "D";
+    if d && video && l.tiles.first().is_some_and(|t| t.t == "cam") {
+        return; // full-screen video, the buttons are drawn with every frame (overlay)
+    }
+    let mut shown = SHOWN.lock().unwrap();
+    let full = shown.0 != gen() || shown.1.len() != l.tiles.len();
+    if full {
+        *shown = (gen(), vec![0; l.tiles.len()]);
+    }
+    lcd::with(|scr| {
+        if full {
+            let mut c = scr.canvas();
+            let (w, h) = (c.w, c.h);
+            c.fill(0, 0, w, h, BG);
+        }
+        for i in 0..l.tiles.len() {
+            if l.tiles[i].t == "cam" && video {
+                continue;
+            }
+            let key = content_key(&l, i, &list);
+            if !full && shown.1[i] == key {
+                continue;
+            }
+            shown.1[i] = key;
+            let sl = slots(&l.tpl)[i];
+            paint_slot(&mut scr.canvas(), &l, i, &list, None, d && i > 0);
+            if !full {
+                let (x, y, w, h) = sl.cells();
+                scr.flush(x, y, w, h);
+            }
+        }
+        if full {
+            scr.flush_all();
+        }
+    });
+}
+
+// ---------------------------------------------------------------- touch
+
+fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
+    x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
+}
+
+fn press(slot: usize, part: usize) {
+    *PRESS.lock().unwrap() = Some((slot, part, Instant::now()));
+}
+
+fn run(list: &[Widget], id: &str, a: Act) {
+    let Some(i) = list.iter().position(|w| w.id == id) else { return };
+    if let Err(e) = widgets::run(i, a) {
+        log::warn!("grid: {} {a:?}: {e}", list[i].name);
+    }
+}
+
+/// Tap at (x, y) on the grid (touch panel or the web preview).
+pub fn tap(x: i32, y: i32) {
+    if ZOOM.swap(false, Ordering::Relaxed) {
+        SHOWN.lock().unwrap().0 = u32::MAX; // back to the grid: draw it all
+        return;
+    }
+    let l = get();
+    let sl = slots(&l.tpl);
+    let list = widgets::get();
+    // last slots first: the buttons of template D lie over the camera
+    let Some(i) = (0..sl.len()).rev().find(|&i| inside(x, y, sl[i].cells()) && !l.tiles[i].t.is_empty()) else { return };
+    let t = &l.tiles[i];
+    let r = sl[i].rect();
+    match t.t.as_str() {
+        "cam" => {
+            if cam::state() == cam::CamState::Playing {
+                ZOOM.store(true, Ordering::Relaxed);
+            }
+        }
+        "sw" => {
+            if let Some(id) = t.w.first() {
+                press(i, 0);
+                run(&list, id, Act::Toggle);
+            }
+        }
+        "sh" => {
+            let Some(id) = t.w.first() else { return };
+            let pad = 6;
+            if let Some(b) = (0..3).find(|&b| {
+                let (bx, by, bw, bh) = shutter_btn(r, b);
+                inside(x, y, (bx - pad, by - pad, bw + 2 * pad, bh + 2 * pad))
+            }) {
+                press(i, b);
+                run(&list, id, [Act::Open, Act::Stop, Act::Close][b]);
+            }
+        }
+        "grp" => {
+            if let Some(b) = (0..t.w.len()).find(|&b| inside(x, y, group_cell(r, t.w.len(), b))) {
+                press(i, b);
+                run(&list, &t.w[b], Act::Toggle);
+            }
+        }
+        "rule" => {
+            let mut all = rules::get();
+            let n = rule_rows(r).min(all.len());
+            if let Some(b) = (0..n).find(|&b| inside(x, y, rule_row(r, b))) {
+                press(i, b);
+                all[b].on = !all[b].on;
+                let (name, on) = (all[b].name.clone(), all[b].on);
+                match rules::set(all) {
+                    Ok(()) => log::info!("grid: rule {name} {}", if on { "on" } else { "off" }),
+                    Err(e) => log::warn!("grid: rule {name}: {e}"),
+                }
+            }
+        }
+        "cam2" => {
+            press(i, 0);
+            let (_, ok) = config::apply_and_save(&json!({ "nvr_channel": t.ch }));
+            if !ok {
+                log::warn!("grid: camera channel {} not saved", t.ch);
+            }
+            cam::restart();
+        }
+        _ => {}
+    }
+}

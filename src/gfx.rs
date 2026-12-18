@@ -147,6 +147,38 @@ impl Canvas<'_> {
         self.text(f, cx - f.text_width(s) / 2, y, s, c);
     }
 
+    /// Filled circle of radius `r` centred on (cx, cy).
+    pub fn disc(&mut self, cx: i32, cy: i32, r: i32, c: u16) {
+        for dy in -r..=r {
+            let mut dx = 0;
+            while (dx + 1) * (dx + 1) + dy * dy <= r * r {
+                dx += 1;
+            }
+            self.fill(cx - dx, cy + dy, 2 * dx + 1, 1, c);
+        }
+    }
+
+    /// Copy a `w` x `h` RGB565 picture to (x, y).
+    pub fn blit(&mut self, x: i32, y: i32, w: i32, h: i32, px: &[u16]) {
+        if px.len() < (w * h).max(0) as usize {
+            return;
+        }
+        for j in 0..h {
+            let py = y + j;
+            if !(0..self.h).contains(&py) {
+                continue;
+            }
+            let (x0, x1) = (x.max(0), (x + w).min(self.w));
+            if x1 <= x0 {
+                return;
+            }
+            let src = (j * w + (x0 - x)) as usize;
+            let dst = (py * self.w + x0) as usize;
+            let n = (x1 - x0) as usize;
+            self.px[dst..dst + n].copy_from_slice(&px[src..src + n]);
+        }
+    }
+
     pub fn triangle_up(&mut self, cx: i32, cy: i32, s: i32, c: u16) {
         for j in 0..s {
             self.fill(cx - j, cy - s / 2 + j, 2 * j + 1, 1, c);

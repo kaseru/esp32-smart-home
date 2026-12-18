@@ -114,6 +114,12 @@ fn m() -> M {
     M { w, h, view_h: h * 3 / 4, big, f: if big { &FONT_22 } else { &FONT_16 }, fl: if big { &FONT_30 } else { &FONT_22 } }
 }
 
+/// 7" screen (1024 px wide and more): the tile grid (grid.rs) replaces the views of the small
+/// screens.
+pub fn grid_mode() -> bool {
+    m().w >= crate::grid::SW
+}
+
 /// Long press on the middle button: show / hide the CPU / RAM / temperature panel.
 pub fn toggle_stats() {
     SHOW_STATS.fetch_xor(true, Ordering::Relaxed);
@@ -244,6 +250,12 @@ fn door_icon(c: &mut Canvas, x: i32, y: i32, open: bool, fg: u16, bg: u16) {
 
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
+    if grid_mode() {
+        if video {
+            crate::grid::overlay(c);
+        }
+        return;
+    }
     let stats = SHOW_STATS.load(Ordering::Relaxed);
     if stats {
         draw_stats(c);
@@ -537,8 +549,8 @@ fn video_on() -> bool {
 
 pub fn draw_bar(down: &[bool; BTN_COUNT]) {
     DOWN.store(down.iter().enumerate().fold(0u8, |m, (i, &d)| if d { m | 1 << i } else { m }), Ordering::Relaxed);
-    if video_on() {
-        return; // the buttons are part of the video overlay now
+    if video_on() || grid_mode() {
+        return; // the buttons are part of the video overlay now / tiles of the grid
     }
     if crate::touch::calibrating() {
         return;
@@ -661,6 +673,9 @@ pub fn draw_info() {
     if crate::touch::calibrating() {
         return;
     }
+    if grid_mode() {
+        return crate::grid::draw();
+    }
     let k = m();
     let board = board_mode();
     lcd::with(|s| {
@@ -765,6 +780,9 @@ pub fn splash(title: &str, sub: Option<&str>) {
 
 /// Button slot under (x, y): the buttons over the video, or the bar under the status screen.
 pub fn slot_at(x: i32, y: i32) -> Option<usize> {
+    if grid_mode() {
+        return None;
+    }
     let list = widgets::get();
     let pages = pages(&list);
     let page = pages.get(page_index(pages.len()))?;
@@ -783,6 +801,9 @@ pub fn slot_at(x: i32, y: i32) -> Option<usize> {
 /// Tap at (x, y): a button slot acts like the hardware button; a switch tile on the widget
 /// board toggles that switch.
 pub fn tap(x: i32, y: i32) {
+    if grid_mode() {
+        return crate::grid::tap(x, y);
+    }
     if let Some(slot) = slot_at(x, y) {
         return press(slot);
     }
@@ -804,6 +825,9 @@ pub fn tap(x: i32, y: i32) {
 
 /// Horizontal swipe: next (`dir` > 0) or previous page of buttons.
 pub fn swipe(dir: i32) {
+    if grid_mode() {
+        return;
+    }
     let list = widgets::get();
     let pages = pages(&list);
     if pages.len() < 2 {
@@ -818,7 +842,7 @@ pub fn swipe(dir: i32) {
 
 /// Long press outside the buttons: show / hide the CPU / RAM / temperature panel.
 pub fn long_press(x: i32, y: i32) {
-    if slot_at(x, y).is_none() {
+    if !grid_mode() && slot_at(x, y).is_none() {
         toggle_stats();
     }
 }
@@ -847,6 +871,9 @@ pub fn draw_cal(x: i32, y: i32, title: &str, hint: &str, col: u16) {
 /// as the real one: `view` None = what the device shows now. The video is the live picture
 /// when the camera plays. Returns the BMP and the view drawn.
 pub fn preview(board: &str, view_req: Option<View>) -> Option<(Vec<u8>, View)> {
+    if board == "p4_7" {
+        return Some((preview_grid(), View::Info));
+    }
     let (w, h) = crate::board::Hw::preset(board)?.size();
     let v = view_req.unwrap_or_else(view);
     let frame = if v == View::Video { cam::frame_for(w, h) } else { None };
@@ -876,10 +903,24 @@ pub fn preview(board: &str, view_req: Option<View>) -> Option<(Vec<u8>, View)> {
     Some((lcd::bmp565(&px, w, h), v))
 }
 
+/// The 7" tile grid off-screen (board "p4_7"), with the live picture in the camera tile.
+fn preview_grid() -> Vec<u8> {
+    let (w, h) = (crate::grid::SW, crate::grid::SH);
+    let zoom = crate::grid::zoomed();
+    let frame = crate::grid::cam_rect(zoom).and_then(|(_, _, cw, ch)| cam::frame_for(cw, ch));
+    let mut px = vec![BG; (w * h) as usize]; // PSRAM
+    with_sim(w, h, View::Info, || crate::grid::paint(&mut Canvas { px: &mut px, w, h }, frame.as_deref(), zoom));
+    lcd::bmp565(&px, w, h)
+}
+
 /// A touch on the preview: same handling as the touch panel ("tap", "long" at x, y; "swipe"
 /// with `dir` +1 next / -1 previous). The command really runs.
 pub fn sim_touch(board: &str, view_req: Option<View>, ev: &str, x: i32, y: i32, dir: i32) -> Result<(), &'static str> {
-    let (w, h) = crate::board::Hw::preset(board).ok_or("Loại bo không hợp lệ")?.size();
+    let (w, h) = if board == "p4_7" {
+        (crate::grid::SW, crate::grid::SH)
+    } else {
+        crate::board::Hw::preset(board).ok_or("Loại bo không hợp lệ")?.size()
+    };
     if !(0..w).contains(&x) || !(0..h).contains(&y) {
         return Err("Toạ độ nằm ngoài màn hình");
     }

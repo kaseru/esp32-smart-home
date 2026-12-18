@@ -111,6 +111,16 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đánh thức; lần chạm hay bấm đánh thức đó không bấm widget. Như bộ giảm nhiệt, đây chỉ là giới hạn trên cho độ sáng
   đang áp dụng, không ghi vào cấu hình. `/api/status` có `scr_rest` (đang nghỉ) và `wake_why` (`chạm`, `nút`,
   `thông báo`), hiện ở Hệ thống › Chẩn đoán.
+- **Màn 7" dạng lưới thẻ** (Hệ thống › Màn hình 7", `GET`/`POST /api/grid`, NVS `app`/`grid`, áp dụng ngay): màn rộng
+  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–D rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn),
+  công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
+  giờ và lịch (kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
+  màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
+  "Chưa gán". Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
+  vẽ bố cục 1024×600 (`/api/screen/preview?board=p4_7`).
+- **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
+  thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số
+  lẻ) là thứ duy nhất được gửi đi.
 - **Tự chuyển sang điểm phát mạnh hơn** (công tắc trên trang web, `wifi_roam`, mặc định bật): ESP32 chỉ chọn điểm
   phát mạnh nhất lúc kết nối rồi giữ luôn. Khi mạng có nhiều điểm phát cùng tên và sóng yếu hơn −70 dBm liên tục
   2 phút, thiết bị quét một lần (cách nhau ít nhất 10 phút). Thấy điểm phát cùng mạng mạnh hơn ít nhất 15 dB thì
@@ -206,9 +216,12 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 |---|---|
 | `src/main.rs` | khởi động, vòng lặp chính (nút bấm, vẽ màn hình, khởi động lại) |
 | `src/board.rs` | cấu hình phần cứng đọc lúc khởi động (NVS `app`/`hw`): loại bo, chân, kích thước màn |
-| `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 / ILI9488 qua SPI (polling, có giới hạn thời gian chờ), vẽ hình/chữ, font 4bpp tiếng Việt (16, 22, 30 px) |
+| `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 / ILI9488 qua SPI (polling, có giới hạn thời gian chờ), vẽ hình/chữ, font 4bpp tiếng Việt (16, 22, 30 px; 48 và 72 px chỉ có số cho màn 7") |
 | `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
+| `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A–D (NVS `app`/`grid`), vẽ thẻ, chạm |
+| `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
+| `src/weather.rs` | thời tiết ngoài trời từ Open-Meteo cho thẻ thời tiết |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
 | `src/config.rs` | cấu hình + NVS |
 | `src/net.rs` | Wi-Fi STA/AP, mDNS |

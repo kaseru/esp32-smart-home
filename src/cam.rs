@@ -248,23 +248,37 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         return; // screen resting: key frames are decoded (picture at once on wake) but not drawn
     }
     let (lw, lh) = (crate::board::w(), crate::board::h());
+    if ui::grid_mode() {
+        // 7" tile grid: the picture goes into the camera tile (or the whole screen when zoomed)
+        let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return };
+        lcd::with(|s| {
+            scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
+            if (w, h) == (lw, lh) {
+                ui::overlay(&mut s.canvas(), true);
+                s.flush_all();
+            } else {
+                s.flush(x, y, w, h);
+            }
+        });
+        return;
+    }
     lcd::with(|s| {
-        scale_i420(buf, sw, sh, s.fb(), lw, lh);
+        scale_i420(buf, sw, sh, s.fb(), lw, lw, lh);
         ui::overlay(&mut s.canvas(), true);
         s.flush_all();
     });
 }
 
-/// Scale an I420 picture to cover a `lw` x `lh` RGB565 surface (aspect kept, overflow cropped
-/// on one axis, centred). Nearest neighbour; raw pointers in the inner loop: with bounds checks
+/// Scale an I420 picture to cover a `lw` x `lh` RGB565 area whose rows are `stride` pixels apart
+/// (aspect kept, overflow cropped on one axis, centred). Nearest neighbour; raw pointers in the inner loop: with bounds checks
 /// and slices it took 23 ms for 240x240, 17 ms without (v0.7.41).
-fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
+fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], stride: i32, lw: i32, lh: i32) {
     let (swu, shu) = (sw as usize, sh as usize);
     // Even sizes keep every chroma index inside its plane; the checks make the loop below safe.
-    if sw < 2 || sh < 2 || sw % 2 != 0 || sh % 2 != 0 || lw <= 0 || lh <= 0 || lw as usize > MAX_W {
+    if sw < 2 || sh < 2 || sw % 2 != 0 || sh % 2 != 0 || lw <= 0 || lh <= 0 || lw > 4096 || stride < lw {
         return;
     }
-    if buf.len() < swu * shu * 3 / 2 || fb.len() < (lw * lh) as usize {
+    if buf.len() < swu * shu * 3 / 2 || fb.len() < (stride * (lh - 1) + lw) as usize {
         return;
     }
     let (dw, dh) = if sw * lh >= lw * sh { (sw * lh / sh, lh) } else { (lw, sh * lw / sw) };
@@ -272,8 +286,15 @@ fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
     let sx_step = ((sw as u32) << 16) / dw as u32;
     let sy_step = ((sh as u32) << 16) / dh as u32;
 
-    let mut xs = [0u16; MAX_W];
-    let xs = &mut xs[..lw as usize];
+    // source column of every screen column: on the stack up to MAX_W, wider (7" grid) on the heap
+    let mut xs_stack = [0u16; MAX_W];
+    let mut xs_heap = Vec::new();
+    let xs: &mut [u16] = if lw as usize <= MAX_W {
+        &mut xs_stack[..lw as usize]
+    } else {
+        xs_heap.resize(lw as usize, 0);
+        &mut xs_heap
+    };
     for (x, v) in xs.iter_mut().enumerate() {
         *v = (((x as i32 + cx0) as u32 * sx_step + sx_step / 2) >> 16).min(sw as u32 - 1) as u16;
     }
@@ -281,7 +302,7 @@ fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
     let y_pl = buf.as_ptr();
     // SAFETY: buf holds the Y plane (sw*sh) then the U and V planes (sw/2 * sh/2 each); sx < sw and
     // sy < sh (clamped above), so sx>>1 < sw/2 and sy>>1 < sh/2; the row of fb is in bounds
-    // (y < lh, x < lw, fb.len() >= lw*lh).
+    // (y < lh, x < lw, fb.len() >= stride*(lh-1)+lw).
     unsafe {
         let u_pl = y_pl.add(swu * shu);
         let v_pl = u_pl.add((swu / 2) * (shu / 2));
@@ -290,7 +311,7 @@ fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
             let yr = y_pl.add(sy * swu);
             let ur = u_pl.add((sy >> 1) * (swu / 2));
             let vr = v_pl.add((sy >> 1) * (swu / 2));
-            let dst = fb.as_mut_ptr().add(y * lw as usize);
+            let dst = fb.as_mut_ptr().add(y * stride as usize);
             for (x, &sx) in xs.iter().enumerate() {
                 let sx = sx as usize;
                 *dst.add(x) = yuv_px(*yr.add(sx), *ur.add(sx >> 1), *vr.add(sx >> 1));
@@ -875,7 +896,7 @@ fn hand_over(pic: &[u8], w: i32, h: i32) {
     if size != 0 {
         let (pw, ph) = ((size >> 16) as i32, (size & 0xFFFF) as i32);
         let mut px = vec![0u16; (pw * ph) as usize]; // PSRAM
-        scale_i420(pic, w, h, &mut px, pw, ph);
+        scale_i420(pic, w, h, &mut px, pw, pw, ph);
         *PREV.lock().unwrap_or_else(|e| e.into_inner()) = Some(px);
         PREV_CV.notify_all();
     }

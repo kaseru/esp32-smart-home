@@ -280,6 +280,32 @@ dialog.rule .df{margin-top:0}
 .pv-ctl{max-width:520px}.pv-ctl .seg{justify-self:start}
 .pv-frame img{user-select:none;-webkit-user-drag:none;pointer-events:none}
 .pv-frame.live{cursor:pointer;touch-action:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+/* 7" tile grid editor: the tiles are drawn dark like the panel itself */
+.gd-tpls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:880px}
+.gd-tpl{display:grid;gap:4px;align-content:start;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--fg);
+  font:500 14px/20px inherit;font-family:inherit;text-align:left;cursor:pointer}
+.gd-tpl:hover{background:var(--hover)}
+.gd-tpl[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);background:var(--primary-tint)}
+.gd-tpl .muted{font-weight:400;font-size:12px;line-height:16px}
+.gd-mini{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(5,1fr);gap:2px;aspect-ratio:1024/600;margin-bottom:4px;
+  padding:3px;border-radius:6px;background:#0E1116}
+.gd-mini i{border-radius:2px;background:#2A303C}.gd-mini i.cam{background:#3898FF;opacity:.55}
+.gd-wrap{overflow-x:auto;max-width:880px}
+.gd-ed{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:6px;
+  aspect-ratio:1024/600;min-width:560px;padding:6px;border-radius:12px;background:#0E1116}
+.gd-slot{min-width:0;min-height:0;display:flex;flex-direction:column;gap:2px;padding:6px 8px;border:1px solid #2A303C;border-radius:8px;
+  background:#1E232C;color:#ECEDF0;font:600 12px/16px inherit;font-family:inherit;text-align:left;cursor:pointer;overflow:hidden}
+.gd-slot:hover{border-color:#3898FF}
+.gd-slot .k,.gd-slot .w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.gd-slot .w{font-weight:400;color:#9AA3B2}
+.gd-slot.blank{align-items:center;justify-content:center;background:transparent;border-style:dashed;color:#8C94A0}
+.gd-slot.cam{background:#05070A;justify-content:center;align-items:center;font-size:14px;line-height:20px;color:#9AA3B2}
+.gd-slot.over{background:rgb(30 35 44/.85);z-index:1}
+.gd-pv{position:relative;max-width:880px;aspect-ratio:1024/600;display:grid;place-items:center;border-radius:10px;overflow:hidden;
+  background:#000;color:#9AA3B2;border:1px solid var(--border)}
+.gd-pv img{position:absolute;inset:0;width:100%;height:100%}
+#gd-wx.eff{color:var(--warning)}
+@media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
   border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
 @media (max-width:1100px){.pv{grid-template-columns:minmax(0,1fr)}}
@@ -1040,6 +1066,42 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
+    <section class="card" id="g-grid" aria-labelledby="h-grid">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-grid"/></svg></div>
+        <div class="t"><h2 id="h-grid">Màn hình 7"</h2><p class="muted small">Lưới thẻ cho màn 1024×600: chọn mẫu rồi chạm vào từng ô để đặt thẻ. Áp dụng ngay, không cần khởi động lại.</p></div><span class="val" id="gd-state"></span></div>
+      <div class="card-b stack" id="gd-box">
+        <p class="hint">Bo hiện tại chưa có màn 7", bố cục chỉ hiện trong phần xem trước bên dưới. Lắp bo màn 7" là dùng được ngay.</p>
+        <section class="stack" aria-labelledby="gd-l-t">
+          <h3 id="gd-l-t">Mẫu bố cục</h3>
+          <div class="gd-tpls" role="radiogroup" aria-labelledby="gd-l-t" id="gd-tpls"></div>
+        </section>
+        <section class="stack" aria-labelledby="gd-l-e">
+          <h3 id="gd-l-e">Thẻ trên màn</h3>
+          <div class="gd-wrap"><div class="gd-ed" id="gd-ed" aria-busy="true"><div class="spin sm"></div></div></div>
+          <p class="hint">Ô camera là luồng phụ ở đúng kích thước 640×360. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
+        </section>
+        <section class="stack" aria-labelledby="gd-l-w">
+          <h3 id="gd-l-w">Vị trí cho thẻ thời tiết</h3>
+          <div class="grid2">
+            <div class="field"><label for="gd-lat">Vĩ độ</label><input id="gd-lat" inputmode="decimal" autocomplete="off" placeholder="21.0285"></div>
+            <div class="field"><label for="gd-lon">Kinh độ</label><input id="gd-lon" inputmode="decimal" autocomplete="off" placeholder="105.8542"></div>
+          </div>
+          <p class="hint">Trên Google Maps, nhấn giữ vào nhà mình rồi chép dòng toạ độ, dán vào ô Vĩ độ là điền cả hai. Thiết bị chỉ gửi toạ độ này tới Open-Meteo để lấy thời tiết, 30 phút một lần.</p>
+          <p class="hint" id="gd-wx" aria-live="polite"></p>
+        </section>
+        <section class="stack" aria-labelledby="gd-l-p">
+          <h3 id="gd-l-p">Xem trước</h3>
+          <div class="gd-pv" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
+          <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
+        </section>
+        <div id="gd-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
+      </div>
+      <div class="card-f actions">
+        <button id="gd-save" class="btn primary" type="button">Lưu bố cục</button>
+        <button id="gd-pvb" class="btn" type="button">Xem trước</button>
+      </div>
+    </section>
+
     <section class="card" id="g-fw" aria-labelledby="h-fw">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-upload"/></svg></div>
         <div class="t"><h2 id="h-fw">Firmware</h2><p class="muted small">Cập nhật qua mạng. Nếu bản mới không nối được Wi‑Fi, thiết bị tự quay về bản cũ.</p></div><span class="val" data-sum="fw"></span></div>
@@ -1165,6 +1227,18 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="df"><button class="btn" type="button" id="rdlg-no">Huỷ</button><button class="btn primary" type="submit" id="rdlg-ok">Lưu kịch bản</button></div>
   </form>
 </dialog>
+<dialog id="gdlg" class="wide" aria-labelledby="gdlg-t">
+  <form id="gform" novalidate>
+    <div class="dh"><h2 id="gdlg-t">Đặt thẻ</h2></div>
+    <div class="dlg-b">
+      <div class="field"><label for="g-kind">Loại thẻ</label><select id="g-kind"></select><p class="hint" id="g-kh"></p><p class="err hidden" id="g-err" role="alert"></p></div>
+      <div class="field hidden" id="g-wbox"><span class="lbl" id="g-wl-l">Chọn widget</span><div class="stack" id="g-wl" role="group" aria-labelledby="g-wl-l" style="gap:4px"></div></div>
+      <div class="field hidden" id="g-chbox"><label for="g-ch">Kênh camera</label><input id="g-ch" type="number" min="1" max="64" inputmode="numeric">
+        <p class="hint">Ô hiện kênh này; chạm vào ô thì màn chính chuyển sang kênh đó.</p></div>
+    </div>
+    <div class="df"><button class="btn" type="button" id="gdlg-no">Huỷ</button><button class="btn primary" type="submit">Đặt thẻ</button></div>
+  </form>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -1257,6 +1331,7 @@ function route() {
   if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && !$('rdlg').open && loadRules(true), 5000); }
   if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
   if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden) { loadZgwSys(); loadHk(); } }, 5000); }
+  if (p === 'sys' && !gd) loadGrid();
   if (p === 'sys') { loadPreview(); loadDiag();diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
 }
 window.addEventListener('hashchange', () => { if (cfg) route(); });
@@ -1445,6 +1520,157 @@ $('pv-live').onclick = () => {
     } catch (e) { mk.remove(); if (e.message !== 'login') toast(e.message || 'Không gửi được, thử lại.', true); }
   };
 }
+// ---------- 7" tile grid (grid.rs): edited here, saved in one go
+let gd = null, gdL = null, gdI = -1;
+const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', B: 'Camera, hai cột phải, 3 ô lớn', C: 'Không camera, ô vuông', D: 'Camera toàn màn, nút nổi' };
+const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió.',
+  clk: 'Giờ, thứ, ngày và ngày âm lịch.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
+  cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ảnh chụp của kênh khác cần bo P4; trước đó ô hiện số kênh.' };
+const gdKind = (t) => gd.kinds.find((k) => k.t === t);
+const gdFits = (k, s) => s[2] >= k.min[0] && s[3] >= k.min[1];
+const gdArea = ([c, r, w, h]) => `${r + 1}/${c + 1}/span ${h}/span ${w}`;
+function gdErr(msg) { $('gd-err').querySelector('.t').textContent = msg; show('gd-err', !!msg); }
+function gdDesc(t) {
+  if (t.t === 'cam2') return `Kênh ${t.ch}`;
+  if (!t.w || !t.w.length) return '';
+  return t.w.map((id) => wl.find((w) => w.id === id)?.name || 'Chưa gán').join(', ');
+}
+async function loadGrid() {
+  try { const r = await api('/api/grid'); if (!r.ok) throw new Error(await r.text()); gd = await r.json(); }
+  catch (e) { if (e.message !== 'login') { gdErr('Không đọc được bố cục, thử tải lại trang.'); $('gd-ed').replaceChildren(); } return; }
+  gdL = structuredClone(gd.layout);
+  $('gd-lat').value = gdL.lat ?? ''; $('gd-lon').value = gdL.lon ?? '';
+  $('gd-state').textContent = gd.saved ? '' : 'Mặc định';
+  renderGrid(); gdWx();
+}
+function renderGrid() {
+  $('gd-tpls').replaceChildren(...Object.entries(gd.tpls).map(([t, sl]) => {
+    const b = el('button', 'gd-tpl'), mini = el('span', 'gd-mini');
+    b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', t === gdL.tpl);
+    mini.setAttribute('aria-hidden', 'true');
+    sl.forEach((s, i) => { const x = el('i', i === 0 && t !== 'C' ? 'cam' : ''); x.style.gridArea = gdArea(s); mini.append(x); });
+    b.append(mini, el('span', '', `Mẫu ${t}`), el('span', 'muted', GD_TPLN[t]));
+    b.onclick = () => gdTpl(t);
+    return b;
+  }));
+  const ed = $('gd-ed');
+  ed.removeAttribute('aria-busy');
+  ed.replaceChildren(...gd.tpls[gdL.tpl].map((s, i) => {
+    const t = gdL.tiles[i] || {}, k = t.t && gdKind(t.t), b = el('button', 'gd-slot'), size = `${s[2]}×${s[3]}`;
+    b.type = 'button'; b.style.gridArea = gdArea(s);
+    if (gdL.tpl === 'D' && i > 0) b.classList.add('over');
+    if (!k) {
+      b.classList.add('blank'); b.append(icon('i-plus'));
+      b.setAttribute('aria-label', `Ô ${i + 1}, ${size}, trống. Đặt thẻ`);
+    } else {
+      const d = gdDesc(t);
+      if (t.t === 'cam') b.classList.add('cam');
+      b.append(el('span', 'k', k.name)); if (d) b.append(el('span', 'w', d));
+      b.setAttribute('aria-label', `Ô ${i + 1}, ${size}: ${k.name}${d ? ', ' + d : ''}. Đổi thẻ`);
+    }
+    b.onclick = () => gdEdit(i);
+    return b;
+  }));
+}
+function gdChanged() { $('gd-state').replaceChildren(chip('Chưa lưu')); }
+function gdTpl(t) {
+  if (t === gdL.tpl) return;
+  const old = gdL.tiles;
+  const n = gd.tpls[t].map((s, i) => { const k = old[i]?.t && gdKind(old[i].t); return k && gdFits(k, s) ? old[i] : {}; });
+  if (t !== 'C' && !n.some((x) => x.t === 'cam') && !n[0].t) n[0] = { t: 'cam' };
+  gdL.tpl = t; gdL.tiles = n; renderGrid(); gdChanged();
+}
+function gdEdit(i) {
+  gdI = i;
+  const s = gd.tpls[gdL.tpl][i], t = gdL.tiles[i] || {}, sel = $('g-kind');
+  $('gdlg-t').textContent = `Ô ${i + 1} · ${s[2]}×${s[3]}`;
+  sel.replaceChildren(new Option('Để trống', ''), ...gd.kinds.filter((k) => gdFits(k, s)).map((k) => new Option(k.name, k.t)));
+  sel.value = t.t || ''; $('g-ch').value = t.ch || 1;
+  gdKindFields(t.w || []); show('g-err', false);
+  $('gdlg').showModal(); sel.focus();
+}
+function gdKindFields(picked) {
+  const k = gdKind($('g-kind').value);
+  $('g-kh').textContent = (k && GD_KH[k.t]) || '';
+  show('g-wbox', !!k?.pick); show('g-chbox', k?.t === 'cam2');
+  if (!k?.pick) return;
+  const list = wl.filter((w) => w.kind === k.pick), one = k.n[1] === 1;
+  $('g-wl-l').textContent = one ? 'Chọn widget' : `Chọn ${k.n[0]} đến ${k.n[1]} widget`;
+  $('g-wl').replaceChildren(...(list.length ? list.map((w) => {
+    const lb = el('label', 'chk'), cb = el('input');
+    cb.type = one ? 'radio' : 'checkbox'; cb.name = 'g-w'; cb.value = w.id; cb.checked = picked.includes(w.id);
+    lb.append(cb, el('span', '', w.name)); return lb;
+  }) : [el('p', 'muted', `Chưa có widget loại ${KIND[k.pick]}. Thêm ở trang Widget.`)]));
+}
+$('g-kind').onchange = () => gdKindFields(gdL.tiles[gdI]?.w || []);
+$('gdlg-no').onclick = () => $('gdlg').close();
+$('gform').onsubmit = (e) => {
+  e.preventDefault();
+  const k = gdKind($('g-kind').value), bad = (m) => { $('g-err').textContent = m; show('g-err'); };
+  let t = {};
+  if (k) {
+    t = { t: k.t };
+    if (k.pick) {
+      const ids = [...$('g-wl').querySelectorAll('input:checked')].map((x) => x.value);
+      if (ids.length < k.n[0] || ids.length > k.n[1]) return bad(k.n[0] === k.n[1] ? 'Chọn một widget.' : `Chọn từ ${k.n[0]} đến ${k.n[1]} widget.`);
+      t.w = ids;
+    }
+    if (k.t === 'cam2') {
+      const ch = +$('g-ch').value;
+      if (!(ch >= 1 && ch <= 64)) return bad('Kênh camera từ 1 đến 64.');
+      t.ch = ch;
+    }
+    if (k.t === 'cam') gdL.tiles.forEach((x, j) => { if (x.t === 'cam' && j !== gdI) gdL.tiles[j] = {}; }); // one camera tile
+  }
+  gdL.tiles[gdI] = t; $('gdlg').close(); renderGrid(); gdChanged();
+};
+// "21.0285, 105.8542" copied from Google Maps fills both fields
+$('gd-lat').oninput = () => {
+  const m = $('gd-lat').value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) { $('gd-lat').value = m[1]; $('gd-lon').value = m[2]; }
+  gdChanged();
+};
+$('gd-lon').oninput = gdChanged;
+function gdWx() {
+  const w = gd.wx || {}, n = w.now, box = $('gd-wx');
+  box.classList.toggle('eff', !!w.error);
+  if (gdL.lat == null) box.textContent = 'Chưa có toạ độ: thẻ thời tiết hiện "Chưa đặt vị trí".';
+  else if (w.error) box.textContent = w.error;
+  else if (n) {
+    const d = new Date(n.at * 1000), hm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+    box.textContent = `Bây giờ ${Math.round(n.temp)}°C, ${n.text.toLowerCase()}, độ ẩm ${n.hum}%. Cập nhật lúc ${hm}.`;
+  } else box.textContent = gd.layout.tiles.some((t) => t.t === 'wx') ? 'Đang lấy thời tiết…' : 'Chưa có thẻ thời tiết trên màn nên thiết bị không hỏi thời tiết.';
+}
+$('gd-save').onclick = async () => {
+  const num = (id) => $(id).value.trim().replace(',', '.'), lat = num('gd-lat'), lon = num('gd-lon'), btn = $('gd-save');
+  if (!lat !== !lon) return gdErr('Nhập cả vĩ độ và kinh độ, hoặc để trống cả hai.');
+  if (lat && (isNaN(+lat) || isNaN(+lon))) return gdErr('Toạ độ là số, ví dụ 21.0285 và 105.8542.');
+  gdErr(''); btn.disabled = true; btn.textContent = 'Đang lưu…';
+  try {
+    const r = await postJSON('/api/grid', { tpl: gdL.tpl, tiles: gdL.tiles, ...(lat && { lat: +lat, lon: +lon }) });
+    if (!r.ok) throw new Error(await r.text());
+    gd = await r.json(); gdL = structuredClone(gd.layout);
+    $('gd-state').textContent = ''; renderGrid(); gdWx(); toast('Đã lưu bố cục'); gdPreview();
+  } catch (e) { if (e.message !== 'login') gdErr(e.message || 'Không lưu được, thử lại.'); }
+  finally { btn.disabled = false; btn.textContent = 'Lưu bố cục'; }
+};
+async function gdPreview() {
+  const fr = $('gd-pv'), btn = $('gd-pvb');
+  btn.disabled = true; fr.setAttribute('aria-busy', 'true');
+  if (!fr.querySelector('.spin')) fr.append(el('div', 'spin sm'));
+  try {
+    const r = await api('/api/screen/preview?board=p4_7');
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob()), img = new Image();
+    img.alt = 'Xem trước màn 7" theo bố cục đã lưu';
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Ảnh xem trước bị lỗi, thử lại.')); img.src = url; });
+    if (gdPreview.url) URL.revokeObjectURL(gdPreview.url);
+    gdPreview.url = url; fr.replaceChildren(img);
+    $('gd-pv-sub').textContent = `1024×600 · bố cục đã lưu · vẽ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+  } catch (e) { fr.querySelector('.spin')?.remove(); if (e.message !== 'login') gdErr(e.message || 'Không vẽ được, thử lại.'); }
+  finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
+}
+$('gd-pvb').onclick = gdPreview;
 // screen size / touch from /api/status
 function fillScreen(s) {
   const [w, h] = s.screen || [240, 240], wide = w > h;

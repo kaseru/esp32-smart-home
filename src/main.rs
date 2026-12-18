@@ -13,9 +13,11 @@ mod config;
 mod console;
 mod font;
 mod gfx;
+mod grid;
 mod homekit;
 mod http;
 mod lcd;
+mod lunar;
 mod net;
 mod notify;
 mod nvr;
@@ -27,6 +29,7 @@ mod tune;
 mod tuya;
 mod ui;
 mod web;
+mod weather;
 mod weblog;
 mod flashlog;
 mod widgets;
@@ -223,6 +226,7 @@ fn main() -> anyhow::Result<()> {
     widgets::load();
     notify::load();
     rules::load();
+    grid::load();
     homekit::load();
     tune::apply(&config::get(), false);
 
@@ -239,6 +243,7 @@ fn main() -> anyhow::Result<()> {
     battery::start();
     notify::start();
     rules::start();
+    weather::start();
     tune::wifi_started();
     let _sntp = EspSntp::new_default()?;
 
@@ -345,7 +350,9 @@ fn main() -> anyhow::Result<()> {
             }
             ui::draw_bar(&d);
         }
-        if !video && last.elapsed() > Duration::from_millis(500) {
+        // the 7" grid keeps its tiles live beside the video and shows a tap at once
+        let grid = ui::grid_mode();
+        if (!video || grid) && (last.elapsed() > Duration::from_millis(500) || (grid && dirty)) {
             ui::draw_info();
             last = Instant::now();
         }

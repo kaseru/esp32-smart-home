@@ -817,6 +817,25 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         }
     })?;
 
+    // 7" tile grid (grid.rs): GET = layout + templates + tile kinds + weather, POST = save the
+    // layout {"tpl", "tiles": [...], "lat", "lon"} (applied live).
+    s.fn_handler("/api/grid", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", crate::grid::status_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/grid", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 4096)? else {
+            return send(req, 400, "text/plain; charset=utf-8", "Bố cục quá lớn".as_bytes());
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match crate::grid::parse(&j).and_then(crate::grid::set) {
+            Ok(()) => send(req, 200, "application/json", crate::grid::status_json().to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
     s.fn_handler("/ota", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         ota(req)
