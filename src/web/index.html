@@ -281,31 +281,38 @@ dialog.rule .df{margin-top:0}
 .pv-frame img{user-select:none;-webkit-user-drag:none;pointer-events:none}
 .pv-frame.live{cursor:pointer;touch-action:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
 /* 7" tile grid editor: the tiles are drawn dark like the panel itself */
-.gd-tpls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:880px}
+.gd-tpls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .gd-tpl{display:grid;gap:4px;align-content:start;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--fg);
   font:500 14px/20px inherit;font-family:inherit;text-align:left;cursor:pointer}
 .gd-tpl:hover{background:var(--hover)}
 .gd-tpl[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);background:var(--primary-tint)}
 .gd-tpl .muted{font-weight:400;font-size:12px;line-height:16px}
+/* wide enough: mini picture on the left, names beside it */
+@media (min-width:641px){.gd-tpl{grid-template-columns:120px minmax(0,1fr);column-gap:12px;align-items:center}.gd-tpl .gd-mini{grid-row:span 2;margin:0}}
 .gd-mini{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(5,1fr);gap:2px;aspect-ratio:1024/600;margin-bottom:4px;
   padding:3px;border-radius:6px;background:#0E1116}
 .gd-mini i{border-radius:2px;background:#2A303C}.gd-mini i.cam{background:#3898FF;opacity:.55}
-.gd-wrap{overflow-x:auto;max-width:880px}
+.gd-two{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+@media (min-width:1600px){.gd-two{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}}
+.gd-wrap{overflow-x:auto}
+/* more grid to the right: fade the right edge until it is scrolled to the end */
+.gd-wrap.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 48px),transparent)} /* slop-ok: mask for the scroll fade, not a colour */
+.gd-scroll{display:flex;align-items:center;gap:6px}.gd-scroll .i{width:14px;height:14px;transform:rotate(-90deg)}
 .gd-ed{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:6px;
   aspect-ratio:1024/600;min-width:560px;padding:6px;border-radius:12px;background:#0E1116}
 .gd-slot{min-width:0;min-height:0;display:flex;flex-direction:column;gap:2px;padding:6px 8px;border:1px solid #2A303C;border-radius:8px;
   background:#1E232C;color:#ECEDF0;font:600 12px/16px inherit;font-family:inherit;text-align:left;cursor:pointer;overflow:hidden}
 .gd-slot:hover{border-color:#3898FF}
-.gd-slot .k,.gd-slot .w{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.gd-slot .k,.gd-slot .w{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;max-width:100%}
 .gd-slot .w{font-weight:400;color:#9AA3B2}
 .gd-slot.blank{align-items:center;justify-content:center;background:transparent;border-style:dashed;color:#8C94A0}
 .gd-slot.cam{background:#05070A;justify-content:center;align-items:center;font-size:14px;line-height:20px;color:#9AA3B2}
 .gd-slot.over{background:rgb(30 35 44/.85);z-index:1}
-.gd-pv{position:relative;max-width:880px;aspect-ratio:1024/600;display:grid;place-items:center;border-radius:10px;overflow:hidden;
+.gd-pv{position:relative;aspect-ratio:1024/600;display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:#9AA3B2;border:1px solid var(--border)}
 .gd-pv img{position:absolute;inset:0;width:100%;height:100%}
 #gd-wx.eff{color:var(--warning)}
-@media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-ed{min-width:720px}}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
   border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
 @media (max-width:1100px){.pv{grid-template-columns:minmax(0,1fr)}}
@@ -1070,16 +1077,24 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-grid"/></svg></div>
         <div class="t"><h2 id="h-grid">Màn hình 7"</h2><p class="muted small">Lưới thẻ cho màn 1024×600: chọn mẫu rồi chạm vào từng ô để đặt thẻ. Áp dụng ngay, không cần khởi động lại.</p></div><span class="val" id="gd-state"></span></div>
       <div class="card-b stack" id="gd-box">
-        <p class="hint">Bo hiện tại chưa có màn 7", bố cục chỉ hiện trong phần xem trước bên dưới. Lắp bo màn 7" là dùng được ngay.</p>
+        <p class="hint">Bo hiện tại chưa có màn 7", bố cục chỉ hiện ở phần Xem trước. Lắp bo màn 7" là dùng được ngay.</p>
         <section class="stack" aria-labelledby="gd-l-t">
           <h3 id="gd-l-t">Mẫu bố cục</h3>
           <div class="gd-tpls" role="radiogroup" aria-labelledby="gd-l-t" id="gd-tpls"></div>
         </section>
-        <section class="stack" aria-labelledby="gd-l-e">
-          <h3 id="gd-l-e">Thẻ trên màn</h3>
-          <div class="gd-wrap"><div class="gd-ed" id="gd-ed" aria-busy="true"><div class="spin sm"></div></div></div>
-          <p class="hint">Ô camera là luồng phụ ở đúng kích thước 640×360. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
-        </section>
+        <div class="gd-two">
+          <section class="stack" aria-labelledby="gd-l-e">
+            <h3 id="gd-l-e">Thẻ trên màn</h3>
+            <div class="gd-wrap" id="gd-wrap"><div class="gd-ed" id="gd-ed" aria-busy="true"><div class="spin sm"></div></div></div>
+            <p class="hint gd-scroll hidden" id="gd-scroll"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Kéo ngang để xem hết lưới</p>
+            <p class="hint">Ô camera là luồng phụ ở đúng kích thước 640×360. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
+          </section>
+          <section class="stack" aria-labelledby="gd-l-p">
+            <h3 id="gd-l-p">Xem trước</h3>
+            <div class="gd-pv" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
+            <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
+          </section>
+        </div>
         <section class="stack" aria-labelledby="gd-l-w">
           <h3 id="gd-l-w">Vị trí cho thẻ thời tiết</h3>
           <div class="grid2">
@@ -1088,11 +1103,6 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </div>
           <p class="hint">Trên Google Maps, nhấn giữ vào nhà mình rồi chép dòng toạ độ, dán vào ô Vĩ độ là điền cả hai. Thiết bị chỉ gửi toạ độ này tới Open-Meteo để lấy thời tiết, 30 phút một lần.</p>
           <p class="hint" id="gd-wx" aria-live="polite"></p>
-        </section>
-        <section class="stack" aria-labelledby="gd-l-p">
-          <h3 id="gd-l-p">Xem trước</h3>
-          <div class="gd-pv" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
-          <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
         </section>
         <div id="gd-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
       </div>
@@ -1540,7 +1550,7 @@ async function loadGrid() {
   catch (e) { if (e.message !== 'login') { gdErr('Không đọc được bố cục, thử tải lại trang.'); $('gd-ed').replaceChildren(); } return; }
   gdL = structuredClone(gd.layout);
   $('gd-lat').value = gdL.lat ?? ''; $('gd-lon').value = gdL.lon ?? '';
-  $('gd-state').textContent = gd.saved ? '' : 'Mặc định';
+  $('gd-state').replaceChildren(...(gd.saved ? [] : [chip('Mặc định')]));
   renderGrid(); gdWx();
 }
 function renderGrid() {
@@ -1570,8 +1580,14 @@ function renderGrid() {
     }
     b.onclick = () => gdEdit(i);
     return b;
-  }));
+  }));  gdScroll();
 }
+function gdScroll() {
+  const w = $('gd-wrap'), more = w.scrollWidth - w.clientWidth - w.scrollLeft > 2;
+  w.classList.toggle('more', more); show('gd-scroll', w.scrollWidth > w.clientWidth + 2);
+}
+$('gd-wrap').onscroll = gdScroll;
+window.addEventListener('resize', () => gd && gdScroll());
 function gdChanged() { $('gd-state').replaceChildren(chip('Chưa lưu')); }
 function gdTpl(t) {
   if (t === gdL.tpl) return;
