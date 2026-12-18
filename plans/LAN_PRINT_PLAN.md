@@ -2,9 +2,13 @@
 
 ## Mục tiêu
 
-Trên trang web của panel có trang **"In"**: bấm "Chọn tệp để in", chọn file PDF hoặc ảnh là panel gửi thẳng sang máy
-in trong mạng nhà, không hỏi thêm gì. Đo bằng: chọn 1 file PDF 5 trang trên điện thoại → máy in ra đủ 5 trang, trang
-web báo "Máy in đã nhận" kèm số job; file sai định dạng / máy in tắt thì báo lỗi rõ bằng tiếng Việt.
+Trên trang web của panel có trang **"In"**: chọn file PDF hoặc ảnh → trang tự hiện thông tin file (tên, dung lượng,
+số trang, số tờ giấy) → chọn **1 mặt / 2 mặt** → bấm **In** là panel gửi sang máy in trong mạng nhà. Đo bằng: chọn
+1 file PDF 5 trang trên điện thoại, chọn 2 mặt → trang báo "5 trang, 3 tờ", máy in ra 3 tờ in 2 mặt, trang web báo
+"Máy in đã nhận" kèm số job; file sai định dạng / máy in tắt thì báo lỗi rõ bằng tiếng Việt.
+
+Máy in nhà: **HP LaserJet Pro M404dn** (có mạng LAN, AirPrint / IPP, in 2 mặt tự động, nhận PDF và JPEG trực tiếp)
+→ hợp với cách làm dưới đây.
 
 ## Cách làm (đã phân tích)
 
@@ -31,7 +35,7 @@ web báo "Máy in đã nhận" kèm số job; file sai định dạng / máy in 
 ## Không làm
 
 - Vẽ/chuyển PDF, Word, Excel trên panel (không đủ sức) — chỉ chuyển tiếp file.
-- Hộp chọn tuỳ chọn in mỗi lần (số bản, 2 mặt, màu, khổ giấy): in theo mặc định của máy in.
+- Tuỳ chọn in khác ngoài 1 mặt / 2 mặt (số bản, chọn trang, khổ giấy, hướng giấy): theo mặc định của máy in.
 - Theo dõi job tới lúc in xong / hàng đợi in / huỷ job; chỉ báo "máy in đã nhận".
 - In từ màn hình cảm ứng của panel, in tự động theo kịch bản, in qua Telegram.
 - Nhiều máy in cùng lúc (chỉ 1 máy in đã chọn), IPPS (IPP có TLS), máy in USB cắm vào panel.
@@ -44,7 +48,7 @@ web báo "Máy in đã nhận" kèm số job; file sai định dạng / máy in 
 - Module mới `src/printer.rs`: lưu địa chỉ máy in (IP / tên mDNS, cổng mặc định 631, đường dẫn mặc định
   `/ipp/print`) trong NVS `app/printer`.
 - Hàm hỏi máy in (IPP Get-Printer-Attributes): trả tên máy, trạng thái (sẵn sàng / đang in / lỗi + lý do như hết
-  giấy, kẹt giấy), danh sách định dạng nhận được.
+  giấy, kẹt giấy), danh sách định dạng nhận được, máy có in 2 mặt không (`sides-supported`) và mặc định của máy.
 - API: `GET /api/printer` (cài đặt + kết quả hỏi máy in ngay lúc gọi, lỗi kết nối ghi rõ), `POST /api/printer`
   (lưu địa chỉ, trả luôn kết quả hỏi thử). Cần đăng nhập như các API khác. Tăng `max_uri_handlers` nếu thiếu
   (hiện dùng 47/52).
@@ -57,7 +61,8 @@ web báo "Máy in đã nhận" kèm số job; file sai định dạng / máy in 
 ### 2. Firmware: lệnh in (chuyển tiếp file)
 
 **Việc làm**
-- API `POST /api/print?name=<tên file>&type=<mime>`: body là file. Panel mở kết nối tới máy in, gửi lệnh IPP
+- API `POST /api/print?name=<tên file>&type=<mime>&sides=1|2`: body là file; `sides=2` = 2 mặt lật cạnh dài
+  (gửi kèm lệnh in), máy in không có 2 mặt thì trả lỗi 400. Panel mở kết nối tới máy in, gửi lệnh IPP
   Print-Job (độ dài = phần đầu IPP + kích thước file từ trình duyệt), rồi chép từng khúc 4 KB từ trình duyệt sang máy in.
 - Từ chối trước khi nhận file: chưa cài máy in, đang có lần in khác (chỉ 1 lần in một lúc), định dạng máy in không
   nhận, file > 50 MB.
@@ -85,32 +90,39 @@ web báo "Máy in đã nhận" kèm số job; file sai định dạng / máy in 
 **Việc làm**
 - Thêm mục "In" vào thanh điều hướng (icon máy in) và trang `p-print` trong `src/web/index.html`.
 - Chưa cài máy in: thẻ hướng dẫn + nút "Tìm máy in" (danh sách để bấm chọn) + ô nhập địa chỉ tay + "Lưu".
-- Đã cài: dòng trạng thái máy in (tên, sẵn sàng / lỗi), định dạng nhận được, nút lớn **"Chọn tệp để in"**. Chọn file
-  xong là tải lên in ngay (không hỏi lại), có thanh tiến trình; xong hiện "Máy in đã nhận (job N)" hoặc lỗi.
+- Đã cài: dòng trạng thái máy in (tên, sẵn sàng / lỗi), nút lớn **"Chọn tệp để in"**.
+- Chọn file xong **chưa in**, hiện thẻ thông tin do trình duyệt tự đọc (không gửi gì lên panel): tên, loại, dung
+  lượng, **số trang** (PDF: đọc số trang trong file, kể cả PDF nén bằng bộ giải nén sẵn có của trình duyệt; ảnh = 1
+  trang; không đọc được thì ghi "Không rõ số trang"), **số tờ giấy** theo lựa chọn mặt in, ảnh xem trước nhỏ nếu là ảnh.
+- Lựa chọn **1 mặt / 2 mặt** (chỉ hiện khi máy in có 2 mặt; mặc định theo máy in; nhớ lựa chọn lần trước trên
+  trình duyệt). Nút **"In"** + nút "Chọn file khác". Bấm In mới tải lên, có thanh tiến trình; xong hiện "Máy in đã
+  nhận (job N)" hoặc lỗi.
 - Ảnh PNG mà máy in không nhận PNG nhưng nhận JPEG: trình duyệt đổi sang JPEG trước khi gửi. File không phải PDF/ảnh:
   báo "Hãy lưu thành PDF rồi in", không gửi.
-- Danh sách 10 lần in gần nhất; nút "Đổi máy in".
+- Danh sách 10 lần in gần nhất (tên file, số trang, 1/2 mặt, giờ, kết quả); nút "Đổi máy in".
 - Đủ trạng thái đang tải / trống / lỗi; nút bị khoá khi đang gửi; vùng chạm ≥ 44 px, tương phản ≥ 4,5:1.
 - README: thêm mục "In qua mạng LAN" (cách dùng + API).
 
 **Cách kiểm tra**
-- Mở `index.html` với API giả (như cách các lần sửa UI trước), chụp màn hình trang "In" ở 3 trạng thái (chưa cài,
-  sẵn sàng, đang in / lỗi) trên desktop và điện thoại, lưu `.ui-review/`.
+- Mở `index.html` với API giả (như cách các lần sửa UI trước), chụp màn hình trang "In" ở 4 trạng thái (chưa cài,
+  sẵn sàng, đã chọn file có số trang + 1/2 mặt, đang in / lỗi) trên desktop và điện thoại, lưu `.ui-review/`.
+- Chọn thử 3 file PDF mẫu (PDF thường, PDF nén kiểu mới, PDF hỏng) → số trang đúng / "Không rõ số trang".
 
 ### 5. 👤 Người làm: build, nạp firmware, thử với máy in thật
 
 **Việc làm**
 - Build + nạp (hoặc OTA) bản mới, vào trang "In", tìm và chọn máy in.
-- In thử: PDF 1 trang, PDF 20+ trang (~10 MB), ảnh JPG chụp điện thoại, ảnh PNG, file .docx (phải báo lỗi), tắt máy in
-  rồi in (phải báo lỗi), in khi đang xem camera trên panel.
+- In thử: PDF 1 trang, PDF 20+ trang (~10 MB) chọn 2 mặt, ảnh JPG chụp điện thoại, ảnh PNG, file .docx (phải báo
+  lỗi), tắt máy in rồi in (phải báo lỗi), in khi đang xem camera trên panel.
 
 **Cách kiểm tra**
 - Đủ trang, không chữ rác; camera và nút bấm trên panel vẫn chạy trong lúc in; báo lỗi đúng ở 2 ca lỗi.
 
 ## Rủi ro / câu hỏi còn mở
 
-- **Máy in của anh là model nào?** Máy in rẻ đời cũ kiểu "GDI/host-based" (vd Canon LBP2900, HP LaserJet 1020) hoặc
-  máy không có IPP/AirPrint thì **không in được** theo cách này. Cần biết model để chắc chắn.
+- M404dn phải bật IPP / AirPrint trong trang quản trị của máy in (mặc định đang bật); nếu đã tắt thì vào trang máy in
+  bật lại, hoặc dùng dự phòng cổng 9100 (M404dn nhận PDF thô ở cổng này, nhưng không chọn được 2 mặt).
+- Số trang do trình duyệt đếm có thể sai với PDF lạ / bị hỏng → chỉ để xem, không chặn in.
 - Trong lúc tải file lên, máy chủ web của panel bận với yêu cầu đó (giống lúc cập nhật firmware): trang web có thể
   chậm vài giây với file lớn; camera/màn hình không bị ảnh hưởng vì chạy tác vụ riêng.
 - Một số máy in bắt buộc IPPS (có TLS) hoặc đường dẫn khác `/ipp/print` → giai đoạn 3 lấy đường dẫn từ mDNS; IPPS
