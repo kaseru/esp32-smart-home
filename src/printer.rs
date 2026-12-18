@@ -7,6 +7,7 @@
 //! read piece by piece keeping only the few attributes used, the socket is closed when done.
 //! Settings: NVS "app"/"printer".
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -490,18 +491,244 @@ pub fn query(s: &Settings) -> Result<Info, String> {
     })
 }
 
+// ---------------------------------------------------------------- printing
+
+/// Biggest file accepted.
+pub const MAX_SIZE: usize = 50 * 1024 * 1024;
+/// File types the page sends (it turns other images into JPEG, refuses the rest).
+const MIMES: [&str; 3] = ["application/pdf", "image/jpeg", "image/png"];
+/// Prints kept for the page.
+const HISTORY_LEN: usize = 10;
+
+/// One print at a time (one socket to the printer, one upload).
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Clears BUSY when the print ends, whatever the outcome.
+pub struct Busy(());
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release);
+    }
+}
+
+/// What the page asks to print (from the query string of POST /api/print).
+pub struct Job {
+    pub name: String,
+    pub mime: String,
+    /// 1 or 2 (2 = two-sided, long edge).
+    pub sides: u8,
+    /// Counted by the browser, 0 = unknown (only shown in the history).
+    pub pages: u32,
+    pub size: usize,
+}
+
+struct Done {
+    /// Vietnam time (seconds since 1970), 0 = clock not set yet.
+    at: i64,
+    name: String,
+    size: usize,
+    pages: u32,
+    sides: u8,
+    ok: bool,
+    msg: String,
+}
+
+static HISTORY: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+
+fn history_json() -> Value {
+    let h = HISTORY.lock().unwrap();
+    Value::Array(
+        h.iter()
+            .rev()
+            .map(|d| json!({ "at": d.at, "name": d.name, "size": d.size, "pages": d.pages, "sides": d.sides, "ok": d.ok, "msg": d.msg }))
+            .collect(),
+    )
+}
+
+/// Checks done before the file is received, so a refused print doesn't upload 50 MB for nothing.
+/// Ok = printer settings + what it said about itself (None on port 9100); Err = (HTTP status, message).
+pub fn prepare(j: &Job) -> Result<(Busy, Settings, Option<Info>), (u16, String)> {
+    let Some(s) = get() else {
+        return Err((409, "Chưa cài máy in".into()));
+    };
+    if j.size == 0 {
+        return Err((400, "File rỗng".into()));
+    }
+    if j.size > MAX_SIZE {
+        return Err((413, format!("File lớn quá (tối đa {} MB)", MAX_SIZE / 1024 / 1024)));
+    }
+    if !MIMES.contains(&j.mime.as_str()) {
+        return Err((415, "Chỉ in được PDF và ảnh JPG / PNG. File Word, Excel... hãy lưu thành PDF rồi in".into()));
+    }
+    if !(1..=2).contains(&j.sides) {
+        return Err((400, "Mặt in không hợp lệ".into()));
+    }
+    if BUSY.swap(true, Ordering::Acquire) {
+        return Err((409, "Đang in file khác, chờ xong rồi in tiếp".into()));
+    }
+    let busy = Busy(());
+    if s.raw() {
+        if j.mime != "application/pdf" {
+            return Err((415, "Qua cổng 9100 chỉ gửi được PDF".into()));
+        }
+        if j.sides == 2 {
+            return Err((400, "Qua cổng 9100 không chọn được in 2 mặt".into()));
+        }
+        return Ok((busy, s, None));
+    }
+    let info = query(&s).map_err(|e| (502, e))?;
+    if !info.takes(&j.mime) {
+        return Err((415, format!("Máy in không nhận {}", if j.mime == "application/pdf" { "PDF" } else { "loại ảnh này" })));
+    }
+    if j.sides == 2 && !info.duplex {
+        return Err((400, "Máy in này không in được 2 mặt".into()));
+    }
+    Ok((busy, s, Some(info)))
+}
+
+/// Pass the file on to the printer: `src` gives the next bytes of the upload (0 = it ended).
+/// Ok = message for the page ("Máy in đã nhận (job 12)").
+pub fn print(j: &Job, s: &Settings, info: Option<&Info>, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
+    let res = if s.raw() { send_raw(j, s, src) } else { send_ipp(j, s, info.is_some_and(|i| i.duplex), src) };
+    log::info!(
+        "print: {} ({} B, {} trang, {} mặt) -> {}",
+        j.name,
+        j.size,
+        j.pages,
+        j.sides,
+        match &res {
+            Ok(m) => m.as_str(),
+            Err(e) => e.as_str(),
+        }
+    );
+    let mut h = HISTORY.lock().unwrap();
+    if h.len() >= HISTORY_LEN {
+        h.remove(0);
+    }
+    h.push(Done {
+        at: crate::rules::local_now().unwrap_or(0),
+        name: j.name.chars().take(80).collect(),
+        size: j.size,
+        pages: j.pages,
+        sides: j.sides,
+        ok: res.is_ok(),
+        msg: match &res {
+            Ok(m) => m.clone(),
+            Err(e) => e.clone(),
+        },
+    });
+    res
+}
+
+/// Copy `j.size` bytes from the upload to `out`, 4 KB at a time through a heap buffer.
+/// Err(true, msg) = the upload failed, Err(false, msg) = writing to the printer failed.
+fn relay(j: &Job, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>, out: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), (bool, String)> {
+    let mut buf = vec![0u8; 4096];
+    let mut left = j.size;
+    while left > 0 {
+        let n = src(&mut buf[..left.min(4096)]).map_err(|e| (true, e))?;
+        if n == 0 {
+            return Err((true, "Trình duyệt ngắt kết nối giữa chừng, máy in bỏ lệnh in này".into()));
+        }
+        out(&buf[..n]).map_err(|e| (false, e))?;
+        left -= n;
+    }
+    Ok(())
+}
+
+fn send_ipp(j: &Job, s: &Settings, duplex: bool, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
+    let mut req = Ipp::new(OP_PRINT_JOB, &s.ipp_uri());
+    req.attr(V_NAME, "job-name", clip(&j.name, 200));
+    req.attr(V_MIME, "document-format", &j.mime);
+    if duplex {
+        // only told to printers that know the attribute; the others print 1-sided anyway
+        req.group(TAG_JOB);
+        req.attr(V_KEYWORD, "sides", if j.sides == 2 { "two-sided-long-edge" } else { "one-sided" });
+    }
+    let head = req.end();
+    let mut c = new_conn()?;
+    let len = (head.len() + j.size).to_string();
+    c.initiate_request(Method::Post, &s.http_url(), &[("Content-Type", "application/ipp"), ("Content-Length", &len)])
+        .map_err(|e| neterr(s, "mở", e))?;
+    c.write_all(&head).map_err(|e| neterr(s, "gửi", e))?;
+    drop(head);
+    let sent = relay(j, src, &mut |b: &[u8]| c.write_all(b).map_err(|e| neterr(s, "gửi file", e)));
+    match sent {
+        // the upload broke: dropping the connection makes the printer drop the half-sent job
+        Err((true, e)) => return Err(e),
+        // the printer may have stopped reading because it refused the job: its answer says why
+        Err((false, e)) => {
+            if c.initiate_response().is_err() || c.status() != 200 {
+                return Err(e);
+            }
+            let r = read_reply(&mut c, &["status-message"]).map_err(|_| e.clone())?;
+            return Err(if r.status >= 0x0400 { ipp_error(r.status, r.one("status-message")) } else { e });
+        }
+        Ok(()) => {}
+    }
+    c.initiate_response().map_err(|e| neterr(s, "chờ trả lời", e))?;
+    if let Some(e) = http_error(c.status()) {
+        return Err(e);
+    }
+    let r = read_reply(&mut c, &["job-id", "status-message"])?;
+    if r.status >= 0x0400 {
+        return Err(ipp_error(r.status, r.one("status-message")));
+    }
+    Ok(match r.one("job-id") {
+        "" => "Máy in đã nhận".to_string(),
+        id => format!("Máy in đã nhận (job {id})"),
+    })
+}
+
+fn send_raw(j: &Job, s: &Settings, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
+    let fail = |e: std::io::Error| format!("Không kết nối được máy in {}:{} ({e}). Máy in đã bật và cùng mạng chưa?", s.host, s.port);
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(s.host.as_str(), s.port))
+        .map_err(fail)?
+        .next()
+        .ok_or_else(|| format!("Không tìm thấy máy in {}", s.host))?;
+    let mut sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(fail)?;
+    sock.set_write_timeout(Some(TIMEOUT)).map_err(fail)?;
+    relay(j, src, &mut |b: &[u8]| std::io::Write::write_all(&mut sock, b).map_err(|e| format!("Máy in ngắt kết nối khi đang gửi ({e})")))
+        .map_err(|(_, e)| e)?;
+    // closing the socket tells the printer the job is complete
+    let _ = sock.shutdown(std::net::Shutdown::Write);
+    Ok("Đã gửi tới máy in (cổng 9100)".into())
+}
+
+/// %XX-decoding of a query value (file names come through encodeURIComponent).
+pub fn pct_decode(v: &str) -> String {
+    let b = v.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h << 4 | l);
+                i += 3;
+            }
+            (c, _, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 // ---------------------------------------------------------------- web page
 
 /// GET /api/printer: settings + the printer asked now (null when none is set).
 pub fn status_json() -> Value {
     let Some(s) = get() else {
-        return json!({ "printer": null, "info": null, "error": null });
+        return json!({ "printer": null, "info": null, "error": null, "busy": false, "history": history_json() });
     };
     let (info, err) = match query(&s) {
         Ok(i) => (i.to_json(), Value::Null),
         Err(e) => (Value::Null, json!(e)),
     };
-    json!({ "printer": s.to_json(), "info": info, "error": err })
+    json!({ "printer": s.to_json(), "info": info, "error": err, "busy": BUSY.load(Ordering::Relaxed), "history": history_json() })
 }
 
 /// POST /api/printer {"addr": "...", "name": "..."}: save ("" = forget the printer), then ask it.
@@ -523,5 +750,5 @@ pub fn save_json(j: &Value) -> Result<Value, String> {
         Ok(i) => (i.to_json(), Value::Null),
         Err(e) => (Value::Null, json!(e)),
     };
-    Ok(json!({ "printer": s.to_json(), "info": info, "error": err }))
+    Ok(json!({ "printer": s.to_json(), "info": info, "error": err, "busy": BUSY.load(Ordering::Relaxed), "history": history_json() }))
 }

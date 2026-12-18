@@ -373,6 +373,38 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
     }
 }
 
+fn print(mut req: Req<'_, '_>) -> HResult {
+    let uri = req.uri().to_string();
+    let job = printer::Job {
+        name: printer::pct_decode(query_param(&uri, "name").unwrap_or("")),
+        mime: printer::pct_decode(query_param(&uri, "type").unwrap_or("")),
+        sides: query_param(&uri, "sides").and_then(|v| v.parse().ok()).unwrap_or(1),
+        pages: query_param(&uri, "pages").and_then(|v| v.parse().ok()).unwrap_or(0),
+        size: req.content_len().unwrap_or(0) as usize,
+    };
+    drop(uri);
+    let (_busy, settings, info) = match printer::prepare(&job) {
+        Ok(p) => p,
+        Err((st, e)) => return send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+    };
+    let mut timeouts = 0;
+    let res = printer::print(&job, &settings, info.as_ref(), &mut |buf: &mut [u8]| loop {
+        match req.read(buf) {
+            Ok(n) => {
+                timeouts = 0;
+                return Ok(n);
+            }
+            // HTTPD_SOCK_ERR_TIMEOUT (-3): slow client, keep waiting up to ~1 minute (as for OTA)
+            Err(e) if e.0.code() == -3 && timeouts < 12 => timeouts += 1,
+            Err(e) => return Err(format!("Lỗi nhận file từ trình duyệt ({e:?})")),
+        }
+    });
+    match res {
+        Ok(m) => send(req, 200, "text/plain; charset=utf-8", m.as_bytes()),
+        Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+    }
+}
+
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
@@ -853,6 +885,14 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
             Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
         }
+    })?;
+
+    // Print the uploaded file: POST /api/print?name=<file name, %-encoded>&type=<mime>&sides=1|2&pages=N,
+    // body = the file. Checked with the printer before the body is read; the body is passed on 4 KB at
+    // a time and never kept. 200 + "Máy in đã nhận (job N)", otherwise 4xx/5xx + the reason.
+    s.fn_handler("/api/print", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        print(req)
     })?;
 
     s.fn_handler("/ota", Method::Post, |req| -> HResult {

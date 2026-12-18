@@ -93,6 +93,12 @@ toolchain ESP (không có `cargo`), unit test IPP cũng không chạy được v
 
 ### 2. Firmware: lệnh in (chuyển tiếp file)
 
+**Đã làm** (18/12/2026): `POST /api/print?name=&type=&sides=&pages=` (`src/web.rs` → `src/printer.rs`): kiểm tra
+trước khi nhận file (chưa cài máy in, đang in, > 50 MB, không phải PDF/JPG/PNG, máy in không nhận định dạng / không có
+2 mặt, cổng 9100 chỉ PDF 1 mặt), hỏi lại máy in ngay lúc in thay vì giữ bộ nhớ đệm, chép 4 KB một lần, lỗi máy in dịch
+sang tiếng Việt; máy in từ chối giữa chừng thì đọc câu trả lời của nó để báo đúng lý do. Lịch sử 10 lần in (RAM) trả
+trong `GET /api/printer` (`history`, `busy`), dòng `print:` trong log. Chưa build được (như giai đoạn 1).
+
 **Việc làm**
 - API `POST /api/print?name=<tên file>&type=<mime>&sides=1|2`: body là file; `sides=2` = 2 mặt lật cạnh dài
   (gửi kèm lệnh in), máy in không có 2 mặt thì trả lỗi 400. Panel mở kết nối tới máy in, gửi lệnh IPP
