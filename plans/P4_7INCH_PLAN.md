@@ -152,19 +152,9 @@ Wi-Fi.
 
 ### Giai đoạn 6 — Bố cục giao diện cho 1024×600
 
-**Việc làm:**
-- `src/ui.rs` đang vẽ theo cỡ 240×240 rồi nhân 1,5 cho màn 480×320. Đổi sang ba nhóm cỡ: nhỏ (240), vừa (480), lớn
-  (1024). Kích thước và font chọn theo nhóm.
-- Nhóm lớn:
-  - hàng widget nhiều ô hơn mỗi trang, ô to cỡ ngón tay (≥ 80 điểm ảnh);
-  - màn trạng thái và bảng CPU/RAM dàn theo bề ngang.
-- Tạo thêm hai cỡ font lớn bằng `tools/genfont.py`. Hai cỡ này chỉ có trong bản P4, để flash của bản S3 không tăng.
-- Bộ mô phỏng màn của trang web thêm cỡ 1024×600.
-
-**Cách kiểm tra:**
-- Ảnh chụp từ bộ mô phỏng ở cả ba cỡ: cỡ 240 và 480 giống hệt trước khi sửa (so từng điểm ảnh với ảnh chụp ở v0.7.42).
-- Cỡ 1024 chữ đọc rõ từ 2 m, không chữ nào bị cắt.
-- Trên máy thật bấm được mọi ô.
+Giai đoạn này đã chuyển sang plan riêng: plans/P4_DASHBOARD_PLAN.md (màn lưới kiểu thẻ: chọn mẫu bố cục, gán thẻ
+camera, nút, cảm biến, thời tiết, lịch, hệ thống). Giai đoạn 1–4 bên đó làm được trước khi có bo, nhờ bộ mô phỏng
+trên bản S3.
 
 ### Giai đoạn 7 — OTA không nạp nhầm chip
 
