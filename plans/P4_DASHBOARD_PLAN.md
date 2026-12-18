@@ -108,7 +108,7 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 | Cửa / chuyển động | hiển thị | 1×1 | Tên + "Mở/Đóng" có màu cảnh báo |
 | Trong nhà | hiển thị | 2×1 | 1–4 cảm biến trong phòng gộp một thẻ (nhiệt độ, độ ẩm…) |
 | Thời tiết ngoài trời | hiển thị | 2×1 | Nhiệt độ, biểu tượng, cao/thấp; ở cỡ ≥ 3×2 thêm mưa vài giờ tới, độ ẩm, gió |
-| Giờ và lịch | hiển thị | 2×1 | Giờ, thứ, ngày dương lịch; ở cỡ ≥ 3×1 thêm ngày âm lịch |
+| Giờ và lịch | hiển thị | 2×1 | Giờ, thứ, ngày dương lịch và **ngày âm lịch** (mọi cỡ); ở cỡ ≥ 3×1 thêm tháng âm, năm can chi, đánh dấu mùng 1 / rằm |
 | Hệ thống | hiển thị | 2×1 | Wi-Fi, CPU, RAM, nhiệt độ chip, fps camera |
 | Tự động | bấm | 2×2 | Danh sách quy tắc Tự động; chạm để bật/tắt từng quy tắc |
 | Camera phụ | hiển thị + bấm | 2×2 | Ảnh chụp kênh khác của đầu thu, làm mới mỗi 30 s; chạm = chuyển camera chính sang kênh đó |
@@ -151,8 +151,9 @@ Chạm thẻ camera ở mẫu A, B thì phóng cả màn như mẫu D. Bố cụ
 ### Giai đoạn 3 — Thẻ giờ và lịch, thẻ hệ thống
 
 **Việc làm:**
-- Thẻ giờ và lịch: giờ theo đồng hồ mạng (SNTP đang có), thứ, ngày dương lịch. Cỡ ≥ 3×1 thêm ngày âm lịch, tính ngay
-  trên máy, không cần mạng. Chưa có giờ mạng thì hiện "--:--".
+- Thẻ giờ và lịch: giờ theo đồng hồ mạng (SNTP đang có), thứ, ngày dương lịch và ngày âm lịch ở mọi cỡ thẻ. Cỡ ≥ 3×1
+  thêm tháng âm (có "nhuận"), năm can chi, và đánh dấu ngày mùng 1, ngày rằm. Âm lịch tính ngay trên máy theo múi
+  giờ Việt Nam (UTC+7), không cần mạng, không gọi dịch vụ ngoài. Chưa có giờ mạng thì hiện "--:--".
 - Thẻ hệ thống: Wi-Fi (dBm), CPU hai lõi, RAM, nhiệt độ chip, fps camera. Lấy từ phần đo đang có (`src/sysmon.rs`),
   vẽ lại mỗi 5 giây.
 
