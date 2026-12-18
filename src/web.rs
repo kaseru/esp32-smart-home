@@ -13,7 +13,7 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, homekit, net, notify, nvr, rules, sysmon, tune, tuya, widgets, zgw};
+use crate::{battery, cam, config, homekit, net, notify, nvr, printer, rules, sysmon, tune, tuya, widgets, zgw};
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -832,6 +832,25 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         match crate::grid::parse(&j).and_then(crate::grid::set) {
             Ok(()) => send(req, 200, "application/json", crate::grid::status_json().to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // LAN printer (printer.rs): GET = settings + the printer asked now, POST {"addr", "name"} = save
+    // ("" = forget it) and ask it; "error" in the answer when the printer can't be reached.
+    s.fn_handler("/api/printer", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", printer::status_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/printer", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 512)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        match printer::save_json(&j) {
+            Ok(v) => send(req, 200, "application/json", v.to_string().as_bytes()),
             Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;

@@ -72,6 +72,11 @@ Wi-Fi chung vì sẽ ảnh hưởng camera.
 
 ### 1. Firmware: cài máy in + hỏi thông tin máy in
 
+**Đã làm** (18/12/2026): `src/printer.rs` (cài đặt NVS `app/printer` đọc lần đầu khi cần, mã hoá IPP, đọc trả lời
+từng mảnh chỉ giữ 9 thuộc tính, dịch lỗi / lý do máy in sang tiếng Việt), `GET|POST /api/printer` trong `src/web.rs`;
+cổng 9100 chỉ thử kết nối. Dùng 49/52 handler nên chưa tăng `max_uri_handlers`. **Chưa build được**: máy agent không có
+toolchain ESP (không có `cargo`), unit test IPP cũng không chạy được vì crate chỉ build cho ESP32 → kiểm ở giai đoạn 5.
+
 **Việc làm**
 - Module mới `src/printer.rs`: lưu địa chỉ máy in (IP / tên mDNS, cổng mặc định 631, đường dẫn mặc định
   `/ipp/print`) trong NVS `app/printer`.

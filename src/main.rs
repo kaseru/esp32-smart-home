@@ -21,6 +21,7 @@ mod lunar;
 mod net;
 mod notify;
 mod nvr;
+mod printer;
 mod rtsp;
 mod rules;
 mod sysmon;
