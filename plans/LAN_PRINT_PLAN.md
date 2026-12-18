@@ -23,6 +23,34 @@ Máy in nhà: **HP LaserJet Pro M404dn** (có mạng LAN, AirPrint / IPP, in 2 m
 - **Ảnh PNG / ảnh chụp điện thoại**: nhiều máy chỉ nhận JPEG; trình duyệt tự đổi PNG/HEIC-đã-giải-mã sang JPEG trước
   khi tải lên nếu máy in không nhận PNG. Word/Excel: không hỗ trợ, báo "Hãy lưu thành PDF rồi in".
 
+## Bộ nhớ: RAM trong gần như không tăng, phần lớn nằm ở PSRAM
+
+RAM trong đang thiếu (xem `plans/INTERNAL_RAM_PLAN.md`), nên tính năng in phải đạt: **`heap_int_min` không giảm quá
+2 KB** so với lúc không in và **không có khoản RAM trong nào giữ lại sau khi in xong**. Cách làm:
+
+| Khoản | Đặt ở đâu | Tốn RAM trong |
+|---|---|---|
+| Đếm trang, đọc PDF, đổi PNG → JPEG, xem trước ảnh | Trình duyệt | 0 |
+| Trang web "In" | Nằm trong `index.html` ở flash | 0 |
+| Code xử lý in | Chạy trên tác vụ web server sẵn có (stack 8 KB, đã đo đỉnh ~3,5 KB); **không tạo tác vụ mới** (tác vụ mới tốn thêm khối điều khiển ở RAM trong) | 0 |
+| Bộ đệm chép 4 KB, phần đầu lệnh in, câu trả lời của máy in, danh sách 10 lần in, cài đặt | Cấp phát động (Vec/String), cấp phát > 16 byte tự vào PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=16`) | 0 |
+| Biến toàn cục | Chỉ con trỏ / khoá nhỏ; **không có mảng tĩnh** (mảng tĩnh nằm ở RAM trong) | < 100 B |
+| Dò mDNS | Thư viện mDNS đã để bộ nhớ ở PSRAM (`MDNS_MEMORY_ALLOC_SPIRAM`) | 0 |
+| Kết nối TCP tới máy in | 1 socket, mở lúc in và đóng ngay khi xong; bộ đệm lwIP ưu tiên PSRAM (`SPIRAM_TRY_ALLOCATE_WIFI_LWIP`), buffer gửi Wi-Fi là 8 buffer tĩnh đã cấp sẵn | ~0, chỉ trong lúc in |
+| Không dùng IPPS / TLS | Không gọi mbedTLS | 0 |
+
+Quy tắc khi viết code:
+- Không mảng lớn trên stack (không có bộ đệm kiểu mảng cố định trong hàm); mọi bộ đệm > 64 B là Vec.
+- Đọc câu trả lời của máy in theo kiểu vừa đọc vừa lấy (HP trả về 10–20 KB thuộc tính): chỉ giữ tên, trạng thái,
+  định dạng, 2 mặt; không giữ cả gói trong RAM sau khi xong.
+- File không bao giờ được giữ trọn: nhận 4 KB thì gửi 4 KB.
+- Không bộ nhớ đệm trạng thái máy in lâu dài, không tác vụ chạy nền, không hỏi định kỳ.
+- Không thêm hàm vào IRAM, không đổi `sdkconfig.defaults`.
+
+Điểm cần đo (giai đoạn 5): luồng tải file lên đi qua bộ đệm nhận Wi-Fi giống lúc cập nhật firmware. Nếu đo thấy
+`heap_int_min` tụt quá 2 KB khi in file 10 MB thì giới hạn cửa sổ nhận của riêng kết nối tải lên. Không đổi cấu hình
+Wi-Fi chung vì sẽ ảnh hưởng camera.
+
 ## Ràng buộc chung
 
 - Không ảnh hưởng camera, Tuya, Zigbee, Apple Home đang chạy; tính năng tắt khi chưa cài máy in.
@@ -54,7 +82,7 @@ Máy in nhà: **HP LaserJet Pro M404dn** (có mạng LAN, AirPrint / IPP, in 2 m
   (hiện dùng 47/52).
 
 **Cách kiểm tra**
-- `cargo build` qua.
+- `cargo build` qua; soát diff: không có mảng tĩnh mới, không bộ đệm cố định trên stack, không tác vụ mới.
 - Unit test phần mã hoá/giải mã IPP (chạy trên máy tính) với một gói trả lời mẫu của máy in thật hoặc của
   `ippeveprinter` (CUPS) → đọc đúng tên, trạng thái, định dạng.
 
@@ -115,8 +143,13 @@ Máy in nhà: **HP LaserJet Pro M404dn** (có mạng LAN, AirPrint / IPP, in 2 m
 - In thử: PDF 1 trang, PDF 20+ trang (~10 MB) chọn 2 mặt, ảnh JPG chụp điện thoại, ảnh PNG, file .docx (phải báo
   lỗi), tắt máy in rồi in (phải báo lỗi), in khi đang xem camera trên panel.
 
+- Ghi số đo RAM ở Hệ thống › Chẩn đoán / `/api/status` trước, trong và sau khi in PDF 10 MB 2 mặt: `heap_int`,
+  `heap_int_min`, `heap_psram`, đỉnh stack tác vụ web.
+
 **Cách kiểm tra**
 - Đủ trang, không chữ rác; camera và nút bấm trên panel vẫn chạy trong lúc in; báo lỗi đúng ở 2 ca lỗi.
+- `heap_int_min` giảm ≤ 2 KB; `heap_int` sau khi in về bằng lúc trước; stack web còn trống ≥ 3 KB; PSRAM tăng
+  ≤ 30 KB trong lúc in và trả lại sau khi in. Ghi số đo vào cuối plan này.
 
 ## Rủi ro / câu hỏi còn mở
 
