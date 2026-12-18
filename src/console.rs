@@ -119,7 +119,7 @@ fn heap_report() {
         println!("CLASS {:>7} {:>7} B {:>5} blocks", names[i], c.0, c.1);
     }
     let mut big: Vec<_> = w.big.iter().copied().filter(|b| *b > 0).collect();
-    big.sort_by(|a, b| b.cmp(a));
+    big.sort_unstable_by(|a, b| b.cmp(a));
     println!("BLOCKS {big:?}");
     let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
     let mut v: Vec<TaskStatus_t> = vec![Default::default(); n];

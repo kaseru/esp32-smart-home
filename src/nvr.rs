@@ -93,7 +93,7 @@ pub fn cameras(c: &Config) -> Result<Vec<(u8, String)>, String> {
     if list.is_empty() {
         return Err("Đầu thu không trả danh sách kênh".into());
     }
-    list.sort_by_key(|(ch, _)| *ch);
+    list.sort_unstable_by_key(|(ch, _)| *ch);
     Ok(list)
 }
 

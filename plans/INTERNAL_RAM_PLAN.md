@@ -102,4 +102,10 @@ heap, đổi lại bộ giải mã chạy từ cache flash.
 
 (điền sau mỗi giai đoạn)
 
-- 👤 Người làm — OTA v0.7.33, đo theo "Cách kiểm tra" của giai đoạn 1 rồi điền vào đây.
+- Giai đoạn 1 (v0.7.33, OTA 18/12 08:00; v0.7.34 cùng cấu hình), 5 phút sau khởi động: `heap_int` 68–70 KB (gốc
+  22–25), `heap_int_min` 65 KB (gốc 14), block trống lớn nhất 31,7 KB (gốc 15); camera 12–17 fps, `frame_ms` 14–15,
+  CPU nhân 1 52–80% (như cũ). Lệnh `heap`: block ≤ 1 KB còn ~40 KB / ~1.040 block (gốc ~85 KB / ~1.500). Web, HomeKit
+  (4 accessory, 4 controller) chạy bình thường. Đã đạt mục tiêu ≥ 40 KB; còn chờ chạy 2 giờ (giai đoạn 2).
+- v0.7.33 panic một lần, nhưng do lệnh `heap` chứ không do giai đoạn 1: sort ổn định của Rust (driftsort) đặt mảng tạm
+  4 KB trên stack khi sắp xếp quá 20 phần tử, tràn stack 4 KB của task console. v0.7.34 đổi mọi chỗ sort trong `src/`
+  sang sort không ổn định (sắp tại chỗ); stack trống của sysmon tăng từ ~2 KB lên 5,1 KB nhờ vậy.

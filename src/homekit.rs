@@ -571,7 +571,7 @@ pub fn set_on(on: bool) -> Result<(), String> {
 pub fn set_zgw(ids: Vec<String>) -> Result<(), String> {
     let mut s = store();
     s.zgw = ids.into_iter().filter(|i| !i.is_empty() && i.len() <= 23).take(24).collect();
-    s.zgw.sort();
+    s.zgw.sort_unstable();
     s.zgw.dedup();
     if !save(&s) {
         return Err("Lỗi lưu NVS".into());

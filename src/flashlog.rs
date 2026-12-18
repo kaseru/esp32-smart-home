@@ -150,7 +150,7 @@ pub fn text() -> String {
         let _g = POS.lock().unwrap_or_else(|e| e.into_inner());
         let mut order: Vec<(u32, u32)> =
             headers().iter().enumerate().filter_map(|(i, h)| h.map(|s| (s, i as u32))).collect();
-        order.sort();
+        order.sort_unstable();
         for (_, sect) in order {
             out.extend(used(sect));
         }

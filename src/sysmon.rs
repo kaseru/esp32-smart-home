@@ -173,7 +173,7 @@ fn task() {
                     }
                 })
                 .collect();
-            list.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+            list.sort_unstable_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
             *TASKS.lock().unwrap() = list;
             prev_tasks = cur;
             prev_tt = tt;
