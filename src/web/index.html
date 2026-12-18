@@ -311,6 +311,8 @@ dialog.rule .df{margin-top:0}
 .gd-pv{position:relative;aspect-ratio:1024/600;display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:#9AA3B2;border:1px solid var(--border)}
 .gd-pv img{position:absolute;inset:0;width:100%;height:100%}
+/* nothing drawn yet: a short placeholder instead of a 1024x600 black box */
+.gd-pv.idle{aspect-ratio:auto;min-height:96px;padding:16px;background:var(--muted);color:var(--muted-fg);border-style:dashed;text-align:center}
 #gd-wx.eff{color:var(--warning)}
 @media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-ed{min-width:720px}}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
@@ -1091,7 +1093,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </section>
           <section class="stack" aria-labelledby="gd-l-p">
             <h3 id="gd-l-p">Xem trước</h3>
-            <div class="gd-pv" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
+            <div class="gd-pv idle" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
             <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
           </section>
         </div>
@@ -1681,7 +1683,7 @@ async function gdPreview() {
     img.alt = 'Xem trước màn 7" theo bố cục đã lưu';
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Ảnh xem trước bị lỗi, thử lại.')); img.src = url; });
     if (gdPreview.url) URL.revokeObjectURL(gdPreview.url);
-    gdPreview.url = url; fr.replaceChildren(img);
+    gdPreview.url = url; fr.classList.remove('idle'); fr.replaceChildren(img);
     $('gd-pv-sub').textContent = `1024×600 · bố cục đã lưu · vẽ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
   } catch (e) { fr.querySelector('.spin')?.remove(); if (e.message !== 'login') gdErr(e.message || 'Không vẽ được, thử lại.'); }
   finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
