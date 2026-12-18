@@ -5,7 +5,11 @@
 Panel có lại chỗ trống trong RAM trong (internal DRAM) bằng cách đưa những thứ không cần RAM trong sang PSRAM, để
 thêm tính năng không bị tràn hay treo. Đo bằng `/api/status` (`heap_int`, `heap_int_min`, `heap_int_largest`) và lệnh
 `heap` trên console UART0: sau 2 giờ chạy camera, **đáy RAM trong (`heap_int_min`) ≥ 40 KB**, camera giảm không quá
-1 fps, không lần khởi động lại nào.
+1 fps, không lần khởi động lại nào. Đã đạt ở giai đoạn 1 (đáy 65 KB).
+
+Phần mở rộng (giai đoạn 3–7, chốt 18/12/2026): chuyển tiếp những thứ còn lại không cần RAM trong, chấp nhận camera chậm
+hơn một chút. Đích: **`heap_int_min` ≥ 120 KB**, camera **≥ 11 fps** ở cùng kênh / cùng độ sáng (gốc 14–15 fps), CPU
+nhân 1 không chạm 95%.
 
 ## Số đo gốc (v0.7.32, bo zc154, 17/12/2026)
 
@@ -28,8 +32,9 @@ Ngoài heap, code bộ giải mã H.264 nằm trong IRAM (`ESP_H264_DECODER_IRAM
 
 - Không ảnh hưởng panel đang chạy: mỗi giai đoạn một bản build riêng, có số version riêng, OTA rồi đo mới làm tiếp.
 - Mỗi giai đoạn chỉ đổi một thứ, để biết thay đổi nào gây lỗi; gỡ được bằng cách bỏ đúng dòng đó.
-- Task nào ghi flash / NVS (web, HAP, console, flog, touch, main) giữ stack ở RAM trong: ghi flash tắt cache, task
-  có stack ở PSRAM lúc đó sẽ chết.
+- Task nào ghi flash / NVS (web, HAP, flog, touch, main) giữ stack ở RAM trong: ghi flash tắt cache, task có stack ở
+  PSRAM lúc đó sẽ chết. Console chỉ được chuyển sang PSRAM sau khi việc ghi NVS của nó đã giao cho task khác
+  (giai đoạn 5).
 - Chỉ nạp qua OTA. Nếu panel reset liên tục không OTA được thì nạp qua cổng CH340: `esptool --before usb_reset`, ghi
   vào phân vùng app đang chạy, sau đó `--before no_reset --after hard_reset` để thoát chế độ nạp.
 - Không bật heap task tracking của IDF (`CONFIG_HEAP_TASK_TRACKING`): trên IDF 5.5 nó làm panel panic liên tục (đã
@@ -39,7 +44,10 @@ Ngoài heap, code bộ giải mã H.264 nằm trong IRAM (`ESP_H264_DECODER_IRAM
 ## Không làm
 
 - Đổi vùng dự trữ DMA 32 KB, cache lệnh / dữ liệu, kích thước PSRAM.
-- Can thiệp cách tinyh264 cấp phát (thư viện đóng), đổi bộ giải mã hay độ phân giải camera.
+- Đổi bộ giải mã H.264 hay độ phân giải camera; sửa code bên trong tinyh264 (chỉ đổi chỗ nó xin bộ nhớ, giai đoạn 7).
+- Thu nhỏ bộ đệm DMA màn hình (dải 16 dòng → 8 dòng) và giảm buffer RX tĩnh Wi-Fi (10 → 6): đã cân nhắc, bỏ.
+- Đưa bộ đệm DMA màn hình sang PSRAM: driver SPI của IDF 5.5 tự chép sang bộ đệm tạm trong RAM trong mỗi lần gửi,
+  không lợi gì.
 - Giảm stack HAP (đã đo đỉnh 6,7 KB / 9 KB ở v0.7.29) hay stack web server.
 - Chuyển stack các task ghi flash / NVS sang PSRAM.
 - Thêm trang hiển thị RAM mới trên web (đã có mục "Chẩn đoán" và lệnh `heap`).
@@ -48,7 +56,7 @@ Ngoài heap, code bộ giải mã H.264 nằm trong IRAM (`ESP_H264_DECODER_IRAM
 
 ### Giai đoạn 1 — Cấp phát nhỏ sang PSRAM
 
-**Trạng thái**: đã làm ở v0.7.33 (chưa đo trên thiết bị). Đã soát `src/`: bộ đệm DMA màn hình và lệnh SPI xin
+**Trạng thái**: xong ở v0.7.33, đã đo (xem "Số đo"). Đã soát `src/`: bộ đệm DMA màn hình và lệnh SPI xin
 `MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL` riêng, cảm ứng XPT2046 bitbang, pin dùng ADC oneshot (không DMA), camera /
 RTSP chỉ dùng socket; không có bộ đệm `Vec` / `String` nào đi DMA hay vào hàm ngắt.
 
@@ -70,25 +78,66 @@ RTSP chỉ dùng socket; không có bộ đệm `Vec` / `String` nào đi DMA ha
 **Việc làm**: để panel xem camera 2 giờ như bình thường, bấm thử vài lần trên Apple Home và web.
 
 **Cách kiểm tra**: `/api/log` không có dòng khởi động vì panic / watchdog; ghi `heap_int_min` và fps vào mục "Số đo"
-cuối plan. Nếu `heap_int_min` ≥ 40 KB thì dừng ở đây, bỏ qua giai đoạn 3–4.
+cuối plan. Lấy số này làm gốc cho các giai đoạn sau.
 
-### Giai đoạn 3 — Thu nhỏ stack còn dư nhiều (chỉ làm nếu giai đoạn 2 chưa đạt)
+### Giai đoạn 3 — Thu nhỏ stack hệ thống còn dư nhiều (~5 KB)
 
-**Việc làm**: giảm stack của các task hệ thống còn trống nhiều theo số đo (giữ lại ít nhất 1,5 KB trống mỗi task):
+**Việc làm**: giảm stack của ba task còn trống nhiều theo số đo (giữ lại ít nhất 1,5 KB trống mỗi task):
 - task main 8 KB → 6 KB (đang trống 4,2 KB);
 - esp_timer 4 KB → 3 KB (đang trống 3,5 KB);
 - sys_evt 4 KB → 3 KB (đang trống 2,4 KB).
 
-**Cách kiểm tra**: lệnh `heap` hoặc mục "Chẩn đoán" sau 30 phút: ba task này còn ≥ 1,5 KB trống; `heap_int` tăng
-khoảng 5 KB; không reboot.
+**Cách kiểm tra**: lệnh `heap` hoặc mục "Chẩn đoán" sau 30 phút, có lưu cấu hình một lần trên web và OTA một lần: ba
+task này còn ≥ 1,5 KB trống; `heap_int` tăng khoảng 5 KB; không reboot.
 
-### Giai đoạn 4 — Code H.264 về flash (chỉ làm nếu giai đoạn 3 vẫn chưa đạt)
+### Giai đoạn 4 — mDNS sang PSRAM (~5–6 KB)
 
-**Việc làm**: đặt `CONFIG_ESP_H264_DECODER_IRAM=n` như ghi chú trong `sdkconfig.defaults` đã dặn: trả ~17 KB SRAM cho
-heap, đổi lại bộ giải mã chạy từ cache flash.
+**Việc làm**: trong `sdkconfig.defaults`, cho component mDNS tạo task của nó với stack ở PSRAM và cấp phát bộ nhớ của
+nó ở PSRAM (hai lựa chọn có sẵn của component, hiện đang để RAM trong). mDNS không ghi flash nên không vướng ràng buộc
+stack.
 
-**Cách kiểm tra**: `heap_int` tăng khoảng 15 KB; camera giảm không quá 1 fps và CPU nhân 1 không tăng quá 10 điểm
-(cùng kênh, cùng độ sáng). Giảm hơn mức đó thì bỏ giai đoạn này, trả lại `y`.
+**Cách kiểm tra**: lệnh `heap`: task `mdns` không còn trong danh sách stack RAM trong; `heap_int` tăng khoảng 5 KB; mở
+`http://nvr-panel.local` từ máy tính và điện thoại được; Apple Home vẫn thấy panel (HomeKit tìm bridge qua mDNS) sau khi
+khởi động lại panel; gateway Zigbee `zgw.local` vẫn kết nối.
+
+### Giai đoạn 5 — Console sang PSRAM (~4 KB)
+
+**Việc làm**
+- Lệnh `cfg {...}` và `hw {...}` trên console hiện tự ghi NVS. Đổi thành: console kiểm tra JSON, gửi phần lưu cho task
+  main (stack ở RAM trong) làm, chờ kết quả rồi in `OK` / `ERR` như cũ.
+- Sau đó tạo task console với stack ở PSRAM; sửa ghi chú cạnh chỗ tạo task (hiện ghi "writes NVS -> internal RAM").
+
+**Cách kiểm tra**: qua cổng CH340 gõ `cfg` (in cấu hình), `cfg {"<khoá bất kỳ>": <giá trị đang có>}` (in `OK`, panel
+khởi động lại, cấu hình không đổi), `hw` (in phần cứng), `heap` (chạy bình thường); task `console` hiện ở PSRAM;
+`heap_int` tăng khoảng 4 KB.
+
+### Giai đoạn 6 — Code H.264 về flash (~17 KB)
+
+**Việc làm**: đặt `CONFIG_ESP_H264_DECODER_IRAM=n` như ghi chú trong `sdkconfig.defaults` đã dặn: trả ~17,7 KB SRAM
+cho heap, đổi lại bộ giải mã chạy từ cache flash. Viết lại ghi chú của dòng đó với số đo trước / sau.
+
+**Cách kiểm tra**: `heap_int` tăng khoảng 15 KB; so fps và CPU nhân 1 với số của giai đoạn 5 (cùng kênh, cùng độ sáng,
+đo 5 phút). Camera vẫn ≥ 11 fps và CPU nhân 1 không chạm 95%; nếu không thì trả lại `y` và ghi số đo vào plan.
+
+### Giai đoạn 7 — Bộ đệm làm việc của tinyh264 sang PSRAM (~50–60 KB)
+
+**Việc làm**
+- tinyh264 (thư viện đóng trong component `espressif/esp_h264`) xin bộ đệm bằng hai hàm "ưu tiên RAM trong, thiếu thì
+  PSRAM" của IDF. Wi-Fi, lwIP, mbedTLS cũng dùng hai hàm này nên không chặn chung được.
+- Chép component `esp_h264` vào `components/` (như đã làm với HomeKit, ghi phiên bản gốc và chỗ đã sửa trong README
+  của nó), đổi tên hai lời gọi đó trong file thư viện tinyh264 (đổi tên ký hiệu của file `.a`, không sửa mã máy) sang
+  hai hàm của mình: xin PSRAM trước, thiếu mới lấy RAM trong.
+- Ghi số block > 4 KB trong lệnh `heap` trước và sau, để biết chắc phần nào của bộ giải mã đã rời RAM trong.
+
+**Cách kiểm tra**: lệnh `heap`: hai block ~15,6 KB và các block của bộ giải mã biến mất khỏi RAM trong; `heap_int` tăng
+40 KB trở lên; camera ≥ 11 fps, CPU nhân 1 không chạm 95%, không vỡ hình khi đổi kênh và khi chụp ảnh các kênh khác
+(snapshot dùng lại bộ giải mã). Không đạt thì trả về component gốc và ghi số đo vào plan.
+
+### 👤 Người làm — Giai đoạn 8: chạy thử 2 giờ bản cuối
+
+**Việc làm**: như giai đoạn 2, với bản sau giai đoạn 7 (hoặc bản cuối còn giữ).
+
+**Cách kiểm tra**: không reboot; `heap_int_min` ≥ 120 KB; fps ≥ 11; ghi số vào mục "Số đo".
 
 ## Rủi ro / câu hỏi còn mở
 
@@ -96,7 +145,10 @@ heap, đổi lại bộ giải mã chạy từ cache flash.
   đổi fps, nhưng phải đo ở giai đoạn 1.
 - Thư viện C nào đó dùng `malloc` thường cho bộ đệm DMA thì sẽ lỗi ngay khi chạy (màn hình đen, mất Wi-Fi, lỗi SPI);
   gặp thì trả ngưỡng về 1024 và tìm thư viện đó trước khi thử lại.
-- Giảm buffer RX tĩnh Wi-Fi (10 → 6, ~6,5 KB) để ngoài plan; chỉ xét nếu cả 4 giai đoạn vẫn chưa đạt.
+- Giai đoạn 6 và 7 cùng làm chậm bộ giải mã; chưa biết mỗi bước mất bao nhiêu fps. Làm 6 trước vì rẻ và gỡ dễ; nếu 6
+  đã kéo fps xuống sát 11 thì cân nhắc trả 6 lại trước khi làm 7 (7 lấy lại nhiều RAM hơn).
+- Tên hai hàm cấp phát mà tinyh264 gọi có thể đổi khi nâng phiên bản `esp_h264`: bản chép trong `components/` phải ghi
+  rõ phiên bản và cách sửa để làm lại được.
 
 ## Số đo
 
