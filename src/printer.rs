@@ -122,6 +122,7 @@ const TAG_JOB: u8 = 0x02;
 const TAG_END: u8 = 0x03;
 const V_INTEGER: u8 = 0x21;
 const V_ENUM: u8 = 0x23;
+const V_RESOLUTION: u8 = 0x32;
 const V_TEXT_LANG: u8 = 0x35;
 const V_NAME_LANG: u8 = 0x36;
 const V_NAME: u8 = 0x42;
@@ -269,6 +270,12 @@ impl Body<'_> {
 /// Text of one value, None for value types we don't use.
 fn value_text(tag: u8, v: &[u8]) -> Option<String> {
     match tag {
+        // resolution: x, y (i32), units (3 = dpi, 4 = dots per cm) -> "300x300" in dpi
+        V_RESOLUTION if v.len() == 9 => {
+            let (x, y) = (i32::from_be_bytes([v[0], v[1], v[2], v[3]]), i32::from_be_bytes([v[4], v[5], v[6], v[7]]));
+            let k = if v[8] == 4 { 2.54 } else { 1.0 };
+            Some(format!("{}x{}", (x as f32 * k).round() as i32, (y as f32 * k).round() as i32))
+        }
         V_INTEGER | V_ENUM if v.len() == 4 => Some(i32::from_be_bytes([v[0], v[1], v[2], v[3]]).to_string()),
         0x41..=0x49 => Some(String::from_utf8_lossy(v).into_owned()),
         // with-language: u16 language length, language, u16 text length, text
@@ -344,6 +351,20 @@ fn new_conn() -> Result<EspHttpConnection, String> {
     .map_err(|e| format!("Không tạo được kết nối ({e})"))
 }
 
+/// `EspHttpConnection::write_all` loops for ever when the printer stops reading: on a send timeout
+/// esp_http_client_write returns 0 bytes, not an error. Here 0 = timed out (after TIMEOUT) = error,
+/// so a stuck printer ends the print instead of holding the upload (and with it the Wi-Fi receive
+/// buffers its unread data sits in: the whole panel lost the network) until a reboot.
+fn write_all(c: &mut EspHttpConnection, mut b: &[u8]) -> Result<(), esp_idf_svc::sys::EspError> {
+    while !b.is_empty() {
+        match c.write(b)? {
+            0 => return Err(esp_idf_svc::sys::EspError::from_infallible::<{ esp_idf_svc::sys::ESP_ERR_TIMEOUT }>()),
+            n => b = &b[n..],
+        }
+    }
+    Ok(())
+}
+
 fn neterr(s: &Settings, what: &str, e: esp_idf_svc::sys::EspError) -> String {
     format!("Không kết nối được máy in {} ({what}: {e}). Máy in đã bật và cùng mạng chưa?", s.host)
 }
@@ -382,7 +403,7 @@ fn ipp_error(status: u16, msg: &str) -> String {
 
 // ---------------------------------------------------------------- printer info
 
-const INFO_ATTRS: [&str; 9] = [
+const INFO_ATTRS: [&str; 13] = [
     "printer-name",
     "printer-make-and-model",
     "printer-info",
@@ -392,6 +413,11 @@ const INFO_ATTRS: [&str; 9] = [
     "document-format-supported",
     "sides-supported",
     "sides-default",
+    // for printers that only take raster pages (the page draws them in the browser)
+    "pwg-raster-document-resolution-supported",
+    "pwg-raster-document-type-supported",
+    "pwg-raster-document-sheet-back",
+    "media-default",
 ];
 
 /// What the page shows about the printer.
@@ -406,17 +432,28 @@ pub struct Info {
     pub duplex: bool,
     /// The printer prints 2-sided unless told otherwise.
     pub duplex_default: bool,
+    /// PWG raster: resolutions ("300x300", dpi), color types ("sgray_8"...), how 2-sided back pages are
+    /// laid out ("normal", "rotated", "flipped", "manual-tumble"); empty when the printer doesn't say.
+    pub pwg_res: Vec<String>,
+    pub pwg_types: Vec<String>,
+    pub pwg_back: String,
+    /// Paper size the printer uses by default (PWG name, e.g. "iso_a4_210x297mm").
+    pub media: String,
 }
 
 impl Info {
     fn to_json(&self) -> Value {
         json!({ "name": self.name, "state": self.state, "problems": self.problems, "formats": self.formats,
-                "duplex": self.duplex, "duplex_default": self.duplex_default })
+                "duplex": self.duplex, "duplex_default": self.duplex_default,
+                "pwg": { "res": self.pwg_res, "types": self.pwg_types, "back": self.pwg_back }, "media": self.media })
     }
 
     /// The printer takes this MIME type (an empty list = it didn't say, let it try).
+    /// "application/octet-stream" (auto-detect) only counts when the printer names nothing else: raster-only
+    /// printers (HP M211dw: PCLm, PWG raster, URF + octet-stream) list it too and then refuse a PDF.
     pub fn takes(&self, mime: &str) -> bool {
-        self.formats.is_empty() || self.formats.iter().any(|f| f.eq_ignore_ascii_case(mime) || f == "application/octet-stream")
+        const ANY: &str = "application/octet-stream";
+        self.formats.iter().any(|f| f.eq_ignore_ascii_case(mime)) || self.formats.iter().all(|f| f.eq_ignore_ascii_case(ANY))
     }
 }
 
@@ -463,7 +500,7 @@ pub fn query(s: &Settings) -> Result<Info, String> {
     let len = body.len().to_string();
     c.initiate_request(Method::Post, &s.http_url(), &[("Content-Type", "application/ipp"), ("Content-Length", &len)])
         .map_err(|e| neterr(s, "mở", e))?;
-    c.write_all(&body).map_err(|e| neterr(s, "gửi", e))?;
+    write_all(&mut c, &body).map_err(|e| neterr(s, "gửi", e))?;
     drop(body);
     c.initiate_response().map_err(|e| neterr(s, "chờ trả lời", e))?;
     if let Some(e) = http_error(c.status()) {
@@ -488,15 +525,21 @@ pub fn query(s: &Settings) -> Result<Info, String> {
         formats: r.all("document-format-supported").to_vec(),
         duplex: sides.iter().any(|x| x == "two-sided-long-edge"),
         duplex_default: r.one("sides-default").starts_with("two-sided"),
+        pwg_res: r.all("pwg-raster-document-resolution-supported").to_vec(),
+        pwg_types: r.all("pwg-raster-document-type-supported").to_vec(),
+        pwg_back: r.one("pwg-raster-document-sheet-back").to_string(),
+        media: r.one("media-default").to_string(),
     })
 }
 
 // ---------------------------------------------------------------- printing
 
-/// Biggest file accepted.
-pub const MAX_SIZE: usize = 50 * 1024 * 1024;
-/// File types the page sends (it turns other images into JPEG, refuses the rest).
-const MIMES: [&str; 3] = ["application/pdf", "image/jpeg", "image/png"];
+/// Biggest upload accepted: a file is at most 50 MB (checked by the page), the raster pages the page draws
+/// for printers without PDF (~0.3-1 MB a text page at 300 dpi) can be bigger. Comes in pieces of CHUNK.
+pub const MAX_SIZE: usize = 200 * 1024 * 1024;
+/// File types the page sends (it turns other images into JPEG, or everything into PWG raster pages for
+/// printers that take nothing else; refuses the rest).
+const MIMES: [&str; 4] = ["application/pdf", "image/jpeg", "image/png", "image/pwg-raster"];
 /// Prints kept for the page.
 const HISTORY_LEN: usize = 10;
 
@@ -587,17 +630,48 @@ pub fn prepare(j: &Job) -> Result<(Busy, Settings, Option<Info>), (u16, String)>
     Ok((busy, s, Some(info)))
 }
 
-/// Pass the file on to the printer: `src` gives the next bytes of the upload (0 = it ended).
-/// Ok = message for the page ("Máy in đã nhận (job 12)").
-pub fn print(j: &Job, s: &Settings, info: Option<&Info>, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
-    let res = if s.raw() { send_raw(j, s, src) } else { send_ipp(j, s, info.is_some_and(|i| i.duplex), src) };
+// ---------------------------------------------------------------- print session (upload in pieces)
+//
+// The page sends the file in pieces of at most CHUNK bytes, the next one only after the panel has passed the
+// previous one on to the printer. Each piece is read whole into a heap buffer before anything is written to
+// the printer, so no upload waits unread in the Wi-Fi receive buffers. (Relaying one HTTP upload 4 KB at a
+// time did: when the printer read slower than the browser sent, the unread upload took every receive buffer,
+// the printer's ACKs found none, the camera and everything else lost the network until the print failed.)
+// Any file size, one print job, one CHUNK of memory.
+
+/// Largest piece of a print upload.
+pub const CHUNK: usize = 256 * 1024;
+/// A print the page stopped sending is dropped after this (the printer drops the half job).
+const IDLE: Duration = Duration::from_secs(60);
+
+enum Conn {
+    Ipp(EspHttpConnection),
+    Raw(std::net::TcpStream),
+}
+
+struct Session {
+    job: Job,
+    settings: Settings,
+    conn: Conn,
+    sent: usize,
+    last: std::time::Instant,
+    _busy: Busy,
+}
+
+/// Only used from the web server task; the HTTP client handle is a raw pointer.
+struct Slot(Option<Session>);
+unsafe impl Send for Slot {}
+
+static SESSION: Mutex<Slot> = Mutex::new(Slot(None));
+
+fn record(j: &Job, res: &Result<String, String>) {
     log::info!(
         "print: {} ({} B, {} trang, {} mặt) -> {}",
         j.name,
         j.size,
         j.pages,
         j.sides,
-        match &res {
+        match res {
             Ok(m) => m.as_str(),
             Err(e) => e.as_str(),
         }
@@ -613,65 +687,121 @@ pub fn print(j: &Job, s: &Settings, info: Option<&Info>, src: &mut dyn FnMut(&mu
         pages: j.pages,
         sides: j.sides,
         ok: res.is_ok(),
-        msg: match &res {
+        msg: match res {
             Ok(m) => m.clone(),
             Err(e) => e.clone(),
         },
     });
-    res
 }
 
-/// Copy `j.size` bytes from the upload to `out`, 4 KB at a time through a heap buffer.
-/// Err(true, msg) = the upload failed, Err(false, msg) = writing to the printer failed.
-fn relay(j: &Job, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>, out: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), (bool, String)> {
-    let mut buf = vec![0u8; 4096];
-    let mut left = j.size;
-    while left > 0 {
-        let n = src(&mut buf[..left.min(4096)]).map_err(|e| (true, e))?;
-        if n == 0 {
-            return Err((true, "Trình duyệt ngắt kết nối giữa chừng, máy in bỏ lệnh in này".into()));
-        }
-        out(&buf[..n]).map_err(|e| (false, e))?;
-        left -= n;
+/// Drop a print the page stopped sending (BUSY is released with it).
+fn drop_stale(slot: &mut Slot) {
+    if slot.0.as_ref().is_some_and(|x| x.last.elapsed() > IDLE) {
+        let x = slot.0.take().unwrap();
+        record(&x.job, &Err("Trình duyệt ngừng gửi giữa chừng, máy in bỏ lệnh in này".into()));
     }
+}
+
+/// Start a print: checks, asks the printer, opens the connection and sends the IPP request head.
+pub fn start(j: Job) -> Result<(), (u16, String)> {
+    let mut slot = SESSION.lock().unwrap();
+    drop_stale(&mut slot);
+    let (busy, s, info) = prepare(&j)?;
+    let conn = if s.raw() {
+        let fail = |e: std::io::Error| format!("Không kết nối được máy in {}:{} ({e}). Máy in đã bật và cùng mạng chưa?", s.host, s.port);
+        let addr = std::net::ToSocketAddrs::to_socket_addrs(&(s.host.as_str(), s.port))
+            .map_err(|e| (502, fail(e)))?
+            .next()
+            .ok_or_else(|| (502, format!("Không tìm thấy máy in {}", s.host)))?;
+        let sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| (502, fail(e)))?;
+        sock.set_write_timeout(Some(TIMEOUT)).map_err(|e| (502, fail(e)))?;
+        Conn::Raw(sock)
+    } else {
+        let duplex = info.as_ref().is_some_and(|i| i.duplex);
+        let mut req = Ipp::new(OP_PRINT_JOB, &s.ipp_uri());
+        req.attr(V_NAME, "job-name", clip(&j.name, 200));
+        req.attr(V_MIME, "document-format", &j.mime);
+        if duplex {
+            // only told to printers that know the attribute; the others print 1-sided anyway
+            req.group(TAG_JOB);
+            req.attr(V_KEYWORD, "sides", if j.sides == 2 { "two-sided-long-edge" } else { "one-sided" });
+        }
+        let head = req.end();
+        let mut c = new_conn().map_err(|e| (502, e))?;
+        let len = (head.len() + j.size).to_string();
+        c.initiate_request(Method::Post, &s.http_url(), &[("Content-Type", "application/ipp"), ("Content-Length", &len)])
+            .map_err(|e| (502, neterr(&s, "mở", e)))?;
+        write_all(&mut c, &head).map_err(|e| (502, neterr(&s, "gửi", e)))?;
+        Conn::Ipp(c)
+    };
+    slot.0 = Some(Session { job: j, settings: s, conn, sent: 0, last: std::time::Instant::now(), _busy: busy });
     Ok(())
 }
 
-fn send_ipp(j: &Job, s: &Settings, duplex: bool, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
-    let mut req = Ipp::new(OP_PRINT_JOB, &s.ipp_uri());
-    req.attr(V_NAME, "job-name", clip(&j.name, 200));
-    req.attr(V_MIME, "document-format", &j.mime);
-    if duplex {
-        // only told to printers that know the attribute; the others print 1-sided anyway
-        req.group(TAG_JOB);
-        req.attr(V_KEYWORD, "sides", if j.sides == 2 { "two-sided-long-edge" } else { "one-sided" });
+/// The next piece of the file, at offset `off`. Ok(None) = send the next one, Ok(Some(msg)) = the printer
+/// took the whole file. Any error ends the print.
+pub fn data(off: usize, piece: &[u8]) -> Result<Option<String>, (u16, String)> {
+    let mut slot = SESSION.lock().unwrap();
+    drop_stale(&mut slot);
+    let Some(x) = slot.0.as_mut() else {
+        return Err((409, "Không có lệnh in nào đang gửi (quá lâu không gửi tiếp?), hãy bấm In lại".into()));
+    };
+    if off != x.sent || piece.is_empty() || x.sent + piece.len() > x.job.size {
+        return Err((400, format!("Phần gửi lệch: panel đang chờ byte {}, nhận {} byte từ byte {off}", x.sent, piece.len())));
     }
-    let head = req.end();
-    let mut c = new_conn()?;
-    let len = (head.len() + j.size).to_string();
-    c.initiate_request(Method::Post, &s.http_url(), &[("Content-Type", "application/ipp"), ("Content-Length", &len)])
-        .map_err(|e| neterr(s, "mở", e))?;
-    c.write_all(&head).map_err(|e| neterr(s, "gửi", e))?;
-    drop(head);
-    let sent = relay(j, src, &mut |b: &[u8]| c.write_all(b).map_err(|e| neterr(s, "gửi file", e)));
-    match sent {
-        // the upload broke: dropping the connection makes the printer drop the half-sent job
-        Err((true, e)) => return Err(e),
+    let s = &x.settings;
+    let wrote = match &mut x.conn {
+        Conn::Ipp(c) => write_all(c, piece).map_err(|e| neterr(s, "gửi file", e)),
+        Conn::Raw(sock) => std::io::Write::write_all(sock, piece).map_err(|e| format!("Máy in ngắt kết nối khi đang gửi ({e})")),
+    };
+    x.sent += piece.len();
+    x.last = std::time::Instant::now();
+    let res = match wrote {
         // the printer may have stopped reading because it refused the job: its answer says why
-        Err((false, e)) => {
-            if c.initiate_response().is_err() || c.status() != 200 {
-                return Err(e);
+        Err(e) => Err(match &mut x.conn {
+            Conn::Ipp(c) => ipp_refusal(c, e),
+            Conn::Raw(_) => e,
+        }),
+        Ok(()) if x.sent < x.job.size => return Ok(None),
+        Ok(()) => match &mut x.conn {
+            Conn::Ipp(c) => ipp_answer(c, s),
+            Conn::Raw(sock) => {
+                // closing the socket tells the printer the job is complete
+                let _ = sock.shutdown(std::net::Shutdown::Write);
+                Ok("Đã gửi tới máy in (cổng 9100)".into())
             }
-            let r = read_reply(&mut c, &["status-message"]).map_err(|_| e.clone())?;
-            return Err(if r.status >= 0x0400 { ipp_error(r.status, r.one("status-message")) } else { e });
-        }
-        Ok(()) => {}
+        },
+    };
+    let x = slot.0.take().unwrap();
+    record(&x.job, &res);
+    res.map(Some).map_err(|e| (502, e))
+}
+
+/// The page gave up (upload failed): drop the print, the printer drops the half job.
+pub fn cancel() {
+    if let Some(x) = SESSION.lock().unwrap().0.take() {
+        record(&x.job, &Err("Đã huỷ khi đang gửi".into()));
     }
+}
+
+/// Writing stopped with `e`: the printer's answer, if it sent one, says why.
+fn ipp_refusal(c: &mut EspHttpConnection, e: String) -> String {
+    if c.initiate_response().is_err() || c.status() != 200 {
+        return e;
+    }
+    match read_reply(c, &["status-message"]) {
+        Ok(r) if r.status >= 0x0400 => ipp_error(r.status, r.one("status-message")),
+        _ => e,
+    }
+}
+
+/// The printer's answer once the whole file went.
+fn ipp_answer(c: &mut EspHttpConnection, s: &Settings) -> Result<String, String> {
     c.initiate_response().map_err(|e| neterr(s, "chờ trả lời", e))?;
     if let Some(e) = http_error(c.status()) {
         return Err(e);
     }
-    let r = read_reply(&mut c, &["job-id", "status-message"])?;
+    let r = read_reply(c, &["job-id", "status-message"])?;
     if r.status >= 0x0400 {
         return Err(ipp_error(r.status, r.one("status-message")));
     }
@@ -679,21 +809,6 @@ fn send_ipp(j: &Job, s: &Settings, duplex: bool, src: &mut dyn FnMut(&mut [u8]) 
         "" => "Máy in đã nhận".to_string(),
         id => format!("Máy in đã nhận (job {id})"),
     })
-}
-
-fn send_raw(j: &Job, s: &Settings, src: &mut dyn FnMut(&mut [u8]) -> Result<usize, String>) -> Result<String, String> {
-    let fail = |e: std::io::Error| format!("Không kết nối được máy in {}:{} ({e}). Máy in đã bật và cùng mạng chưa?", s.host, s.port);
-    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(s.host.as_str(), s.port))
-        .map_err(fail)?
-        .next()
-        .ok_or_else(|| format!("Không tìm thấy máy in {}", s.host))?;
-    let mut sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(fail)?;
-    sock.set_write_timeout(Some(TIMEOUT)).map_err(fail)?;
-    relay(j, src, &mut |b: &[u8]| std::io::Write::write_all(&mut sock, b).map_err(|e| format!("Máy in ngắt kết nối khi đang gửi ({e})")))
-        .map_err(|(_, e)| e)?;
-    // closing the socket tells the printer the job is complete
-    let _ = sock.shutdown(std::net::Shutdown::Write);
-    Ok("Đã gửi tới máy in (cổng 9100)".into())
 }
 
 /// %XX-decoding of a query value (file names come through encodeURIComponent).
@@ -791,6 +906,7 @@ pub fn find() -> Result<Value, String> {
 
 /// GET /api/printer: settings + the printer asked now (null when none is set).
 pub fn status_json() -> Value {
+    drop_stale(&mut SESSION.lock().unwrap());
     let Some(s) = get() else {
         return json!({ "printer": null, "info": null, "error": null, "busy": false, "history": history_json() });
     };
@@ -798,7 +914,8 @@ pub fn status_json() -> Value {
         Ok(i) => (i.to_json(), Value::Null),
         Err(e) => (Value::Null, json!(e)),
     };
-    json!({ "printer": s.to_json(), "info": info, "error": err, "busy": BUSY.load(Ordering::Relaxed), "history": history_json() })
+    json!({ "printer": s.to_json(), "info": info, "error": err, "busy": BUSY.load(Ordering::Relaxed), "history": history_json(),
+            "chunk": CHUNK })
 }
 
 /// POST /api/printer {"addr": "...", "name": "..."}: save ("" = forget the printer), then ask it.

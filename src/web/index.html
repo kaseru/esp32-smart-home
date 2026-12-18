@@ -261,7 +261,16 @@ dialog.rule .df{margin-top:0}
 .pr-sides{max-width:320px}.pr-sides button{height:40px}
 .pr-pick{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
 .pr-pick .ring svg{width:24px;height:24px}
+#pr-job{transition:box-shadow .15s,background-color .15s}
+#pr-job.drag{box-shadow:0 0 0 2px var(--primary);background:var(--primary-tint)}
+#pr-job.drag .pr-pick{border-color:var(--primary)}
 .pr-pick .ring{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--primary-tint);color:var(--primary)}
+.pr-ph{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0}
+.pr-ph>span:first-child{min-width:0;overflow-wrap:anywhere}
+#pr-pct{font-weight:600;font-variant-numeric:tabular-nums}
+#pr-bar{height:8px}
+#pr-prog{max-width:640px}
+#pr-prog .hint{font-variant-numeric:tabular-nums}
 .pr-cur{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .pr-cur .t{flex:1;min-width:200px;display:grid;gap:2px}
 .pr-cur .t .lbl{overflow-wrap:anywhere}
@@ -797,7 +806,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== In ======== -->
   <section class="page hidden" id="p-print" aria-labelledby="h-print">
     <div class="page-h">
-      <div class="t"><h1 id="h-print">In</h1><p class="muted">Chọn file PDF hoặc ảnh trên máy này, panel gửi sang máy in trong mạng nhà. File không lưu lại trên panel.</p></div>
+      <div class="t"><h1 id="h-print">In</h1><p class="muted">Kéo thả hoặc chọn file PDF, ảnh trên máy này, panel gửi sang máy in trong mạng nhà. File không lưu lại trên panel.</p></div>
       <div class="badges"><span id="pr-badge" class="badge hidden"></span></div>
     </div>
     <div id="pr-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg>
@@ -841,7 +850,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <input id="pr-in" type="file" class="hidden" accept=".pdf,application/pdf,image/*">
         <div id="pr-pick" class="pr-pick">
           <div class="ring"><svg class="i"><use href="#i-upload"/></svg></div>
-          <div><h3>Chọn file cần in</h3><p class="muted">Xem số trang và chọn in 1 hay 2 mặt trước khi bấm In.</p></div>
+          <div><h3>Kéo file vào đây hoặc chọn tệp</h3><p class="muted">Thả file ở bất kỳ đâu trên trang này. Xem số trang và chọn in 1 hay 2 mặt trước khi bấm In.</p></div>
           <button id="pr-pick-b" class="btn primary lg" type="button"><svg class="i"><use href="#i-file"/></svg>Chọn tệp để in</button>
         </div>
         <div id="pr-sel" class="stack hidden">
@@ -860,7 +869,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
               <button type="button" role="radio" data-v="2" aria-checked="false">2 mặt</button>
             </div>
             <p class="hint hidden" id="pr-sides-h">Máy in này chỉ in được 1 mặt.</p></div>
-          <div class="field hidden" id="pr-prog"><span class="lbl">Đang gửi</span><div class="bar" id="pr-bar"><i></i></div><p class="hint num" id="pr-st" aria-live="polite"></p></div>
+          <div class="field hidden" id="pr-prog">
+            <div class="pr-ph"><span class="lbl" id="pr-ph" aria-live="polite">Đang gửi</span><span id="pr-pct">0%</span></div>
+            <div class="bar" id="pr-bar" role="progressbar" aria-labelledby="pr-ph" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+            <div class="pr-ph hint"><span id="pr-st"></span><span id="pr-eta"></span></div>
+          </div>
           <div class="actions">
             <button id="pr-go" class="btn primary lg" type="button"><svg class="i"><use href="#i-printer"/></svg>In</button>
             <button id="pr-other" class="btn lg" type="button">Chọn file khác</button>
@@ -2786,12 +2799,140 @@ async function prToJpeg(file) {
   if (!blob) throw new Error('convert');
   return blob;
 }
+// ---- printers that take only raster pages (PWG raster): the browser draws each page and encodes it
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+let pdfjsP = null;
+function prPdfjs() {
+  if (!pdfjsP) pdfjsP = import(PDFJS + 'pdf.min.mjs').then((m) => { m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return m; })
+    .catch((e) => { pdfjsP = null; throw e; });
+  return pdfjsP;
+}
+// what to draw for the printer, null = it takes no PWG raster we can make
+function prPwg() {
+  const i = pr && pr.info;
+  if (!i || !(i.formats || []).includes('image/pwg-raster') || (pr.printer && pr.printer.raw)) return null;
+  const p = i.pwg || {}, types = p.types || [];
+  const type = types.includes('sgray_8') ? 'sgray_8' : types.includes('srgb_8') ? 'srgb_8' : types.length ? null : 'sgray_8';
+  if (!type) return null;
+  // 300 dpi: sharp enough for documents, a page stays a few hundred KB; else the lowest from 200 dpi up
+  const res = (p.res || []).map((r) => parseInt(r, 10)).filter((d) => d > 0).sort((a, b) => a - b);
+  const dpi = !res.length || res.includes(300) ? 300 : res.find((d) => d >= 200) || res[res.length - 1];
+  const m = /_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(mm|in)$/.exec(i.media || ''), k = m && m[3] === 'mm' ? 1 / 25.4 : 1;
+  return { type, dpi, wIn: m ? m[1] * k : 210 / 25.4, hIn: m ? m[2] * k : 297 / 25.4, media: m ? i.media : 'iso_a4_210x297mm', back: p.back || 'normal' };
+}
+// output in 1 MB pieces (a Blob at the end)
+class PwgOut {
+  constructor() { this.parts = []; this.buf = new Uint8Array(1 << 20); this.n = 0; this.size = 0; }
+  ensure(k) { if (this.n + k > this.buf.length) { this.parts.push(this.buf.slice(0, this.n)); this.buf = new Uint8Array(Math.max(1 << 20, k)); this.n = 0; } }
+  byte(v) { this.ensure(1); this.buf[this.n++] = v; this.size++; }
+  bytes(a) { this.ensure(a.length); this.buf.set(a, this.n); this.n += a.length; this.size += a.length; }
+  take() { const p = this.parts; p.push(this.buf.slice(0, this.n)); this.parts = []; this.n = 0; return p; }
+  blob() { return new Blob(this.take(), { type: 'image/pwg-raster' }); }
+}
+// one line, PWG 5102.4 run-length: 0..127 = next pixel repeated n+1 times, 129..255 = 257-n pixels as they are
+function pwgLine(o, r, nc) {
+  const n = r.length / nc;
+  o.ensure(r.length + n + 2);
+  const b = o.buf; let k = o.n, i = 0;
+  const same = nc === 1 ? (a, c) => r[a] === r[c] : (a, c) => r[a * 3] === r[c * 3] && r[a * 3 + 1] === r[c * 3 + 1] && r[a * 3 + 2] === r[c * 3 + 2];
+  while (i < n) {
+    let j = i + 1;
+    while (j < n && j - i < 128 && same(j, i)) j++;
+    if (j - i >= 2) { b[k++] = j - i - 1; for (let t = 0; t < nc; t++) b[k++] = r[i * nc + t]; i = j; continue; }
+    j = i + 1;
+    while (j < n && j - i < 128 && !(j + 1 < n && same(j, j + 1))) j++;
+    const cnt = j - i;
+    b[k++] = cnt === 1 ? 0 : 257 - cnt;
+    for (let t = i * nc, e = j * nc; t < e; t++) b[k++] = r[t];
+    i = j;
+  }
+  o.size += k - o.n; o.n = k;
+}
+// rows of a page: RGBA from the canvas -> gray / RGB, equal lines merged (up to 256)
+class PwgRows {
+  constructor(w, nc, o) { this.w = w; this.nc = nc; this.o = o; this.prev = new Uint8Array(w * nc); this.cur = new Uint8Array(w * nc); this.rep = 0; }
+  rows(d, h) {
+    const w = this.w, nc = this.nc;
+    for (let y = 0; y < h; y++) {
+      const c = this.cur;
+      let i = y * w * 4;
+      if (nc === 1) for (let x = 0; x < w; x++, i += 4) c[x] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29 + 128) >> 8;
+      else for (let x = 0; x < w * 3; x += 3, i += 4) { c[x] = d[i]; c[x + 1] = d[i + 1]; c[x + 2] = d[i + 2]; }
+      if (this.rep && this.rep < 256) {
+        let eq = true; const p = this.prev;
+        for (let x = 0; x < c.length; x++) if (c[x] !== p[x]) { eq = false; break; }
+        if (eq) { this.rep++; continue; }
+      }
+      this.end();
+      this.cur = this.prev; this.prev = c; this.rep = 1;
+    }
+  }
+  end() { if (this.rep) { this.o.byte(this.rep - 1); pwgLine(this.o, this.prev, this.nc); this.rep = 0; } }
+}
+// 1796-byte page header (PWG 5102.4 / CUPS raster v2 layout, big-endian)
+function pwgHeader(c, w, h, nc, total, sx, sy, duplex) {
+  const u = new Uint8Array(1796), v = new DataView(u.buffer);
+  const str = (off, t) => { for (let i = 0; i < t.length && i < 63; i++) u[off + i] = t.charCodeAt(i); };
+  v.setUint32(272, duplex ? 1 : 0); // Duplex (Tumble 0 = long edge)
+  v.setUint32(276, c.dpi); v.setUint32(280, c.dpi); // HWResolution
+  v.setUint32(340, 1); // NumCopies
+  v.setUint32(352, Math.round(c.wIn * 72)); v.setUint32(356, Math.round(c.hIn * 72)); // PageSize (points)
+  v.setUint32(372, w); v.setUint32(376, h); // Width, Height
+  v.setUint32(384, 8); v.setUint32(388, 8 * nc); v.setUint32(392, w * nc); // bits per color / pixel, bytes per line
+  v.setUint32(400, nc === 1 ? 18 : 19); // sGray / sRGB
+  v.setUint32(420, nc); // NumColors
+  v.setUint32(452, total); v.setInt32(456, sx); v.setInt32(460, sy); // TotalPageCount, Cross/FeedTransform
+  v.setUint32(472, w); v.setUint32(476, h); // ImageBox right / bottom
+  str(1732, c.media); // PageSizeName
+  return u;
+}
+// the whole job as one PWG file: each page fitted to the paper (turned if landscape), drawn in bands of <= 8 M pixels
+async function prRaster(pf, sides, prog) {
+  const c = pf.pwg, nc = c.type === 'srgb_8' ? 3 : 1, W = Math.round(c.wIn * c.dpi), H = Math.round(c.hIn * c.dpi), duplex = sides === 2;
+  const band = Math.max(1, Math.min(H, Math.floor(8e6 / W)));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = band;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const img = pf.doc ? null : await createImageBitmap(pf.file), n = pf.doc ? pf.doc.numPages : 1;
+  const o = new PwgOut();
+  o.bytes(new TextEncoder().encode('RaS2'));
+  for (let p = 1; p <= n; p++) {
+    prog(p, n);
+    await new Promise((r) => setTimeout(r, 0)); // let the progress show
+    // back of a 2-sided sheet as the printer wants it (pwg-raster-document-sheet-back, long edge)
+    const back = duplex && p % 2 === 0, sx = back && c.back === 'rotated' ? -1 : 1, sy = back && (c.back === 'rotated' || c.back === 'flipped') ? -1 : 1;
+    o.bytes(pwgHeader(c, W, H, nc, n, sx, sy, duplex));
+    const page = pf.doc ? await pf.doc.getPage(p) : null;
+    const v1 = page && page.getViewport({ scale: 1 }), sw = page ? v1.width : img.width, sh = page ? v1.height : img.height;
+    const rot = sw > sh !== W > H, rw = rot ? sh : sw, rh = rot ? sw : sh, s = Math.min(W / rw, H / rh), ox = (W - rw * s) / 2, oy = (H - rh * s) / 2;
+    const rows = new PwgRows(W, nc, o);
+    for (let y0 = 0; y0 < H; y0 += band) {
+      const bh = Math.min(band, H - y0), e = sx < 0 ? W : 0, f = (sy < 0 ? H : 0) - y0;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, band);
+      if (page) {
+        const vp = page.getViewport({ scale: s, rotation: (page.rotate + (rot ? 90 : 0)) % 360 });
+        await page.render({ canvasContext: g, viewport: vp, transform: [sx, 0, 0, sy, e + sx * ox, f + sy * oy] }).promise;
+      } else {
+        g.setTransform(sx, 0, 0, sy, e, f); g.translate(ox, oy);
+        if (rot) { g.translate(rw * s, 0); g.rotate(Math.PI / 2); }
+        g.drawImage(img, 0, 0, sw * s, sh * s);
+      }
+      rows.rows(g.getImageData(0, 0, W, bh).data, bh);
+    }
+    rows.end();
+    if (page) page.cleanup();
+    if (o.size > 200 * 1048576) throw new Error('dữ liệu in quá 200 MB, hãy in ít trang hơn mỗi lần');
+  }
+  if (img) img.close();
+  return o.blob();
+}
 function prFileErr(t) { $('pr-ferr-t').textContent = t || ''; show('pr-ferr', !!t); $('pr-go').disabled = !!t || prSending; }
 async function prPick(f) {
   if (!f) return;
+  if (prFile && prFile.doc) prFile.doc.destroy(); // the PDF opened for the previous file
   let type = prType(f);
   prFile = { file: f, blob: f, type, name: f.name };
   prPages = 0; show('pr-pick', false); show('pr-sel'); show('pr-prog', false); prFileErr('');
+  show('pr-go'); $('pr-other').textContent = 'Chọn file khác'; $('pr-other').classList.remove('primary');
   $('pr-fname').textContent = f.name;
   $('pr-fmeta').textContent = `${type === 'application/pdf' ? 'PDF' : type.startsWith('image/') ? 'Ảnh ' + type.slice(6).toUpperCase() : 'Không rõ loại'} · ${kb(f.size)}`;
   const th = $('pr-thumb');
@@ -2801,21 +2942,48 @@ async function prPick(f) {
   if (type !== 'application/pdf' && !type.startsWith('image/')) { $('pr-pages').textContent = '–'; return prFileErr('Chỉ in được PDF và ảnh. File Word, Excel… hãy lưu thành PDF rồi in.'); }
   if (f.size > 50 * 1048576) { $('pr-pages').textContent = '–'; return prFileErr('File lớn quá, tối đa 50 MB.'); }
   const fmts = (pr && pr.info && pr.info.formats) || [];
-  const takes = (m) => !fmts.length || fmts.includes(m) || fmts.includes('application/octet-stream');
+  // octet-stream (auto-detect) only when nothing else is listed: raster-only printers list it too and refuse PDF
+  const takes = (m) => fmts.includes(m) || fmts.every((x) => x === 'application/octet-stream');
   if (type.startsWith('image/')) {
     const img = el('img'); img.alt = ''; img.src = URL.createObjectURL(f); img.onerror = () => th.replaceChildren(ico());
     th.replaceChildren(img);
     prPages = 1; $('pr-pages').textContent = '1 trang'; prSides();
     if (pr && pr.printer && pr.printer.raw) return prFileErr('Qua cổng 9100 chỉ gửi được PDF.');
     if (!(['image/jpeg', 'image/png'].includes(type) && takes(type))) {
+      const pw = prPwg();
+      if (pw) { prFile.mode = 'pwg'; prFile.pwg = pw; $('pr-fmeta').textContent += ' · trình duyệt dựng trang để in'; return; }
       if (!takes('image/jpeg')) return prFileErr('Máy in không nhận ảnh, hãy lưu ảnh thành PDF rồi in.');
       try { prFile.blob = await prToJpeg(f); prFile.type = 'image/jpeg'; prFile.name = f.name.replace(/\.[^.]*$/, '') + '.jpg'; $('pr-fmeta').textContent += ' · đổi sang JPG để in'; }
       catch (e) { return prFileErr('Trình duyệt không đọc được ảnh này, hãy chụp lại dạng JPG hoặc lưu thành PDF.'); }
     }
     return;
   }
-  if (!takes('application/pdf')) return prFileErr('Máy in không nhận PDF trực tiếp.');
   const cur = prFile;
+  if (!takes('application/pdf')) {
+    // printer without PDF (HP M211dw...): pdf.js (from the CDN) draws the pages here, they go as PWG raster
+    const pw = prPwg();
+    if (!pw) return prFileErr('Máy in không nhận PDF trực tiếp.');
+    let doc;
+    try { doc = await (await prPdfjs()).getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; }
+    catch (e) {
+      if (prFile !== cur) return;
+      $('pr-pages').textContent = '–';
+      return prFileErr(e && e.name === 'PasswordException' ? 'PDF có mật khẩu, hãy mở ra lưu bản không mật khẩu rồi in.'
+        : e && /import|fetch|module/i.test(e.message || '') ? 'Máy in này không đọc được PDF nên trang cần tải pdf.js từ internet để dựng trang, mà máy này đang không vào được internet.'
+        : 'Không đọc được file PDF này (' + ((e && e.message) || e) + ').');
+    }
+    if (prFile !== cur) { doc.destroy(); return; }
+    Object.assign(prFile, { mode: 'pwg', pwg: pw, doc });
+    prPages = doc.numPages; $('pr-pages').textContent = `${prPages} trang`; prSides();
+    $('pr-fmeta').textContent += ' · trình duyệt dựng trang để in';
+    try { // first page as the thumbnail
+      const pg = await doc.getPage(1), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 128 / v1.width });
+      const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+      await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      if (prFile === cur) { const img = el('img'); img.alt = ''; img.src = c.toDataURL(); th.replaceChildren(img); }
+    } catch (e) { /* no thumbnail */ }
+    return;
+  }
   let n = 0; try { n = await pdfPages(f); } catch (e) { n = 0; }
   if (prFile !== cur) return; // another file was picked meanwhile
   prPages = n; $('pr-pages').textContent = n ? `${n} trang` : 'Không rõ số trang'; prSides();
@@ -2823,26 +2991,126 @@ async function prPick(f) {
 $('pr-pick-b').onclick = () => $('pr-in').click();
 $('pr-other').onclick = () => $('pr-in').click();
 $('pr-in').onchange = () => { prPick($('pr-in').files[0]); $('pr-in').value = ''; };
-$('pr-go').onclick = () => {
+// drag & drop: a file dropped anywhere on the print page is taken like a picked one (also replaces the current file)
+{
+  let depth = 0;
+  const onPrint = () => !$('p-print').classList.contains('hidden');
+  const isFile = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const canTake = () => !$('pr-job').classList.contains('hidden') && !prSending;
+  const hl = (on) => $('pr-job').classList.toggle('drag', on);
+  document.addEventListener('dragenter', (e) => {
+    if (!onPrint() || !isFile(e)) return;
+    e.preventDefault(); depth++; hl(canTake());
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!onPrint() || !isFile(e)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = canTake() ? 'copy' : 'none';
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!onPrint() || !isFile(e)) return;
+    if (--depth <= 0) { depth = 0; hl(false); }
+  });
+  document.addEventListener('drop', (e) => {
+    if (!onPrint() || !isFile(e)) return;
+    e.preventDefault(); depth = 0; hl(false); // never let the browser open the file instead of the page
+    if (!canTake()) return;
+    const f = e.dataTransfer.files[0];
+    if (f) { prPick(f); $('pr-job').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  });
+}
+// One bar for the whole print (drawing pages = first 15 %, sending = the rest). It is moved every frame towards
+// where the current step should be by now (measured speed), so it glides instead of jumping a 256 KB piece at a
+// time, and it never goes back.
+function prProgress(drawing) {
+  const bar = $('pr-bar'), fill = bar.firstElementChild;
+  const v = { shown: 0, base: 0, span: 0, t: 0, dur: 0, last: performance.now(), raf: 0, R: drawing ? 0.15 : 0 };
+  bar.className = 'bar'; fill.style.transition = 'none'; fill.style.width = '0%';
+  const frame = (now) => {
+    const goal = v.base + v.span * (v.dur ? Math.min(1, (now - v.t) / v.dur) : 0);
+    v.shown = Math.max(v.shown, v.shown + (goal - v.shown) * Math.min(1, (now - v.last) / 150));
+    v.last = now;
+    if (v.lastPiece && v.shown >= v.base + v.span - 0.004) v.text('Đang chờ máy in xác nhận', $('pr-st').textContent, '');
+    const pct = Math.floor(v.shown * 100);
+    fill.style.width = (v.shown * 100).toFixed(2) + '%';
+    if (bar.getAttribute('aria-valuenow') !== String(pct)) { bar.setAttribute('aria-valuenow', pct); $('pr-pct').textContent = pct + '%'; }
+    v.raf = requestAnimationFrame(frame);
+  };
+  v.raf = requestAnimationFrame(frame);
+  // glide from `from` to `to` (0..1 of the whole bar) over `ms`
+  v.go = (from, to, ms) => { v.base = from; v.span = to - from; v.t = performance.now(); v.dur = Math.max(1, ms); };
+  v.text = (phase, left, right) => {
+    if ($('pr-ph').textContent !== phase) $('pr-ph').textContent = phase;
+    $('pr-st').textContent = left || ''; $('pr-eta').textContent = right || '';
+  };
+  v.end = (ok) => {
+    cancelAnimationFrame(v.raf);
+    fill.style.transition = '';
+    bar.className = 'bar ' + (ok ? 'ok' : 'bad');
+    if (ok) { fill.style.width = '100%'; bar.setAttribute('aria-valuenow', 100); $('pr-pct').textContent = '100%'; }
+    else $('pr-pct').textContent = '';
+  };
+  return v;
+}
+const prEta = (sec) => sec < 5 ? 'sắp xong' : sec < 60 ? `còn khoảng ${Math.max(5, Math.round(sec / 5) * 5)} giây` : `còn khoảng ${Math.round(sec / 60)} phút`;
+// "120 / 840 KB" or "2,3 / 7,5 MB" (same unit on both sides)
+const prSize = (b, total) => total < 1048576 ? `${Math.round(b / 1024)} / ${Math.round(total / 1024)} KB`
+  : `${(b / 1048576).toFixed(1).replace('.', ',')} / ${(total / 1048576).toFixed(1).replace('.', ',')} MB`;
+
+$('pr-go').onclick = async () => {
   if (!prFile || prSending) return;
-  const sides = prSidesV(), q = new URLSearchParams({ name: prFile.name.slice(0, 40), type: prFile.type, sides, pages: prPages });
+  const job = prFile, sides = prSidesV();
   prSending = true; $('pr-go').disabled = true; $('pr-other').disabled = true;
-  show('pr-prog'); setBar('pr-bar', 0); $('pr-st').textContent = 'Đang hỏi máy in…';
+  show('pr-prog');
+  const pv = prProgress(job.mode === 'pwg');
   const done = (ok, msg) => {
     prSending = false; $('pr-other').disabled = false; $('pr-go').disabled = false;
-    setBar('pr-bar', 100, ok ? 'ok' : 'bad'); $('pr-st').textContent = msg; toast(msg, !ok);
-    if (ok) { prFile = null; show('pr-sel', false); show('pr-pick'); }
+    pv.lastPiece = false;
+    const id = ok && /job (\d+)/.exec(msg);
+    pv.end(ok); pv.text(ok ? 'Máy in đã nhận lệnh in' : 'Không in được', ok ? (id ? `Mã lệnh in ${id[1]} · ` : '') + `${prPages || 1} trang` : msg, '');
+    toast(msg, !ok);
+    // done: the card stays with the result, the only action left is the next file
+    if (ok) { if (prFile && prFile.doc) prFile.doc.destroy(); prFile = null; show('pr-go', false); $('pr-other').textContent = 'In file khác'; $('pr-other').classList.add('primary'); }
     loadPrinter();
   };
-  const x = new XMLHttpRequest();
-  x.open('POST', '/api/print?' + q.toString().replace(/\+/g, '%20'));
-  x.upload.onprogress = (e) => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100); setBar('pr-bar', p); $('pr-st').textContent = `Đang gửi ${p}%`; } };
-  x.onload = () => {
-    if (x.status === 401) { prSending = false; return loginView(); }
-    done(x.status === 200, x.responseText || (x.status === 200 ? 'Máy in đã nhận' : `Lỗi ${x.status}`));
+  let body = job.blob, type = job.type;
+  if (job.mode === 'pwg') {
+    let pageMs = 400, t0 = performance.now(); // a page takes ~0.3 s to draw: measured as it goes
+    try {
+      body = await prRaster(job, sides, (i, n) => {
+        if (i > 1) pageMs = (performance.now() - t0) / (i - 1);
+        pv.go((pv.R * (i - 1)) / n, (pv.R * i) / n, pageMs * 1.1);
+        pv.text('Đang dựng trang cho máy in', `Trang ${i} / ${n}`, '');
+      });
+      type = 'image/pwg-raster';
+    } catch (e) { return done(false, 'Không dựng được trang để in: ' + ((e && e.message) || e)); }
+  }
+  // in pieces, the next one only once the panel has passed the last one on to the printer (printer.rs CHUNK):
+  // the panel never holds more than one piece, whatever the file size
+  const R = pv.R, total = body.size, frac = (b) => R + ((1 - R) * b) / total;
+  pv.go(R, R, 1); pv.text('Đang hỏi máy in', '', '');
+  const post = async (url, b) => {
+    try { const r = await fetch(url, { method: 'POST', body: b }); return { status: r.status, text: await r.text() }; }
+    catch (e) { return { status: 0, text: 'Mất kết nối với panel khi đang gửi, thử lại.' }; }
   };
-  x.onerror = () => done(false, 'Mất kết nối với panel khi đang gửi, thử lại.');
-  x.send(prFile.blob);
+  const q = new URLSearchParams({ name: job.name.slice(0, 40), type, sides, pages: prPages, size: total });
+  let r = await post('/api/print/start?' + q.toString().replace(/\+/g, '%20'));
+  if (r.status === 401) { prSending = false; return loginView(); }
+  if (r.status !== 200) return done(false, r.text || `Lỗi ${r.status}`);
+  let chunk = 262144; try { chunk = JSON.parse(r.text).chunk || chunk; } catch (e) {}
+  // speed of the last print as the first guess (the printer sets the pace, ~150 KB/s for an HP M211dw)
+  let rate = +localStorage.getItem('pr-rate') || 150000, measured = false;
+  for (let off = 0; off < total; off += chunk) {
+    const len = Math.min(chunk, total - off), last = off + len >= total, t = performance.now();
+    pv.go(frac(off), frac(off + len), (len / rate) * 1000 * 1.15);
+    pv.lastPiece = last;
+    pv.text('Đang gửi sang máy in', prSize(off, total), measured || off ? prEta((total - off) / rate) : '');
+    r = await post('/api/print/data?off=' + off, body.slice(off, off + len));
+    if (r.status === 401) { prSending = false; return loginView(); }
+    if (r.status !== 200) { if (r.status === 0) post('/api/print/cancel'); return done(false, r.text || `Lỗi ${r.status}`); }
+    if (len >= 65536) { const now = len / ((performance.now() - t) / 1000); rate = measured ? rate * 0.6 + now * 0.4 : now; measured = true; }
+  }
+  if (measured) localStorage.setItem('pr-rate', Math.round(rate));
+  done(true, r.text || 'Máy in đã nhận');
 };
 
 // ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")

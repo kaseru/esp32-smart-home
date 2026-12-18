@@ -373,35 +373,55 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
     }
 }
 
-fn print(mut req: Req<'_, '_>) -> HResult {
+// Printing (printer.rs): POST /api/print/start?name=&type=&sides=&pages=&size= opens the print, then
+// POST /api/print/data?off=N with pieces of at most printer::CHUNK bytes, each read whole before it goes on.
+fn print_start(req: Req<'_, '_>) -> HResult {
     let uri = req.uri().to_string();
     let job = printer::Job {
         name: printer::pct_decode(query_param(&uri, "name").unwrap_or("")),
         mime: printer::pct_decode(query_param(&uri, "type").unwrap_or("")),
         sides: query_param(&uri, "sides").and_then(|v| v.parse().ok()).unwrap_or(1),
         pages: query_param(&uri, "pages").and_then(|v| v.parse().ok()).unwrap_or(0),
-        size: req.content_len().unwrap_or(0) as usize,
+        size: query_param(&uri, "size").and_then(|v| v.parse().ok()).unwrap_or(0),
     };
     drop(uri);
-    let (_busy, settings, info) = match printer::prepare(&job) {
-        Ok(p) => p,
-        Err((st, e)) => return send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+    match printer::start(job) {
+        Ok(()) => send(req, 200, "application/json", format!("{{\"chunk\":{}}}", printer::CHUNK).as_bytes()),
+        Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
+    }
+}
+
+fn print_data(mut req: Req<'_, '_>) -> HResult {
+    let off: Option<usize> = query_param(req.uri(), "off").and_then(|v| v.parse().ok());
+    let len = req.content_len().unwrap_or(0) as usize;
+    let Some(off) = off.filter(|_| len > 0 && len <= printer::CHUNK) else {
+        printer::cancel();
+        return send(req, 400, "text/plain; charset=utf-8", "Phần gửi không hợp lệ".as_bytes());
     };
+    // the whole piece first (heap, PSRAM), so nothing waits in the Wi-Fi receive buffers meanwhile
+    let mut piece = vec![0u8; len];
+    let mut got = 0;
     let mut timeouts = 0;
-    let res = printer::print(&job, &settings, info.as_ref(), &mut |buf: &mut [u8]| loop {
-        match req.read(buf) {
+    while got < len {
+        match req.read(&mut piece[got..]) {
+            Ok(0) => break,
             Ok(n) => {
+                got += n;
                 timeouts = 0;
-                return Ok(n);
             }
             // HTTPD_SOCK_ERR_TIMEOUT (-3): slow client, keep waiting up to ~1 minute (as for OTA)
             Err(e) if e.0.code() == -3 && timeouts < 12 => timeouts += 1,
-            Err(e) => return Err(format!("Lỗi nhận file từ trình duyệt ({e:?})")),
+            Err(_) => break,
         }
-    });
-    match res {
-        Ok(m) => send(req, 200, "text/plain; charset=utf-8", m.as_bytes()),
-        Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+    }
+    if got < len {
+        printer::cancel();
+        return send(req, 400, "text/plain; charset=utf-8", "Trình duyệt ngắt kết nối giữa chừng, máy in bỏ lệnh in này".as_bytes());
+    }
+    match printer::data(off, &piece) {
+        Ok(None) => send(req, 200, "text/plain; charset=utf-8", b"more"),
+        Ok(Some(m)) => send(req, 200, "text/plain; charset=utf-8", m.as_bytes()),
+        Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
     }
 }
 
@@ -896,12 +916,22 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         }
     })?;
 
-    // Print the uploaded file: POST /api/print?name=<file name, %-encoded>&type=<mime>&sides=1|2&pages=N,
-    // body = the file. Checked with the printer before the body is read; the body is passed on 4 KB at
-    // a time and never kept. 200 + "Máy in đã nhận (job N)", otherwise 4xx/5xx + the reason.
-    s.fn_handler("/api/print", Method::Post, |req| -> HResult {
+    // Print a file in pieces: start?name=<%-encoded>&type=<mime>&sides=1|2&pages=N&size=<bytes> (checked with
+    // the printer, opens the job; 200 {"chunk": max piece}), then data?off=<byte> with each piece in order:
+    // 200 "more", or the printer's "Máy in đã nhận (job N)" after the last one; 4xx/5xx + reason ends it.
+    // cancel drops a print the page gave up on (one not continued for 60 s is dropped anyway).
+    s.fn_handler("/api/print/start", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
-        print(req)
+        print_start(req)
+    })?;
+    s.fn_handler("/api/print/data", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        print_data(req)
+    })?;
+    s.fn_handler("/api/print/cancel", Method::Post, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        printer::cancel();
+        send(req, 200, "text/plain; charset=utf-8", b"ok")
     })?;
 
     s.fn_handler("/ota", Method::Post, |req| -> HResult {
