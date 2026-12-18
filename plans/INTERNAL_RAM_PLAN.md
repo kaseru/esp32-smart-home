@@ -8,8 +8,9 @@ thêm tính năng không bị tràn hay treo. Đo bằng `/api/status` (`heap_in
 1 fps, không lần khởi động lại nào. Đã đạt ở giai đoạn 1 (đáy 65 KB).
 
 Phần mở rộng (giai đoạn 3–7, chốt 18/12/2026): chuyển tiếp những thứ còn lại không cần RAM trong, chấp nhận camera chậm
-hơn một chút. Đích: **`heap_int_min` ≥ 120 KB**, camera **≥ 11 fps** ở cùng kênh / cùng độ sáng (gốc 14–15 fps), CPU
-nhân 1 không chạm 95%.
+hơn một chút. Đích ban đầu: `heap_int_min` ≥ 120 KB, camera ≥ 11 fps, CPU nhân 1 không chạm 95%. **Đổi 18/12: CPU
+trước, RAM sau**: giai đoạn 6 và 7 làm giải mã chậm ~13% nên đã trả về (xem "Số đo"); đích còn `heap_int_min` ≥ 70 KB
+và CPU không cao hơn bản v0.7.34.
 
 ## Số đo gốc (v0.7.32, bo zc154, 17/12/2026)
 
@@ -137,7 +138,7 @@ cho heap, đổi lại bộ giải mã chạy từ cache flash. Viết lại ghi
 
 **Việc làm**: như giai đoạn 2, với bản sau giai đoạn 7 (hoặc bản cuối còn giữ).
 
-**Cách kiểm tra**: không reboot; `heap_int_min` ≥ 120 KB; fps ≥ 11; ghi số vào mục "Số đo".
+**Cách kiểm tra**: không reboot; `heap_int_min` ≥ 70 KB; fps ≥ 11; `dec_us` quanh 37 ms; ghi số vào mục "Số đo".
 
 ## Rủi ro / câu hỏi còn mở
 
@@ -161,3 +162,48 @@ cho heap, đổi lại bộ giải mã chạy từ cache flash. Viết lại ghi
 - v0.7.33 panic một lần, nhưng do lệnh `heap` chứ không do giai đoạn 1: sort ổn định của Rust (driftsort) đặt mảng tạm
   4 KB trên stack khi sắp xếp quá 20 phần tử, tràn stack 4 KB của task console. v0.7.34 đổi mọi chỗ sort trong `src/`
   sang sort không ổn định (sắp tại chỗ); stack trống của sysmon tăng từ ~2 KB lên 5,1 KB nhờ vậy.
+- Mốc trước giai đoạn 3 (v0.7.34): `heap_int` 71,7 KB, min 70 KB, block lớn nhất 31,8 KB; 15,4 fps; CPU nhân 1 69%.
+- Giai đoạn 3 (v0.7.35): `heap_int` 75,4 KB (+3,7), min 73,9. sys_evt để 3,5 KB thay vì 3 KB (dùng ~1,65 KB, cần giữ
+  ≥ 1,5 KB trống). Trống: main 1.880 B, esp_timer 2.528 B, sys_evt 1.944 B. 14,6 fps.
+- Giai đoạn 4 (v0.7.36): `heap_int` 80,6 KB (+5,2), min 78,7; task `mdns` ở PSRAM. `ping nvr-panel.local` được, HomeKit
+  (4 controller) kết nối lại sau khởi động, `zgw.local` kết nối. 15,2 fps.
+- Giai đoạn 5 (v0.7.37): `heap_int` 81–85 KB (+1–4; lệnh `heap`: RAM trong đã dùng 243,9 → 234,5 KB), min 81,7; task
+  `console` ở PSRAM, trống 2.424 B. Phần lưu NVS chạy trên task main qua `on_main()`. Thử trên CH340: `cfg`, `hw`,
+  `heap` in đúng; `cfg {"bl_level":35}` in `OK 1 keys`, panel khởi động lại, cấu hình giữ nguyên.
+- Giai đoạn 6 (v0.7.38): `heap_int` 105,7 KB (+21), min 103,5, block lớn nhất 63,8 KB; 14,1 fps (như trước); CPU nhân 1
+  79% (trước 74%).
+- Giai đoạn 7 (v0.7.39): `heap_int` 159–161 KB (+55), min 156–159, block lớn nhất 119 KB. Lệnh `heap`: hai block
+  15.616 B và các block 8.704 B của bộ giải mã đã rời RAM trong; RAM trong đã dùng 233 → 177 KB. Camera 13,2–13,6 fps
+  (12,3–14,3), `frame_ms` 14,9. **CPU nhân 1 ~91% (89–92%), sát ngưỡng 95%**: nếu panel nóng và bộ điều nhiệt hạ xuống
+  160 MHz thì fps sẽ giảm, cần để ý ở giai đoạn 8. Chụp ảnh kênh 1 và 4 (`/api/snapshot`) ra hình sạch, không vỡ.
+  Cảnh báo "đã chặn kẹt bộ giải mã H.264" đã có từ trước (v0.7.38: 27 lần / 15 phút), không phải lỗi mới.
+- Giai đoạn 7 chỉnh lại (v0.7.40): CPU nhân 1 91% là quá sát, nên không đưa hết sang PSRAM. Ghi kích thước các lần xin
+  bộ nhớ của bộ giải mã (640x368) rồi thử từng cách chia (bảng trong `components/esp_h264/port/src/tinyh264_psram.c`).
+  Hai block 15.375 B là phần tốn CPU nhất khi ở PSRAM (~10% nhân 1). Giữ chúng cùng các block ≤ 4 KB ở RAM trong, phần
+  còn lại sang PSRAM: `heap_int` 123,8 KB, min 121,7, block lớn nhất 82 KB; 15,5 fps; CPU nhân 1 ~81% (72–90).
+- **Đổi ưu tiên (18/12): CPU trước, RAM sau.** v0.7.41 thêm `dec_us` / `show_us` vào `/api/status` (thời gian giải
+  mã một khung / đổi màu + vẽ + đẩy một khung lên màn hình), ổn định hơn nhiều so với % CPU (nhảy 50–90% theo hình).
+  Luồng phụ của đầu thu là 640x360 @ 15 fps (bộ giải mã ra 640x368). Đo `dec_us`:
+  | Bộ giải mã | ms/khung | `heap_int` |
+  |---|---|---|
+  | block ≤ 16 KB ở RAM trong, code ở IRAM (như v0.7.34) | 37,4 | ~85 KB |
+  | block ≤ 4 KB + cặp 15.375 B ở RAM trong, code ở IRAM | 40,1 | ~102 KB |
+  | như trên, code chạy từ flash (v0.7.40) | 42,3 | ~124 KB |
+  Giai đoạn 6 và 7 làm giải mã chậm ~13%, nên trả về như bản cũ: `CONFIG_ESP_H264_DECODER_IRAM=y`, block ≤ 16 KB ở RAM
+  trong. Bản chép `components/esp_h264` vẫn giữ: nó cố định chỗ đặt, để các block ~57 KB không bao giờ chiếm RAM trong
+  (thư viện gốc sẽ lấy RAM trong nếu lúc mở bộ giải mã còn đủ chỗ, mà giai đoạn 3–5 đã làm RAM trống nhiều hơn).
+- `show_us` 45,8 ms, trong đó đổi màu YUV → RGB565 mất 23 ms cho 240x240 điểm (vẽ lớp phủ 4,6 ms, đẩy SPI 15 ms). Thử:
+  bảng tra trong flash 25 ms; bảng tra chép vào RAM trong 20 ms (+11 KB); tính trực tiếp, bỏ kiểm tra biên trong vòng
+  lặp 17 ms (giữ cách này). CPU chạy đúng 240 MHz trong lúc đó (đếm chu kỳ); stack task `cam` ở RAM trong cũng không
+  nhanh hơn.
+- Kết quả v0.7.41: `dec_us` 37,4 ms, `show_us` 37,8 ms (trước 45,8), CPU nhân 1 72% (58–88; v0.7.39 91%, v0.7.40 81%,
+  v0.7.34 69% nhưng lúc đó chưa có số đo theo khung), 14,9 fps; `heap_int` 85 KB, min 83,5 KB, block lớn nhất 44 KB.
+  Mục tiêu `heap_int_min` ≥ 120 KB bỏ, đổi thành ≥ 70 KB (mức sau giai đoạn 1).
+- Còn lại, cách giảm CPU nhiều nhất nằm ở đầu thu, không ở panel: luồng phụ đang 640x360 @ 15 fps trong khi panel chỉ
+  vẽ 10 khung/giây (`view_fps`) lên màn 240x240. Cấu hình panel lưu 320x240 @ 10 fps nhưng chưa được ghi xuống đầu thu.
+  Hạ xuống 10 fps: giải mã ít đi 1/3; hạ độ phân giải: giải mã giảm theo số điểm ảnh.
+- Giai đoạn 8 (v0.7.41, 18/12 11:56–14:16, 2 giờ 20 phút): không khởi động lại, camera không đứt; `heap_int` 82 KB,
+  `heap_int_min` 75,9 KB (lúc mở xem ảnh các kênh, bộ giải mã đóng / mở lại nhiều lần), block trống lớn nhất 33,8 KB
+  (lúc đầu 44 KB); 15 fps, `dec_us` 37,0 ms, `show_us` 38,2 ms, 53 °C. Đạt.
+- v0.7.42: bỏ dòng log "đã chặn kẹt bộ giải mã H.264" (~1,5 lần / phút, làm đầy flash log); phần chặn vẫn chạy, lớp dự
+  phòng (kẹt quá 2 s) vẫn ghi log và không chạy lần nào trong lần thử 2 giờ.

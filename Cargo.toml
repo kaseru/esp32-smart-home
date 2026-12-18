@@ -1,6 +1,6 @@
 [package]
 name = "nvr-panel"
-version = "0.7.34"
+version = "0.7.42"
 edition = "2021"
 rust-version = "1.82"
 description = "Màn hình xem camera đầu thu Dahua + điều khiển cửa cuốn, công tắc (ESP32-S3, màn 1.54\" hoặc 3.5\" cảm ứng)"
@@ -39,7 +39,8 @@ embuild = "0.33"
 remote_component = { name = "espressif/mdns", version = "^1.8" }
 
 [[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/esp_h264", version = "^1.5.1" }
+# espressif/esp_h264 1.5.1, trimmed copy with tinyh264's buffers in PSRAM (components/esp_h264/README.md)
+component_dirs = ["components/esp_h264"]
 bindings_header = "src/h264/bindings.h"
 bindings_module = "h264"
 

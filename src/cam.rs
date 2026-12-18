@@ -18,7 +18,6 @@ use esp_idf_svc::sys::h264::*;
 
 use crate::board::MAX_W;
 use crate::config::{self, Config};
-use crate::gfx::rgb;
 use crate::{http, rtsp};
 use crate::{lcd, net, tune, ui, web};
 
@@ -50,6 +49,10 @@ static RTSP_FAILS: AtomicU8 = AtomicU8::new(0);
 const RTSP_RB: usize = 80 * 1024;
 /// Time between the last two key frames (IDR) of the stream, ms; 0 = not measured yet.
 static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
+/// Average time per decoded picture inside esp_h264_dec_process / per shown picture in
+/// show_i420, µs, over the last fps window (the CPU cost of the camera, independent of fps).
+static DEC_US: AtomicU32 = AtomicU32::new(0);
+static SHOW_US: AtomicU32 = AtomicU32::new(0);
 /// The cam task, woken by `restart()` while the camera is hidden.
 static TASK: OnceLock<Thread> = OnceLock::new();
 /// Time of the last decoded picture, ms since boot (wrapping).
@@ -87,8 +90,6 @@ pub fn step_info() -> (&'static str, u32) {
 
 static LAST_KICK_MS: AtomicU32 = AtomicU32::new(0);
 static KICKS: AtomicU32 = AtomicU32::new(0);
-static SYNC_FIXES: AtomicU32 = AtomicU32::new(0);
-static SYNC_FIXES_LOGGED: AtomicU32 = AtomicU32::new(0);
 
 extern "C" {
     fn __real_xTaskGenericNotify(
@@ -105,6 +106,7 @@ extern "C" {
 /// eSetValueWithoutOverwrite and then waits forever for the answer, ignoring a failed send (a
 /// value from an earlier picture still pending). Here a failed send of exactly that is repeated
 /// with overwrite, so the start signal always arrives and the decoder never sleeps forever.
+/// Not logged: it happens ~1.5 times a minute on a normal stream and costs nothing (v0.7.42).
 #[no_mangle]
 pub unsafe extern "C" fn __wrap_xTaskGenericNotify(
     t: esp_idf_svc::sys::TaskHandle_t,
@@ -121,7 +123,6 @@ pub unsafe extern "C" fn __wrap_xTaskGenericNotify(
         && !t.is_null()
         && core::ffi::CStr::from_ptr(esp_idf_svc::sys::pcTaskGetName(t)) == c"h264FilterTask"
     {
-        SYNC_FIXES.fetch_add(1, Ordering::Relaxed);
         return __real_xTaskGenericNotify(t, index, value, esp_idf_svc::sys::eNotifyAction_eSetValueWithOverwrite, prev);
     }
     r
@@ -131,13 +132,8 @@ pub unsafe extern "C" fn __wrap_xTaskGenericNotify(
 /// answer. When a notification from an earlier, broken picture is still pending, that send fails
 /// (it only logs "Fail to sync decoder" on the UART) and both tasks sleep forever. Re-sending the
 /// lost -1 with overwrite lets the filter answer and the decoder carries on.
-/// Since v0.7.17 `__wrap_xTaskGenericNotify` prevents that at the source; this stays as a backup
-/// and also logs how often the wrapper stepped in.
+/// Since v0.7.17 `__wrap_xTaskGenericNotify` prevents that at the source; this stays as a backup.
 pub fn unstick_decoder() {
-    let fixes = SYNC_FIXES.load(Ordering::Relaxed);
-    if fixes != SYNC_FIXES_LOGGED.swap(fixes, Ordering::Relaxed) {
-        log::warn!("đã chặn kẹt bộ giải mã H.264 ngay lúc gửi tín hiệu (tổng {fixes} lần)");
-    }
     let s = STEP.load(Ordering::Relaxed);
     let (_, ms) = step_info();
     if s != 3 || ms < 2000 || now_ms().wrapping_sub(LAST_KICK_MS.load(Ordering::Relaxed)) < 2000 {
@@ -196,6 +192,9 @@ pub fn fps() -> f32 {
 }
 /// Seconds between key frames as sent by the NVR (0 = unknown): the picture rate of the
 /// "Tiết kiệm" view mode.
+pub fn dec_us() -> (u32, u32) {
+    (DEC_US.load(Ordering::Relaxed), SHOW_US.load(Ordering::Relaxed))
+}
 pub fn key_interval() -> f32 {
     KEY_INT_MS.load(Ordering::Relaxed) as f32 / 1000.0
 }
@@ -223,56 +222,21 @@ fn set_state(st: CamState, msg: String) {
 
 // ---------------------------------------------------------------- display
 
-// BT.601 limited-range YUV -> RGB565 through lookup tables: the same integer maths as
-// `(298*(y-16) + 409*(v-128) + 128) >> 8` etc., but the multiplies, the clamp to 0..255 and the
-// RGB565 packing are precomputed. The tables are constants in flash (no internal RAM).
+// BT.601 limited-range YUV -> RGB565: `(298*(y-16) + 409*(v-128) + 128) >> 8` etc., computed per
+// pixel. Measured for a 240x240 picture (v0.7.41): lookup tables in flash 25 ms, the same tables
+// copied to internal RAM 20 ms (+11 KB), this 17 ms.
 
-/// `(i - off) * mul + add` for every byte value.
-const fn lin_tab(off: i32, mul: i32, add: i32) -> [i32; 256] {
-    let mut t = [0i32; 256];
-    let mut i = 0;
-    while i < 256 {
-        t[i] = (i as i32 - off) * mul + add;
-        i += 1;
-    }
-    t
-}
-
-/// Index offset of the pack tables: the sums above, shifted by 8, stay within -277..=534.
-const PACK_OFF: i32 = 320;
-const PACK_LEN: usize = 1024;
-
-/// Clamp `i - PACK_OFF` to 0..255 and place it in one RGB565 channel (0 = R, 1 = G, 2 = B).
-const fn pack_tab(ch: u8) -> [u16; PACK_LEN] {
-    let mut t = [0u16; PACK_LEN];
-    let mut i = 0;
-    while i < PACK_LEN {
-        let v = i as i32 - PACK_OFF;
-        let v = (if v < 0 { 0 } else if v > 255 { 255 } else { v }) as u8;
-        t[i] = match ch {
-            0 => rgb(v, 0, 0),
-            1 => rgb(0, v, 0),
-            _ => rgb(0, 0, v),
-        };
-        i += 1;
-    }
-    t
-}
-
-static Y_T: [i32; 256] = lin_tab(16, 298, 128);
-static RV_T: [i32; 256] = lin_tab(128, 409, 0);
-static GU_T: [i32; 256] = lin_tab(128, -100, 0);
-static GV_T: [i32; 256] = lin_tab(128, -208, 0);
-static BU_T: [i32; 256] = lin_tab(128, 516, 0);
-static R_T: [u16; PACK_LEN] = pack_tab(0);
-static G_T: [u16; PACK_LEN] = pack_tab(1);
-static B_T: [u16; PACK_LEN] = pack_tab(2);
-
-/// Pack-table index of a fixed-point channel value (masked so the bounds check disappears).
+/// One pixel, RGB565 byte-swapped like the framebuffer (gfx::rgb).
 #[inline(always)]
-fn pk(v: i32) -> usize {
-    (((v >> 8) + PACK_OFF) as usize) & (PACK_LEN - 1)
+fn yuv_px(y: u8, u: u8, v: u8) -> u16 {
+    let c = 298 * (y as i32 - 16) + 128;
+    let (du, dv) = (u as i32 - 128, v as i32 - 128);
+    let r = ((c + 409 * dv) >> 8).clamp(0, 255);
+    let g = ((c - 100 * du - 208 * dv) >> 8).clamp(0, 255);
+    let b = ((c + 516 * du) >> 8).clamp(0, 255);
+    ((((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)) as u16).swap_bytes()
 }
+
 
 /// Scale an I420 picture to cover the whole screen (keeping aspect, cropping the overflow on one
 /// axis, centred) and push it.
@@ -289,13 +253,19 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
 }
 
 /// Scale an I420 picture to cover a `lw` x `lh` RGB565 surface (aspect kept, overflow cropped
-/// on one axis, centred).
+/// on one axis, centred). Nearest neighbour; raw pointers in the inner loop: with bounds checks
+/// and slices it took 23 ms for 240x240, 17 ms without (v0.7.41).
 fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
+    let (swu, shu) = (sw as usize, sh as usize);
+    // Even sizes keep every chroma index inside its plane; the checks make the loop below safe.
+    if sw < 2 || sh < 2 || sw % 2 != 0 || sh % 2 != 0 || lw <= 0 || lh <= 0 || lw as usize > MAX_W {
+        return;
+    }
+    if buf.len() < swu * shu * 3 / 2 || fb.len() < (lw * lh) as usize {
+        return;
+    }
     let (dw, dh) = if sw * lh >= lw * sh { (sw * lh / sh, lh) } else { (lw, sh * lw / sw) };
     let (cx0, cy0) = ((dw - lw) / 2, (dh - lh) / 2);
-    let (swu, shu) = (sw as usize, sh as usize);
-    let (y_pl, rest) = buf.split_at(swu * shu);
-    let (u_pl, v_pl) = rest.split_at((swu / 2) * (shu / 2));
     let sx_step = ((sw as u32) << 16) / dw as u32;
     let sy_step = ((sh as u32) << 16) / dh as u32;
 
@@ -305,20 +275,22 @@ fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], lw: i32, lh: i32) {
         *v = (((x as i32 + cx0) as u32 * sx_step + sx_step / 2) >> 16).min(sw as u32 - 1) as u16;
     }
 
-    {
-        for y in 0..lh {
-            let sy = ((((y + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
-            let yr = &y_pl[sy * swu..];
-            let ur = &u_pl[(sy >> 1) * (swu / 2)..];
-            let vr = &v_pl[(sy >> 1) * (swu / 2)..];
-            let row = (y * lw) as usize;
-            let dst = &mut fb[row..row + lw as usize];
-            for (x, d) in dst.iter_mut().enumerate() {
-                let sx = xs[x] as usize;
-                let c = Y_T[yr[sx] as usize];
-                let (u, v) = (ur[sx >> 1] as usize, vr[sx >> 1] as usize);
-                // the byte swap in rgb() is bitwise, so the three channels can simply be OR-ed
-                *d = R_T[pk(c + RV_T[v])] | G_T[pk(c + GU_T[u] + GV_T[v])] | B_T[pk(c + BU_T[u])];
+    let y_pl = buf.as_ptr();
+    // SAFETY: buf holds the Y plane (sw*sh) then the U and V planes (sw/2 * sh/2 each); sx < sw and
+    // sy < sh (clamped above), so sx>>1 < sw/2 and sy>>1 < sh/2; the row of fb is in bounds
+    // (y < lh, x < lw, fb.len() >= lw*lh).
+    unsafe {
+        let u_pl = y_pl.add(swu * shu);
+        let v_pl = u_pl.add((swu / 2) * (shu / 2));
+        for y in 0..lh as usize {
+            let sy = ((((y as i32 + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
+            let yr = y_pl.add(sy * swu);
+            let ur = u_pl.add((sy >> 1) * (swu / 2));
+            let vr = v_pl.add((sy >> 1) * (swu / 2));
+            let dst = fb.as_mut_ptr().add(y * lw as usize);
+            for (x, &sx) in xs.iter().enumerate() {
+                let sx = sx as usize;
+                *dst.add(x) = yuv_px(*yr.add(sx), *ur.add(sx >> 1), *vr.add(sx >> 1));
             }
         }
     }
@@ -337,10 +309,20 @@ struct Decoder {
     /// Dropping non-key frames: eco view mode, or waiting for a key frame after leaving it.
     skip_p: bool,
     last_key: Option<Instant>,
+    /// Decode / show time and shown pictures in the current fps window.
+    dec_t: Duration,
+    show_t: Duration,
+    show_n: u32,
+}
+
+extern "C" {
+    /// components/esp_h264/port/src/tinyh264_psram.c: links tinyh264's PSRAM-first allocators (no-op).
+    fn tinyh264_psram_link();
 }
 
 impl Decoder {
     fn open() -> Option<Self> {
+        unsafe { tinyh264_psram_link() };
         let cfg = esp_h264_dec_cfg_sw_t { pic_type: esp_h264_raw_format_t_ESP_H264_RAW_FMT_I420 };
         let mut dec: esp_h264_dec_handle_t = core::ptr::null_mut();
         unsafe {
@@ -352,7 +334,7 @@ impl Decoder {
                 return None;
             }
         }
-        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, last_key: None })
+        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, last_key: None, dec_t: Duration::ZERO, show_t: Duration::ZERO, show_n: 0 })
     }
 
     /// Decode another channel's key frame for a thumbnail. Only one esp_h264 decoder may exist
@@ -448,7 +430,9 @@ impl Decoder {
         while inp.raw_data.len > 0 {
             let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
             step(3);
+            let t0 = Instant::now();
             let r = unsafe { esp_h264_dec_process(self.dec, &mut inp, &mut out) };
+            self.dec_t += t0.elapsed();
             step(2); // out of the decoder (unstick_decoder only acts inside it)
             if r != esp_h264_err_t_ESP_H264_ERR_OK {
                 log::warn!("decode err {r}");
@@ -474,7 +458,10 @@ impl Decoder {
                     if due {
                         let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
                         step(4);
+                        let t0 = Instant::now();
                         show_i420(pic, w, h);
+                        self.show_t += t0.elapsed();
+                        self.show_n += 1;
                         self.last_show = Some(Instant::now());
                     }
                     self.frames += 1;
@@ -490,6 +477,13 @@ impl Decoder {
         let el = self.fps_t0.elapsed();
         if el >= Duration::from_secs(2) {
             set_fps(self.fps_n as f32 / el.as_secs_f32());
+            if self.fps_n > 0 {
+                DEC_US.store((self.dec_t.as_micros() / self.fps_n as u128) as u32, Ordering::Relaxed);
+            }
+            if self.show_n > 0 {
+                SHOW_US.store((self.show_t.as_micros() / self.show_n as u128) as u32, Ordering::Relaxed);
+            }
+            (self.dec_t, self.show_t, self.show_n) = (Duration::ZERO, Duration::ZERO, 0);
             self.fps_n = 0;
             self.fps_t0 = Instant::now();
         }

@@ -174,6 +174,8 @@ fn status_json() -> String {
                        "wifi_txp": eff.txp, "view_mode": eff.eco as u8 }),
         // seconds between key frames from the NVR (0 = unknown) = picture rate of the eco view mode
         "key_int": (cam::key_interval() * 10.0).round() / 10.0,
+        "dec_us": cam::dec_us().0,
+        "show_us": cam::dec_us().1,
         "wifi_txp": c.wifi_txp,
         "show_cam": c.show_cam != 0,
         "show_bat": c.show_bat != 0,

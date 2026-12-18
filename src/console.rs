@@ -23,7 +23,11 @@ fn handle(line: &str) {
                 println!("ERR bad json");
                 return;
             };
-            let (n, ok) = config::apply_and_save(&j);
+            // NVS write on the main task: this thread's stack is in PSRAM
+            let Some((n, ok)) = crate::on_main(move || config::apply_and_save(&j)) else {
+                println!("ERR busy");
+                return;
+            };
             println!("{} {} keys", if ok { "OK" } else { "ERR save" }, n);
             if ok {
                 web::request_reboot();
@@ -46,8 +50,8 @@ fn handle(line: &str) {
                     }
                 },
             };
-            match crate::board::save(&j) {
-                Ok(_) => {
+            match crate::on_main(move || crate::board::save(&j).map(|_| ())).unwrap_or(Err("busy".into())) {
+                Ok(()) => {
                     println!("OK");
                     web::request_reboot();
                 }
@@ -155,5 +159,6 @@ fn task() {
 
 pub fn start() {
     unsafe { uart_driver_install(uart_port_t_UART_NUM_0 as _, 2048, 0, 0, core::ptr::null_mut(), 0) };
-    crate::spawn(c"console", 4096, 3, None, task); // measured peak ~1.7 KB; writes NVS -> internal RAM
+    // measured peak ~2 KB; NVS writes go through crate::on_main, so the stack can be in PSRAM (v0.7.37)
+    crate::spawn_psram(c"console", 4096, 3, None, task);
 }

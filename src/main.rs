@@ -58,6 +58,19 @@ pub fn spawn_psram(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>
     spawn_with(name, stack, prio, core, true, f)
 }
 
+/// Jobs for the main task (internal-RAM stack): threads whose stack is in PSRAM hand their NVS writes here.
+static MAIN_JOBS: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+
+/// Run `f` on the main task and wait for its result (None after 10 s). For threads with a PSRAM stack that must
+/// write NVS / flash (flash writes disable the cache, which a PSRAM stack cannot survive).
+pub fn on_main<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    MAIN_JOBS.lock().unwrap().push(Box::new(move || {
+        let _ = tx.send(f());
+    }));
+    rx.recv_timeout(Duration::from_secs(10)).ok()
+}
+
 fn spawn_with(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, psram: bool, f: impl FnOnce() + Send + 'static) {
     let mut conf = ThreadSpawnConfiguration {
         name: Some(name),
@@ -239,6 +252,10 @@ fn main() -> anyhow::Result<()> {
     let mut last = Instant::now() - Duration::from_secs(1);
     loop {
         MAIN_BEAT.store(cam::now_ms(), Ordering::Relaxed);
+        let jobs = std::mem::take(&mut *MAIN_JOBS.lock().unwrap());
+        for job in jobs {
+            job();
+        }
         let mut dirty = false;
         while let Ok(ev) = bq.recv_timeout(Duration::from_millis(50)) {
             match ev.ev {

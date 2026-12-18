@@ -29,10 +29,13 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 
 # Stack sizes measured on the device (/api/diag, v0.7.0): main used ~3.4 KB of 16 KB.
 # These tasks touch flash (NVS / OTA), so their stacks must stay in internal RAM - keep them tight.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# v0.7.35: 8 -> 6 KB (used ~4.2 KB on v0.7.34)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
-CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
-CONFIG_ESP_TIMER_TASK_STACK_SIZE=4096
+# v0.7.35: 4 -> 3.5 KB (used ~1.65 KB on v0.7.34)
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+# v0.7.35: 4 -> 3 KB (used ~0.55 KB on v0.7.34)
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=3072
 
 # Wi-Fi / lwIP tuned for a ~1 Mbps video stream
 # 10 x 1.6 KB internal DMA buffers are plenty for a ~0.5 Mbps sub-stream (was 16)
@@ -62,9 +65,9 @@ CONFIG_ESP_H264_DUAL_TASK_PRIORITY=4
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
-# Decoder hot code in internal RAM (IRAM): no flash-cache stalls while decoding, so less CPU
-# time per frame (lets the CPU clock drop sooner). Costs internal RAM: if heap_int_min in
-# /api/status stays under ~30 KB after a few hours, set back to n.
+# Decoder hot code in IRAM (no flash-cache stalls while decoding) costs ~17.7 KB of internal RAM. Tried off in
+# v0.7.38-0.7.40 (plans/INTERNAL_RAM_PLAN.md stage 6): decoding took ~5% longer (40.1 -> 42.3 ms per 640x368
+# frame), so it is back on: CPU comes before RAM.
 CONFIG_ESP_H264_DECODER_IRAM=y
 
 # Power management: lets the web UI change the CPU clock at runtime (esp_pm_configure).
@@ -95,3 +98,8 @@ CONFIG_HAP_HTTP_SERVER_PORT=51827
 CONFIG_HAP_HTTP_MAX_OPEN_SOCKETS=6
 # HAP server task stack (internal RAM, default 12 KB): measured peak 6.7 KB after pairing (v0.7.29).
 CONFIG_HAP_HTTP_STACK_SIZE=9216
+
+# mDNS (nvr-panel.local, HomeKit discovery): task stack and its allocations in PSRAM (v0.7.36). mDNS never writes
+# flash, so a PSRAM stack is safe. Frees ~4 KB of stack + its packet / service buffers from internal RAM.
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
