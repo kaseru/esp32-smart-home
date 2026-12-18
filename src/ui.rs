@@ -154,6 +154,7 @@ fn draw_stats(c: &mut Canvas) {
 }
 
 pub fn toast(msg: &str, col: u16, ms: u64) {
+    crate::tune::wake("thông báo");
     *TOAST.lock().unwrap() = Some(Toast {
         msg: msg.into(),
         col,

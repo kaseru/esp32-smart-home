@@ -58,6 +58,8 @@ và màn sáng lại, không cần chạm.
 
 ### Giai đoạn 1 — Tự giảm sáng / tắt màn khi không dùng (mọi bo)
 
+> Đã code ở v0.7.43 (`idle_min` / `idle_bl`, `tune::wake`, `tune::idle_tick`). Chưa build / kiểm trên bo.
+
 **Việc làm:**
 - Thêm hai cài đặt, sửa trên trang web và áp dụng ngay, không khởi động lại:
   - "Giảm sáng sau … phút không dùng" (0 = tắt tính năng);

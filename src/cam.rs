@@ -244,6 +244,9 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     if web::ota_progress() >= 0 || crate::touch::calibrating() {
         return; // OTA / touch calibration screen owns the display
     }
+    if crate::tune::asleep() {
+        return; // screen resting: key frames are decoded (picture at once on wake) but not drawn
+    }
     let (lw, lh) = (crate::board::w(), crate::board::h());
     lcd::with(|s| {
         scale_i420(buf, sw, sh, s.fb(), lw, lh);

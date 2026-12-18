@@ -245,6 +245,10 @@ fn main() -> anyhow::Result<()> {
     let mut down = [false; BTN_COUNT];
     // bar slot under the finger right now (drawn pressed like a held button)
     let mut touch_slot: Option<usize> = None;
+    // the touch / press that woke the resting screen (its events are dropped)
+    let mut touch_wake = false;
+    let mut btn_wake = [false; BTN_COUNT];
+    let mut rested = false;
     let mut marked_valid = false;
     ui::draw_bar(&down);
     let mut bar_sig = ui::bar_sig();
@@ -258,6 +262,18 @@ fn main() -> anyhow::Result<()> {
         }
         let mut dirty = false;
         while let Ok(ev) = bq.recv_timeout(Duration::from_millis(50)) {
+            // a press on a resting screen only wakes it: its click / hold is dropped
+            let b = ev.id as usize;
+            if ev.ev == BtnEv::Down && tune::wake("nút") {
+                btn_wake[b] = true;
+            }
+            if btn_wake[b] {
+                if ev.ev == BtnEv::Up {
+                    btn_wake[b] = false;
+                }
+                dirty = true;
+                continue;
+            }
             match ev.ev {
                 BtnEv::Down => down[ev.id as usize] = true,
                 BtnEv::Up => down[ev.id as usize] = false,
@@ -276,6 +292,15 @@ fn main() -> anyhow::Result<()> {
         }
         while let Some(ev) = tq.as_ref().and_then(|q| q.try_recv().ok()) {
             log::info!("touch {ev:?}");
+            // a touch on a resting screen only wakes it: everything up to the next finger down
+            // is dropped (the touch task sends Up before the Tap / Swipe of the same touch)
+            if let touch::TouchEv::Down(..) = ev {
+                touch_wake = tune::wake("chạm");
+            }
+            if touch_wake {
+                dirty = true;
+                continue;
+            }
             match ev {
                 touch::TouchEv::Down(x, y) => touch_slot = ui::slot_at(x, y),
                 touch::TouchEv::Up => touch_slot = None,
@@ -297,6 +322,17 @@ fn main() -> anyhow::Result<()> {
             ui::splash("Khởi động lại…", None);
             std::thread::sleep(Duration::from_millis(800));
             unsafe { esp_restart() };
+        }
+        tune::idle_tick();
+        if tune::asleep() {
+            rested = true;
+            continue; // resting: nothing is drawn
+        }
+        if rested {
+            // just woke up: redraw everything
+            rested = false;
+            dirty = true;
+            last = Instant::now() - Duration::from_secs(1);
         }
         // redraw the bar on button changes and when widgets / their reported values change
         let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;

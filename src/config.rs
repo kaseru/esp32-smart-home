@@ -67,6 +67,10 @@ pub struct Config {
     pub show_bat: u8,
     /// Screen rotation in 90° steps (0..=3).
     pub lcd_rot: u8,
+    /// Screen rest: minutes without a touch / button press before dimming (0 = never).
+    pub idle_min: u8,
+    /// Backlight % while resting: 0 = off, else 5..=30.
+    pub idle_bl: u8,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -111,6 +115,8 @@ impl Default for Config {
             show_cam: 1,
             show_bat: 1,
             lcd_rot: 0,
+            idle_min: 0,
+            idle_bl: 10,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -128,7 +134,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 37] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 39] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -164,6 +170,8 @@ impl Config {
             ("show_cam", U8(&mut self.show_cam)),
             ("show_bat", U8(&mut self.show_bat)),
             ("lcd_rot", U8(&mut self.lcd_rot)),
+            ("idle_min", U8(&mut self.idle_min)),
+            ("idle_bl", U8(&mut self.idle_bl)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),

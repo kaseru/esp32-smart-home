@@ -4,10 +4,13 @@
 //!
 //! With "Tự động giảm nhiệt" on, a small governor lowers some of these while the chip is hot and
 //! gives them back when it has cooled down. The user's settings are the ceiling: the governor
-//! never raises anything above them and never writes to the saved configuration. The screen is
-//! never switched off.
+//! never raises anything above them and never writes to the saved configuration.
+//!
+//! Screen rest (`idle_min`, off by default): after that many minutes without a touch or a button
+//! press the backlight drops to `idle_bl` (0 = off) and the camera only decodes key frames
+//! without drawing them. Like the governor it is only an upper limit on what is in force.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 use esp_idf_svc::sys::*;
@@ -45,6 +48,16 @@ pub fn show_bat() -> bool {
 }
 static ECO: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(0);
+
+/// Screen rest: minutes without use before resting (0 = never), backlight % while resting.
+static IDLE_MIN: AtomicU8 = AtomicU8::new(0);
+static IDLE_BL: AtomicU8 = AtomicU8::new(10);
+/// The screen is resting now.
+static ASLEEP: AtomicBool = AtomicBool::new(false);
+/// Last touch / button press / toast (cam::now_ms).
+static LAST_USE: AtomicU32 = AtomicU32::new(0);
+/// Why the screen last woke up ("" = not yet).
+static WAKE_WHY: Mutex<&'static str> = Mutex::new("");
 
 /// The values actually in force (user settings, lowered by the heat governor when it is active).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +160,71 @@ fn effective(g: &Gov) -> Eff {
         e.bl = e.bl.min(15);
         e.eco = true;
     }
+    if ASLEEP.load(Ordering::Relaxed) {
+        e.bl = e.bl.min(IDLE_BL.load(Ordering::Relaxed));
+        e.eco = true;
+    }
     e
+}
+
+/// Backlight % while resting: 0 (off) or 5..=30.
+fn idle_bl_step(v: u8) -> u8 {
+    if v == 0 {
+        0
+    } else {
+        v.clamp(5, 30)
+    }
+}
+
+/// The screen is resting (dimmed / dark, video not drawn).
+pub fn asleep() -> bool {
+    ASLEEP.load(Ordering::Relaxed)
+}
+
+/// (resting now, why it last woke up) for the web page.
+pub fn rest_state() -> (bool, &'static str) {
+    (asleep(), *WAKE_WHY.lock().unwrap())
+}
+
+/// Rest / wake the screen; false when it already was in that state.
+fn set_asleep(v: bool) -> bool {
+    let g = GOV.lock().unwrap();
+    let before = effective(&g);
+    if ASLEEP.swap(v, Ordering::Relaxed) == v {
+        return false;
+    }
+    let after = effective(&g);
+    apply_eff(&after, Some(&before));
+    true
+}
+
+/// Someone used the panel (`why`: "chạm", "nút") or something must be seen ("thông báo"):
+/// restart the rest timer and wake the screen. True = it was resting, so the caller drops
+/// that touch / press (it only wakes the screen).
+pub fn wake(why: &'static str) -> bool {
+    LAST_USE.store(cam::now_ms(), Ordering::Relaxed);
+    if !set_asleep(false) {
+        return false;
+    }
+    *WAKE_WHY.lock().unwrap() = why;
+    log::info!("screen: awake ({why})");
+    true
+}
+
+/// Main loop: rest the screen once it has not been used for `idle_min` minutes.
+pub fn idle_tick() {
+    let min = IDLE_MIN.load(Ordering::Relaxed) as u32;
+    if min == 0 || asleep() || web_busy() {
+        return;
+    }
+    if cam::now_ms().wrapping_sub(LAST_USE.load(Ordering::Relaxed)) >= min * 60_000 && set_asleep(true) {
+        log::info!("screen: resting after {min} min without use");
+    }
+}
+
+/// Firmware update or touch calibration on screen: never rest then.
+fn web_busy() -> bool {
+    crate::web::ota_progress() >= 0 || crate::touch::calibrating()
 }
 
 /// Apply Wi-Fi power save and transmit power. Does nothing until the driver runs; called again
@@ -212,6 +289,12 @@ pub fn apply(c: &Config, wifi_up: bool) {
         WIFI_UP.store(true, Ordering::Relaxed);
     }
     WIFI_PS.store(c.wifi_ps.min(2), Ordering::Relaxed);
+    IDLE_MIN.store(c.idle_min, Ordering::Relaxed);
+    IDLE_BL.store(idle_bl_step(c.idle_bl), Ordering::Relaxed);
+    LAST_USE.store(cam::now_ms(), Ordering::Relaxed); // new settings: count from now
+    if c.idle_min == 0 {
+        ASLEEP.store(false, Ordering::Relaxed);
+    }
     let e = {
         let mut guard = GOV.lock().unwrap();
         let g = &mut *guard;
@@ -242,7 +325,7 @@ pub fn apply(c: &Config, wifi_up: bool) {
         cam::restart();
     }
     log::info!(
-        "tune: cpu {} MHz (0 = auto), backlight {}%, wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?})",
+        "tune: cpu {} MHz (0 = auto), backlight {}%, wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%",
         c.cpu_mhz,
         c.bl_level,
         c.wifi_ps,
@@ -252,7 +335,9 @@ pub fn apply(c: &Config, wifi_up: bool) {
         if c.show_cam != 0 { "on" } else { "off" },
         c.heat_auto != 0,
         level(),
-        e
+        e,
+        c.idle_min,
+        idle_bl_step(c.idle_bl)
     );
 }
 

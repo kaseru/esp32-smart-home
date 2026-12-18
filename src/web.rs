@@ -38,7 +38,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 const LIVE_KEYS: [&str; 2] = ["zgw_host", "zgw_key"];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 15] = ["lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 17] = ["idle_min", "idle_bl", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -180,6 +180,9 @@ fn status_json() -> String {
         "show_cam": c.show_cam != 0,
         "show_bat": c.show_bat != 0,
         "lcd_rot": c.lcd_rot.min(3),
+        // screen rest: resting now?, why it last woke up ("chạm", "nút", "thông báo"; "" = not yet)
+        "scr_rest": tune::rest_state().0,
+        "wake_why": tune::rest_state().1,
         "charging": m.charging,
         "heap_int_largest": m.ram_largest,
         // null when no battery is fitted; mv = -1 if the ADC calibration is unavailable

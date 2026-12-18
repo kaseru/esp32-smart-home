@@ -887,6 +887,16 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             <input id="bl" type="range" min="5" max="100" step="5">
             <p class="hint eff hidden" id="bl-eff"></p>
           </div>
+          <div class="field">
+            <label for="im">Giảm sáng sau (phút không dùng)</label>
+            <input id="im" class="num-in" type="number" min="0" max="120" inputmode="numeric">
+            <p class="hint">Không chạm, không bấm nút trong ngần ấy phút thì màn giảm sáng và ngừng vẽ camera. Chạm hoặc bấm nút để sáng lại, lần chạm đó không bấm vào widget. 0 là luôn sáng.</p>
+          </div>
+          <div class="field narrow">
+            <label for="ib">Mức sáng khi nghỉ <span class="muted num" id="ib-v"></span></label>
+            <input id="ib" type="range" min="0" max="30" step="5">
+            <p class="hint">0% là tắt hẳn đèn nền.</p>
+          </div>
           <div class="field narrow">
             <span class="lbl" id="vm-l">Chế độ xem</span>
             <div class="seg" role="radiogroup" aria-labelledby="vm-l" id="vm">
@@ -2510,6 +2520,7 @@ const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSe
 function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
+  $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
   if (![...$('sr').options].some((o) => o.value === res)) $('sr').add(new Option(res.replace('x', '×'), res));
@@ -2734,9 +2745,11 @@ function fillEff(s) {
   if (s.key_int !== keyInt) { keyInt = s.key_int || 0; vmHint(vmSeg.get()); }
 }
 $('bl').oninput = () => ($('bl-v').textContent = $('bl').value + '%');
+$('ib').oninput = () => ($('ib-v').textContent = $('ib').value + '%');
 function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
   return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
+    idle_min: Math.max(0, Math.min(120, +$('im').value || 0)), idle_bl: +$('ib').value,
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
 }
 async function saveTune() {
@@ -2897,7 +2910,8 @@ function fillRam(s) {
   const kv = $('diag-ram'); kv.replaceChildren();
   [['RAM nội trống', `${(s.heap_int / 1024).toFixed(0)} KB`], ['Thấp nhất từng xuống', `${(s.heap_int_min / 1024).toFixed(0)} KB`],
    ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`], ['Xung CPU', s.eff ? `${s.eff.cpu_mhz} MHz${s.eff.cpu_auto ? ', hạ về 80 MHz lúc rảnh' : ''}` : `${s.cpu_mhz} MHz`],
-   ['Khoảng cách khung chính', s.key_int ? `${s.key_int.toLocaleString('vi-VN')} giây` : 'Chưa đo']].forEach(([k, v]) => {
+   ['Khoảng cách khung chính', s.key_int ? `${s.key_int.toLocaleString('vi-VN')} giây` : 'Chưa đo'],
+   ['Màn hình', (s.scr_rest ? 'Đang nghỉ' : 'Sáng') + (s.wake_why ? `, lần sáng lại gần nhất do ${s.wake_why}` : '')]].forEach(([k, v]) => {
     kv.append(Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v }));
   });
 }

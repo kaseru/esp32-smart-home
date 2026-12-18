@@ -103,8 +103,14 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   bitrate, H.264 Baseline; mặc định 352×288, 10 fps, 384 kbps). Không bao giờ ghi lên luồng chính.
 - **Tự động giảm nhiệt** (công tắc trên trang web, mặc định bật): theo nhiệt độ chip, thiết bị tự hạ độ sáng,
   fps hiển thị, xung CPU, công suất phát Wi-Fi (mức 1 từ 65°C, mức 2 từ 72°C) và chuyển sang chỉ giải mã khung
-  chính (mức 3 từ 78°C), rồi trả lại khi nguội. Cài đặt đã lưu là mức trần, màn hình không bao giờ tắt. Ngưỡng là
+  chính (mức 3 từ 78°C), rồi trả lại khi nguội. Cài đặt đã lưu là mức trần, bộ giảm nhiệt không bao giờ tắt màn. Ngưỡng là
   hằng số đầu `src/tune.rs`. `GET /api/status` có `heat_auto`, `heat_level`, `eff` (giá trị đang áp dụng), `key_int`.
+- **Màn nghỉ khi không dùng** (trang Nhiệt độ và hiệu năng › Tối ưu, `idle_min` / `idle_bl`, mặc định tắt, áp dụng
+  ngay): không chạm, không bấm nút trong `idle_min` phút thì đèn nền xuống `idle_bl` % (0 = tắt hẳn, hoặc 5–30%),
+  camera chỉ giải mã khung chính và không vẽ, vòng lặp chính ngừng vẽ màn trạng thái. Chạm / bấm nút / toast trên màn
+  đánh thức; lần chạm hay bấm đánh thức đó không bấm widget. Như bộ giảm nhiệt, đây chỉ là giới hạn trên cho độ sáng
+  đang áp dụng, không ghi vào cấu hình. `/api/status` có `scr_rest` (đang nghỉ) và `wake_why` (`chạm`, `nút`,
+  `thông báo`), hiện ở Hệ thống › Chẩn đoán.
 - **Tự chuyển sang điểm phát mạnh hơn** (công tắc trên trang web, `wifi_roam`, mặc định bật): ESP32 chỉ chọn điểm
   phát mạnh nhất lúc kết nối rồi giữ luôn. Khi mạng có nhiều điểm phát cùng tên và sóng yếu hơn −70 dBm liên tục
   2 phút, thiết bị quét một lần (cách nhau ít nhất 10 phút). Thấy điểm phát cùng mạng mạnh hơn ít nhất 15 dB thì
@@ -214,7 +220,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/console.rs` | console UART |
 | `src/sysmon.rs` | CPU / RAM / nhiệt độ |
 | `src/battery.rs` | đo pin (ADC GPIO8) + trạng thái sạc |
-| `src/tune.rs` | độ sáng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
+| `src/tune.rs` | độ sáng, màn nghỉ khi không dùng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
 | `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu, danh sách kênh, ảnh chụp |
 | `src/widgets.rs` | danh sách widget Tuya / gateway Zigbee (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
 | `src/zgw.rs` | client gateway Zigbee: WebSocket `/api/v1/events` + lệnh HTTP, khoá API |
