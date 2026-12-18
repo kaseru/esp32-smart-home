@@ -129,6 +129,13 @@ trong `GET /api/printer` (`history`, `busy`), dòng `print:` trong log. Chưa bu
 
 ### 4. Web: trang "In"
 
+**Đã làm** (18/12/2026): mục "In" trên thanh điều hướng + trang `p-print` trong `src/web/index.html` (thẻ Máy in: tìm /
+nhập địa chỉ / đổi / kiểm tra lại; thẻ In file: chọn file → tên, loại, dung lượng, số trang, số tờ, ảnh xem trước, 1/2
+mặt nhớ trên trình duyệt, nút In có thanh tiến trình; thẻ Đã in gần đây). Không hỏi định kỳ: chỉ hỏi máy in khi mở
+trang, sau khi lưu, sau mỗi lần in và khi bấm "Kiểm tra lại". Đã chụp bằng API giả (`.ui-review/print-*.png`): chưa
+cài + tìm thấy 2 máy, sẵn sàng + đã chọn file, máy in lỗi kết nối, máy in hết giấy; đếm trang đúng với PDF thường (5),
+PDF nén object stream (7), PDF hỏng ("Không rõ số trang"), .docx bị chặn kèm hướng dẫn. README có mục "In qua mạng LAN".
+
 **Việc làm**
 - Thêm mục "In" vào thanh điều hướng (icon máy in) và trang `p-print` trong `src/web/index.html`.
 - Chưa cài máy in: thẻ hướng dẫn + nút "Tìm máy in" (danh sách để bấm chọn) + ô nhập địa chỉ tay + "Lưu".

@@ -72,6 +72,16 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   ~16 KB RAM trong (stack tác vụ HAP) khi bật. API: `GET|POST /api/homekit` (`{"on":true}`, `{"zgw":["<thing id>",…]}`; trả `on`, `running`,
   `paired`, `conns`, `error`, `code`, `uri` = chuỗi trong mã QR, `port`, `accessories`), `POST /api/homekit/reset`
   (xoá mọi ghép đôi, đổi mã, panel khởi động lại); `/api/status` có `hk` = `{on, running, paired, conns, error}`.
+- **In qua mạng LAN** (trang In trên web): chọn file PDF hoặc ảnh, trang tự đếm số trang / số tờ ngay trên trình duyệt
+  (kể cả PDF nén kiểu mới), chọn **1 mặt / 2 mặt** (chỉ khi máy in có in 2 mặt), bấm **In** là panel chuyển file sang máy
+  in bằng IPP (AirPrint / IPP Everywhere, cổng 631), 4 KB một lần, không lưu file. Ảnh máy in không nhận (PNG, WebP,
+  HEIC…) được trình duyệt đổi sang JPG trước khi gửi; Word / Excel phải lưu thành PDF. Cài máy in: "Tìm máy in" (mDNS
+  `_ipp._tcp`) hoặc nhập địa chỉ (`IP`, `IP:631/ipp/print`; `IP:9100` = gửi PDF thô, 1 mặt). Chạy trên tác vụ web sẵn
+  có, bộ đệm ở PSRAM, không tác vụ / bộ nhớ đệm riêng; tối đa 50 MB, mỗi lần một file. Lưu NVS `app`/`printer`.
+  API: `GET /api/printer` (cài đặt + máy in trả lời lúc gọi: `info` = tên, `state` 3 sẵn sàng / 4 đang in / 5 dừng,
+  `problems`, `formats`, `duplex`; `error`; `history` 10 lần in gần nhất), `POST /api/printer` (`{"addr","name"}`,
+  `""` = bỏ máy in), `POST /api/printer/find`, `POST /api/print?name=&type=&sides=1|2&pages=` (thân = file; trả
+  "Máy in đã nhận (job N)" hoặc lý do lỗi).
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
   `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
 - **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"

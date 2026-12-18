@@ -249,6 +249,28 @@ dialog.rule .df{margin-top:0}
 .nt-ev:first-child{border-top:0}
 .nt-ev .t{flex:1;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
 .nt-ev .badge{flex:none}
+/* ---- print */
+.pr-file{display:flex;gap:16px;align-items:flex-start;padding:16px;border-radius:8px;background:var(--muted);min-width:0}
+.pr-thumb{display:flex;align-items:center;justify-content:center;width:64px;height:80px;flex:none;overflow:hidden;
+  border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--muted-fg)}
+.pr-thumb img{width:100%;height:100%;object-fit:cover}
+.pr-thumb .i{width:28px;height:28px}
+.pr-file .t{flex:1;min-width:0;display:grid;gap:4px}
+.pr-file .nm{font-weight:600;overflow-wrap:anywhere}
+.pr-file .kv{margin-top:4px;background:var(--card)}
+.pr-sides{max-width:320px}.pr-sides button{height:40px}
+.pr-pick{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
+.pr-pick .ring svg{width:24px;height:24px}
+.pr-pick .ring{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--primary-tint);color:var(--primary)}
+.pr-cur{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.pr-cur .t{flex:1;min-width:200px;display:grid;gap:2px}
+.pr-cur .t .lbl{overflow-wrap:anywhere}
+.pr-probs{display:flex;gap:6px;flex-wrap:wrap}
+@media (max-width:640px){
+  #p-print .btn{height:44px}.pr-sides{max-width:none}.pr-sides button{height:44px}
+  .pr-file{padding:12px;gap:12px}.pr-thumb{width:48px;height:60px}
+  .pr-cur .actions{width:100%}.pr-cur .actions .btn{flex:1}
+}
 .nt-found{display:grid;gap:4px;padding:12px;border-radius:8px;background:var(--muted)}
 .nt-found .row1{display:flex;align-items:center;gap:12px;min-height:36px}
 .nt-found .row1 .t{flex:1;min-width:0}
@@ -498,6 +520,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
 </svg>
 
@@ -533,6 +556,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <a href="#widgets" data-p="widgets"><svg class="i"><use href="#i-grid"/></svg><span>Widget</span><span class="cnt num" id="nav-wg-n"></span></a>
     <a href="#auto" data-p="auto"><svg class="i"><use href="#i-zap"/></svg><span>Tự động</span><span class="cnt num" id="nav-ru-n"></span><span class="dot bad hidden" id="nav-ru-dot" title="Có kịch bản không chạy được"></span></a>
     <a href="#notify" data-p="notify"><svg class="i"><use href="#i-bell"/></svg><span>Thông báo</span><span class="dot bad hidden" id="nav-nt-dot" title="Gửi thông báo đang lỗi"></span></a>
+    <a href="#print" data-p="print"><svg class="i"><use href="#i-printer"/></svg><span>In</span><span class="dot bad hidden" id="nav-pr-dot" title="Máy in đang có lỗi"></span></a>
     <a href="#conn" data-p="conn"><svg class="i"><use href="#i-link"/></svg><span>Kết nối</span><span class="dot hidden" id="nav-conn-dot" title="Có kết nối đang lỗi"></span></a>
     <a href="#perf" data-p="perf"><svg class="i"><use href="#i-gauge"/></svg><span>Nhiệt độ</span></a>
     <a href="#sys" data-p="sys"><svg class="i"><use href="#i-sliders"/></svg><span>Hệ thống</span><span class="dot hidden" id="nav-sys-dot" title="Chưa đặt mật khẩu"></span></a>
@@ -767,6 +791,89 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="t"><h2 id="h-nth">Gần đây</h2><p class="muted small">30 sự kiện mới nhất từ lúc khởi động</p></div><span class="val" id="nt-q"></span></div>
       <div id="nt-evs"></div>
       <div class="card-b hidden" id="nt-evs-blank"><p class="muted">Chưa có sự kiện nào.</p></div>
+    </section>
+  </section>
+
+  <!-- ======== In ======== -->
+  <section class="page hidden" id="p-print" aria-labelledby="h-print">
+    <div class="page-h">
+      <div class="t"><h1 id="h-print">In</h1><p class="muted">Chọn file PDF hoặc ảnh trên máy này, panel gửi sang máy in trong mạng nhà. File không lưu lại trên panel.</p></div>
+      <div class="badges"><span id="pr-badge" class="badge hidden"></span></div>
+    </div>
+    <div id="pr-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg>
+      <div class="t"><p><b>Không hỏi được máy in.</b> <span id="pr-err-t"></span></p></div>
+      <button id="pr-retry" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Thử lại</button></div>
+
+    <section class="card" aria-labelledby="h-prp">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-printer"/></svg></div>
+        <div class="t"><h2 id="h-prp">Máy in</h2><p class="muted small">Máy in mạng có AirPrint / IPP (đa số máy in mạng đời mới)</p></div></div>
+      <div class="card-b" id="pr-load" aria-busy="true"><div class="pr-cur"><div class="t"><span class="skel">Đang hỏi máy in, chờ chút</span><span class="skel muted small">192.168.1.50:631/ipp/print</span></div></div></div>
+      <div class="card-b hidden" id="pr-cur-b">
+        <div class="pr-cur">
+          <div class="t"><p class="lbl" id="pr-name"></p><p class="muted small num" id="pr-addr"></p><div class="pr-probs" id="pr-probs"></div></div>
+          <div class="actions">
+            <button id="pr-check" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Kiểm tra lại</button>
+            <button id="pr-change" class="btn" type="button">Đổi máy in</button>
+          </div>
+        </div>
+      </div>
+      <div class="card-b stack hidden" id="pr-set">
+        <div id="pr-blank" class="blank sm hidden" role="status">
+          <div class="ring"><svg class="i"><use href="#i-printer"/></svg></div>
+          <div><h3>Chưa cài máy in</h3><p class="muted">Bật máy in, cắm dây mạng hoặc nối Wi‑Fi nhà, rồi bấm <b>Tìm máy in</b>.</p></div>
+        </div>
+        <div id="pr-found" class="nt-found hidden" aria-live="polite"></div>
+        <div class="field"><label for="pr-addr-in">Địa chỉ máy in</label><input id="pr-addr-in" type="text" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="120" placeholder="192.168.1.50">
+          <p class="hint">IP của máy in (in ra từ máy: trang cấu hình mạng), có thể kèm cổng và đường dẫn, vd <code>192.168.1.50:631/ipp/print</code>. Máy in không có IPP thì thử <code>192.168.1.50:9100</code> (chỉ PDF, 1 mặt).</p></div>
+        <div class="actions">
+          <button id="pr-find" class="btn" type="button"><svg class="i"><use href="#i-search"/></svg>Tìm máy in</button>
+          <span class="grow"></span>
+          <button id="pr-cancel" class="btn hidden" type="button">Huỷ</button>
+          <button id="pr-save" class="btn primary" type="button">Lưu máy in</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card hidden" id="pr-job" aria-labelledby="h-prj">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
+        <div class="t"><h2 id="h-prj">In file</h2><p class="muted small">PDF hoặc ảnh JPG / PNG, tối đa 50 MB</p></div></div>
+      <div class="card-b stack">
+        <input id="pr-in" type="file" class="hidden" accept=".pdf,application/pdf,image/*">
+        <div id="pr-pick" class="pr-pick">
+          <div class="ring"><svg class="i"><use href="#i-upload"/></svg></div>
+          <div><h3>Chọn file cần in</h3><p class="muted">Xem số trang và chọn in 1 hay 2 mặt trước khi bấm In.</p></div>
+          <button id="pr-pick-b" class="btn primary lg" type="button"><svg class="i"><use href="#i-file"/></svg>Chọn tệp để in</button>
+        </div>
+        <div id="pr-sel" class="stack hidden">
+          <div class="pr-file">
+            <div class="pr-thumb" id="pr-thumb"></div>
+            <div class="t">
+              <p class="nm" id="pr-fname"></p>
+              <p class="muted small num" id="pr-fmeta"></p>
+              <dl class="kv"><dt>Số trang</dt><dd id="pr-pages">Đang đếm…</dd><dt>Số tờ giấy</dt><dd id="pr-sheets">–</dd></dl>
+            </div>
+          </div>
+          <div id="pr-ferr" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><div class="t"><p id="pr-ferr-t"></p></div></div>
+          <div class="field" id="pr-sides-f"><span class="lbl" id="pr-sides-l">Mặt in</span>
+            <div class="seg pr-sides" role="radiogroup" aria-labelledby="pr-sides-l" id="pr-sides">
+              <button type="button" role="radio" data-v="1" aria-checked="true">1 mặt</button>
+              <button type="button" role="radio" data-v="2" aria-checked="false">2 mặt</button>
+            </div>
+            <p class="hint hidden" id="pr-sides-h">Máy in này chỉ in được 1 mặt.</p></div>
+          <div class="field hidden" id="pr-prog"><span class="lbl">Đang gửi</span><div class="bar" id="pr-bar"><i></i></div><p class="hint num" id="pr-st" aria-live="polite"></p></div>
+          <div class="actions">
+            <button id="pr-go" class="btn primary lg" type="button"><svg class="i"><use href="#i-printer"/></svg>In</button>
+            <button id="pr-other" class="btn lg" type="button">Chọn file khác</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-prh">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-clock"/></svg></div>
+        <div class="t"><h2 id="h-prh">Đã in gần đây</h2><p class="muted small">10 lần in mới nhất từ lúc panel khởi động</p></div></div>
+      <div id="pr-hist"></div>
+      <div class="card-b hidden" id="pr-hist-blank"><p class="muted">Chưa in file nào.</p></div>
     </section>
   </section>
 
@@ -1331,7 +1438,7 @@ async function startApp() {
 }
 
 // ---------- pages (#home, #cam…): each loads its slow data (snapshots, diagnostics) only when opened
-const PAGES = ['home', 'cam', 'widgets', 'auto', 'notify', 'conn', 'perf', 'sys'];
+const PAGES = ['home', 'cam', 'widgets', 'auto', 'notify', 'print', 'conn', 'perf', 'sys'];
 let page = null, screenAt = 0;
 function route() {
   const p = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
@@ -1346,6 +1453,7 @@ function route() {
   if (p === 'perf') { drawChart(); loadDiag(); }
   if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && !$('rdlg').open && loadRules(true), 5000); }
   if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
+  if (p === 'print') loadPrinter();
   if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden) { loadZgwSys(); loadHk(); } }, 5000); }
   if (p === 'sys' && !gd) loadGrid();
   if (p === 'sys') { loadPreview(); loadDiag();diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
@@ -2539,6 +2647,203 @@ $('nt-find').onclick = () => ntBusy($('nt-find'), 'Đang tìm…', async () => {
   }));
   show('nt-found'); ntFoundMark();
 });
+
+// ---------- LAN printing (#print): printer asked only when the page opens, after saving and after each print
+let pr = null, prFile = null, prPages = 0, prSending = false;
+const PR_STATE = { 3: ['Sẵn sàng', 'ok'], 4: ['Đang in', 'info'], 5: ['Đang dừng', 'warn'] };
+function prSetMode(setup) {
+  show('pr-cur-b', !setup && !!(pr && pr.printer)); show('pr-set', setup);
+  show('pr-blank', setup && !(pr && pr.printer)); show('pr-cancel', setup && !!(pr && pr.printer));
+  if (setup) { $('pr-addr-in').value = pr && pr.printer ? pr.printer.addr : ''; show('pr-found', false); }
+}
+function prRender() {
+  show('pr-load', false);
+  const p = pr.printer, i = pr.info;
+  if (!p) { show('pr-badge', false); show('pr-err', false); show('nav-pr-dot', false); show('pr-job', false); prSetMode(true); }
+  else {
+    // "Đổi máy in" form open: keep it open on a refresh
+    if ($('pr-set').classList.contains('hidden') || $('pr-cancel').classList.contains('hidden')) prSetMode(false);
+    $('pr-name').textContent = p.name || (i && i.name) || p.host;
+    $('pr-addr').textContent = p.addr;
+    const probs = (i && i.problems) || [];
+    $('pr-probs').replaceChildren(...probs.map((t) => badge(t, 'warn')));
+    const [st, lv] = pr.error ? ['Không kết nối được', 'bad'] : p.raw ? ['Cổng 9100', 'info'] : (PR_STATE[i && i.state] || ['Không rõ trạng thái', '']);
+    const b = $('pr-badge'); b.className = 'badge ' + lv; b.textContent = st; show('pr-badge');
+    $('pr-err-t').textContent = pr.error || ''; show('pr-err', !!pr.error); show('nav-pr-dot', !!pr.error);
+    show('pr-job');
+  }
+  prSides();
+  const h = pr.history || [];
+  show('pr-hist-blank', !h.length);
+  $('pr-hist').replaceChildren(...h.map((d) => {
+    const r = el('div', 'nt-ev'), t = el('div', 't');
+    const when = d.at ? new Date(d.at * 1000).toLocaleString('vi-VN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+    t.append(el('p', '', d.name || 'Không tên'),
+      el('p', 'muted small num', [when, d.pages ? `${d.pages} trang` : '', d.sides === 2 ? '2 mặt' : '1 mặt', kb(d.size)].filter(Boolean).join(' · ')));
+    if (!d.ok) t.append(el('p', 'small err-t', d.msg));
+    r.append(t, badge(d.ok ? 'Đã gửi' : 'Lỗi', d.ok ? 'ok' : 'bad'));
+    if (d.ok) r.lastChild.title = d.msg;
+    return r;
+  }));
+}
+async function loadPrinter() {
+  show('pr-load', !pr); show('pr-err', false);
+  try { const r = await api('/api/printer'); if (!r.ok) throw new Error(await r.text()); pr = await r.json(); }
+  catch (e) {
+    if (e.message === 'login') return;
+    show('pr-load', false);
+    if (!pr) { $('pr-err-t').textContent = 'Không tải được thông tin từ panel.'; show('pr-err'); }
+    else toast('Không tải được thông tin máy in.', true);
+    return;
+  }
+  prRender();
+}
+async function prBusy(btn, label, fn) {
+  const old = [...btn.childNodes]; btn.disabled = true; btn.textContent = label;
+  try { await fn(); } catch (e) { if (e.message !== 'login') toast(e.message || 'Không kết nối được panel, thử lại.', true); }
+  btn.replaceChildren(...old); btn.disabled = false;
+}
+$('pr-retry').onclick = () => prBusy($('pr-retry'), 'Đang hỏi…', loadPrinter);
+$('pr-check').onclick = () => prBusy($('pr-check'), 'Đang hỏi…', loadPrinter);
+$('pr-change').onclick = () => { prSetMode(true); $('pr-addr-in').focus(); };
+$('pr-cancel').onclick = () => prSetMode(false);
+$('pr-find').onclick = () => prBusy($('pr-find'), 'Đang tìm…', async () => {
+  const r = await api('/api/printer/find', { method: 'POST' }), t = await r.text();
+  if (!r.ok) throw new Error(t);
+  const list = JSON.parse(t), box = $('pr-found');
+  box.replaceChildren(el('p', 'small muted', list.length ? 'Máy in tìm thấy trong mạng:' : 'Không thấy máy in nào. Kiểm tra máy in đã bật và cùng mạng, hoặc nhập địa chỉ bên dưới.'),
+    ...list.map((x) => {
+      const row = el('div', 'row1'), tt = el('div', 't'), b = el('button', 'btn', 'Chọn'); b.type = 'button';
+      tt.append(el('p', 'lbl', x.name), el('p', 'muted small num', [x.model !== x.name ? x.model : '', x.addr].filter(Boolean).join(' · ')));
+      b.onclick = () => { $('pr-addr-in').value = x.addr; $('pr-addr-in').dataset.name = x.name; prSave(); };
+      row.append(tt, b); return row;
+    }));
+  show('pr-found');
+});
+function prSave() {
+  const addr = $('pr-addr-in').value.trim();
+  if (!addr) { $('pr-addr-in').setAttribute('aria-invalid', true); $('pr-addr-in').focus(); return toast('Nhập địa chỉ máy in hoặc bấm Tìm máy in.', true); }
+  $('pr-addr-in').removeAttribute('aria-invalid');
+  prBusy($('pr-save'), 'Đang kiểm tra…', async () => {
+    const name = $('pr-addr-in').dataset.name || ''; delete $('pr-addr-in').dataset.name;
+    const r = await postJSON('/api/printer', { addr, name }), t = await r.text();
+    if (!r.ok) { $('pr-addr-in').setAttribute('aria-invalid', true); throw new Error(t); }
+    pr = JSON.parse(t); prSetMode(false); prRender();
+    toast(pr.error ? 'Đã lưu, nhưng chưa kết nối được máy in' : 'Đã lưu máy in', !!pr.error);
+  });
+}
+$('pr-save').onclick = prSave;
+$('pr-addr-in').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); prSave(); } });
+
+// file side: everything below runs in the browser, nothing goes to the panel before "In"
+const prDuplex = () => !!(pr && pr.info && pr.info.duplex);
+const prSidesV = () => (prDuplex() && $('pr-sides').querySelector('[aria-checked=true]').dataset.v === '2' ? 2 : 1);
+function prSides(v) {
+  const dup = prDuplex();
+  if (v === undefined) v = +(localStorage.getItem('pr-sides') || (pr && pr.info && pr.info.duplex_default ? 2 : 1));
+  if (!dup) v = 1;
+  $('pr-sides').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-checked', +b.dataset.v === v); b.disabled = !dup && b.dataset.v === '2'; });
+  show('pr-sides-h', !!(pr && pr.printer) && !dup);
+  $('pr-sheets').textContent = prPages ? `${v === 2 ? Math.ceil(prPages / 2) : prPages} tờ${v === 2 ? ' (in 2 mặt)' : ''}` : '–';
+}
+$('pr-sides').querySelectorAll('button').forEach((b) => (b.onclick = () => { localStorage.setItem('pr-sides', b.dataset.v); prSides(+b.dataset.v); }));
+const prType = (f) => f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : /\.jpe?g$/i.test(f.name) ? 'image/jpeg' : /\.png$/i.test(f.name) ? 'image/png' : '');
+// page count of a PDF: /Count of the page tree, also inside compressed object streams; 0 = unknown
+async function pdfPages(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer()), dec = new TextDecoder('latin1');
+  const count = (txt) => {
+    let best = 0;
+    for (const m of txt.matchAll(/\/Type\s*\/Pages\b/g)) {
+      const w = txt.slice(Math.max(0, m.index - 400), m.index + 400), c = [...w.matchAll(/\/Count\s+(\d+)/g)].map((x) => +x[1]);
+      if (c.length) best = Math.max(best, ...c);
+    }
+    return best;
+  };
+  const txt = dec.decode(bytes);
+  let n = count(txt);
+  if (n || typeof DecompressionStream === 'undefined') return n;
+  let streams = 0;
+  for (const m of txt.matchAll(/\/Type\s*\/ObjStm\b/g)) {
+    if (++streams > 200) break;
+    const s0 = txt.indexOf('stream', m.index); if (s0 < 0) continue;
+    let a = s0 + 6; if (txt[a] === '\r') a++; if (txt[a] === '\n') a++;
+    const len = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(txt.slice(Math.max(0, m.index - 300), s0));
+    let b = len ? a + +len[1] : txt.indexOf('endstream', a);
+    if (b < a) continue;
+    try {
+      const out = await new Response(new Blob([bytes.subarray(a, b)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+      n = Math.max(n, count(dec.decode(out)));
+    } catch (e) { /* encrypted or not deflate: skip */ }
+  }
+  return n;
+}
+// image the printer doesn't take (PNG on a JPEG-only printer, WebP, HEIC…) -> JPEG made in the browser
+async function prToJpeg(file) {
+  const bmp = await createImageBitmap(file), c = document.createElement('canvas');
+  c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('convert');
+  return blob;
+}
+function prFileErr(t) { $('pr-ferr-t').textContent = t || ''; show('pr-ferr', !!t); $('pr-go').disabled = !!t || prSending; }
+async function prPick(f) {
+  if (!f) return;
+  let type = prType(f);
+  prFile = { file: f, blob: f, type, name: f.name };
+  prPages = 0; show('pr-pick', false); show('pr-sel'); show('pr-prog', false); prFileErr('');
+  $('pr-fname').textContent = f.name;
+  $('pr-fmeta').textContent = `${type === 'application/pdf' ? 'PDF' : type.startsWith('image/') ? 'Ảnh ' + type.slice(6).toUpperCase() : 'Không rõ loại'} · ${kb(f.size)}`;
+  const th = $('pr-thumb');
+  const ico = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'i'); s.innerHTML = '<use href="#i-file"/>'; return s; };
+  th.replaceChildren(ico());
+  $('pr-pages').textContent = 'Đang đếm…'; prSides();
+  if (type !== 'application/pdf' && !type.startsWith('image/')) { $('pr-pages').textContent = '–'; return prFileErr('Chỉ in được PDF và ảnh. File Word, Excel… hãy lưu thành PDF rồi in.'); }
+  if (f.size > 50 * 1048576) { $('pr-pages').textContent = '–'; return prFileErr('File lớn quá, tối đa 50 MB.'); }
+  const fmts = (pr && pr.info && pr.info.formats) || [];
+  const takes = (m) => !fmts.length || fmts.includes(m) || fmts.includes('application/octet-stream');
+  if (type.startsWith('image/')) {
+    const img = el('img'); img.alt = ''; img.src = URL.createObjectURL(f); img.onerror = () => th.replaceChildren(ico());
+    th.replaceChildren(img);
+    prPages = 1; $('pr-pages').textContent = '1 trang'; prSides();
+    if (pr && pr.printer && pr.printer.raw) return prFileErr('Qua cổng 9100 chỉ gửi được PDF.');
+    if (!(['image/jpeg', 'image/png'].includes(type) && takes(type))) {
+      if (!takes('image/jpeg')) return prFileErr('Máy in không nhận ảnh, hãy lưu ảnh thành PDF rồi in.');
+      try { prFile.blob = await prToJpeg(f); prFile.type = 'image/jpeg'; prFile.name = f.name.replace(/\.[^.]*$/, '') + '.jpg'; $('pr-fmeta').textContent += ' · đổi sang JPG để in'; }
+      catch (e) { return prFileErr('Trình duyệt không đọc được ảnh này, hãy chụp lại dạng JPG hoặc lưu thành PDF.'); }
+    }
+    return;
+  }
+  if (!takes('application/pdf')) return prFileErr('Máy in không nhận PDF trực tiếp.');
+  const cur = prFile;
+  let n = 0; try { n = await pdfPages(f); } catch (e) { n = 0; }
+  if (prFile !== cur) return; // another file was picked meanwhile
+  prPages = n; $('pr-pages').textContent = n ? `${n} trang` : 'Không rõ số trang'; prSides();
+}
+$('pr-pick-b').onclick = () => $('pr-in').click();
+$('pr-other').onclick = () => $('pr-in').click();
+$('pr-in').onchange = () => { prPick($('pr-in').files[0]); $('pr-in').value = ''; };
+$('pr-go').onclick = () => {
+  if (!prFile || prSending) return;
+  const sides = prSidesV(), q = new URLSearchParams({ name: prFile.name.slice(0, 40), type: prFile.type, sides, pages: prPages });
+  prSending = true; $('pr-go').disabled = true; $('pr-other').disabled = true;
+  show('pr-prog'); setBar('pr-bar', 0); $('pr-st').textContent = 'Đang hỏi máy in…';
+  const done = (ok, msg) => {
+    prSending = false; $('pr-other').disabled = false; $('pr-go').disabled = false;
+    setBar('pr-bar', 100, ok ? 'ok' : 'bad'); $('pr-st').textContent = msg; toast(msg, !ok);
+    if (ok) { prFile = null; show('pr-sel', false); show('pr-pick'); }
+    loadPrinter();
+  };
+  const x = new XMLHttpRequest();
+  x.open('POST', '/api/print?' + q.toString().replace(/\+/g, '%20'));
+  x.upload.onprogress = (e) => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100); setBar('pr-bar', p); $('pr-st').textContent = `Đang gửi ${p}%`; } };
+  x.onload = () => {
+    if (x.status === 401) { prSending = false; return loginView(); }
+    done(x.status === 200, x.responseText || (x.status === 200 ? 'Máy in đã nhận' : `Lỗi ${x.status}`));
+  };
+  x.onerror = () => done(false, 'Mất kết nối với panel khi đang gửi, thử lại.');
+  x.send(prFile.blob);
+};
 
 // ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
 let cams = [], camRun = 0;
