@@ -373,8 +373,9 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
     }
 }
 
-// Printing (printer.rs): POST /api/print/start?name=&type=&sides=&pages=&size= opens the print, then
-// POST /api/print/data?off=N with pieces of at most printer::CHUNK bytes, each read whole before it goes on.
+// Printing (printer.rs): POST /api/print/start?name=&type=&sides=&pages=&size= starts the print task, then
+// POST /api/print/data?off=N with pieces of at most printer::CHUNK bytes, each read whole and handed to the
+// print task; nothing here waits for the printer.
 fn print_start(req: Req<'_, '_>) -> HResult {
     let uri = req.uri().to_string();
     let job = printer::Job {
@@ -398,6 +399,10 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
         printer::cancel();
         return send(req, 400, "text/plain; charset=utf-8", "Phần gửi không hợp lệ".as_bytes());
     };
+    // not taken now (the page asks /api/print/state first): answer before reading the piece
+    if let Err((st, e)) = printer::next_off() {
+        return send(req, st, "text/plain; charset=utf-8", e.as_bytes());
+    }
     // the whole piece first (heap, PSRAM), so nothing waits in the Wi-Fi receive buffers meanwhile
     let mut piece = vec![0u8; len];
     let mut got = 0;
@@ -418,9 +423,8 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
         printer::cancel();
         return send(req, 400, "text/plain; charset=utf-8", "Trình duyệt ngắt kết nối giữa chừng, máy in bỏ lệnh in này".as_bytes());
     }
-    match printer::data(off, &piece) {
-        Ok(None) => send(req, 200, "text/plain; charset=utf-8", b"more"),
-        Ok(Some(m)) => send(req, 200, "text/plain; charset=utf-8", m.as_bytes()),
+    match printer::data(off, piece) {
+        Ok(()) => send(req, 200, "application/json", printer::state_json().to_string().as_bytes()),
         Err((st, e)) => send(req, st, "text/plain; charset=utf-8", e.as_bytes()),
     }
 }
@@ -428,7 +432,7 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 52,
+        max_uri_handlers: 56, // 53 used (v0.7.45: + print start / data / state / cancel); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -916,10 +920,11 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         }
     })?;
 
-    // Print a file in pieces: start?name=<%-encoded>&type=<mime>&sides=1|2&pages=N&size=<bytes> (checked with
-    // the printer, opens the job; 200 {"chunk": max piece}), then data?off=<byte> with each piece in order:
-    // 200 "more", or the printer's "Máy in đã nhận (job N)" after the last one; 4xx/5xx + reason ends it.
-    // cancel drops a print the page gave up on (one not continued for 60 s is dropped anyway).
+    // Print a file in pieces: start?name=<%-encoded>&type=<mime>&sides=1|2&pages=N&size=<bytes> (quick checks,
+    // starts the print task; 200 {"chunk": max piece}); GET state = {active, open, ready, accepted, sent, done,
+    // error}; data?off=<byte> with the next piece once state says ready (503 = not yet); the printer's answer
+    // ("Máy in đã nhận (job N)") comes as state.done, a failure as state.error. cancel drops the print (one
+    // not continued for 60 s is dropped anyway).
     s.fn_handler("/api/print/start", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         print_start(req)
@@ -927,6 +932,10 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     s.fn_handler("/api/print/data", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         print_data(req)
+    })?;
+    s.fn_handler("/api/print/state", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", printer::state_json().to_string().as_bytes())
     })?;
     s.fn_handler("/api/print/cancel", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };

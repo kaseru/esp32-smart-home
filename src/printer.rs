@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use embedded_svc::http::Headers;
 use esp_idf_svc::http::client::{Configuration, EspHttpConnection};
 use esp_idf_svc::http::Method;
 use serde::{Deserialize, Serialize};
@@ -589,9 +588,8 @@ fn history_json() -> Value {
     )
 }
 
-/// Checks done before the file is received, so a refused print doesn't upload 50 MB for nothing.
-/// Ok = printer settings + what it said about itself (None on port 9100); Err = (HTTP status, message).
-pub fn prepare(j: &Job) -> Result<(Busy, Settings, Option<Info>), (u16, String)> {
+/// Checks that need no network, done before anything is received. Ok = BUSY taken + the printer settings.
+fn check(j: &Job) -> Result<(Busy, Settings), (u16, String)> {
     let Some(s) = get() else {
         return Err((409, "Chưa cài máy in".into()));
     };
@@ -607,40 +605,36 @@ pub fn prepare(j: &Job) -> Result<(Busy, Settings, Option<Info>), (u16, String)>
     if !(1..=2).contains(&j.sides) {
         return Err((400, "Mặt in không hợp lệ".into()));
     }
+    if s.raw() && j.mime != "application/pdf" {
+        return Err((415, "Qua cổng 9100 chỉ gửi được PDF".into()));
+    }
+    if s.raw() && j.sides == 2 {
+        return Err((400, "Qua cổng 9100 không chọn được in 2 mặt".into()));
+    }
     if BUSY.swap(true, Ordering::Acquire) {
         return Err((409, "Đang in file khác, chờ xong rồi in tiếp".into()));
     }
-    let busy = Busy(());
-    if s.raw() {
-        if j.mime != "application/pdf" {
-            return Err((415, "Qua cổng 9100 chỉ gửi được PDF".into()));
-        }
-        if j.sides == 2 {
-            return Err((400, "Qua cổng 9100 không chọn được in 2 mặt".into()));
-        }
-        return Ok((busy, s, None));
-    }
-    let info = query(&s).map_err(|e| (502, e))?;
-    if !info.takes(&j.mime) {
-        return Err((415, format!("Máy in không nhận {}", if j.mime == "application/pdf" { "PDF" } else { "loại ảnh này" })));
-    }
-    if j.sides == 2 && !info.duplex {
-        return Err((400, "Máy in này không in được 2 mặt".into()));
-    }
-    Ok((busy, s, Some(info)))
+    Ok((Busy(()), s))
 }
 
-// ---------------------------------------------------------------- print session (upload in pieces)
+// ---------------------------------------------------------------- print task (upload in pieces)
 //
-// The page sends the file in pieces of at most CHUNK bytes, the next one only after the panel has passed the
-// previous one on to the printer. Each piece is read whole into a heap buffer before anything is written to
-// the printer, so no upload waits unread in the Wi-Fi receive buffers. (Relaying one HTTP upload 4 KB at a
-// time did: when the printer read slower than the browser sent, the unread upload took every receive buffer,
-// the printer's ACKs found none, the camera and everything else lost the network until the print failed.)
-// Any file size, one print job, one CHUNK of memory.
+// The page sends the file in pieces of at most CHUNK bytes. The web server reads each piece whole into PSRAM
+// and hands it to the print task, which writes it to the printer at the printer's pace; the web server
+// answers at once and stays free for the rest of the page (it used to wait for the printer, up to 16 s
+// measured). The page asks GET /api/print/state for when the next piece may come: at most PIECES are held
+// (one being written, the rest waiting), so no upload ever waits unread in the Wi-Fi receive buffers (that
+// took the camera and everything else off the network). Any file size, one print job, one connection.
+// Pieces stay small: a 256 KB piece let the browser push a whole 64 KB TCP window at once, the 64 Wi-Fi
+// receive buffers ran out, frames were dropped for every connection and TCP backed off for up to 30 s
+// (web stuck, camera down to 1 fps). 32 KB pieces: no piece over 1 s, the job was faster too.
+// The print task asks the printer, connects, writes, reads the answer, then ends; its 8 KB stack is in PSRAM
+// (network only, no flash writes) and exists only during a print.
 
 /// Largest piece of a print upload.
-pub const CHUNK: usize = 256 * 1024;
+pub const CHUNK: usize = 32 * 1024;
+/// Pieces held at once (written + waiting), PSRAM.
+const PIECES: usize = 4;
 /// A print the page stopped sending is dropped after this (the printer drops the half job).
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -649,20 +643,24 @@ enum Conn {
     Raw(std::net::TcpStream),
 }
 
-struct Session {
-    job: Job,
-    settings: Settings,
-    conn: Conn,
+/// What the web server and the print task share; locked only briefly, never across network I/O.
+struct Ctl {
+    name: String,
+    size: usize,
+    /// Bytes handed to the print task / written to the printer.
+    accepted: usize,
     sent: usize,
-    last: std::time::Instant,
-    _busy: Busy,
+    /// Connected to the printer, pieces may come.
+    open: bool,
+    /// Pieces handed over and not written yet.
+    pending: usize,
+    cancel: bool,
+    /// Set when the print task ended.
+    result: Option<Result<String, String>>,
+    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
 }
 
-/// Only used from the web server task; the HTTP client handle is a raw pointer.
-struct Slot(Option<Session>);
-unsafe impl Send for Slot {}
-
-static SESSION: Mutex<Slot> = Mutex::new(Slot(None));
+static CTL: Mutex<Option<Ctl>> = Mutex::new(None);
 
 fn record(j: &Job, res: &Result<String, String>) {
     log::info!(
@@ -694,94 +692,170 @@ fn record(j: &Job, res: &Result<String, String>) {
     });
 }
 
-/// Drop a print the page stopped sending (BUSY is released with it).
-fn drop_stale(slot: &mut Slot) {
-    if slot.0.as_ref().is_some_and(|x| x.last.elapsed() > IDLE) {
-        let x = slot.0.take().unwrap();
-        record(&x.job, &Err("Trình duyệt ngừng gửi giữa chừng, máy in bỏ lệnh in này".into()));
-    }
+fn ctl<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
+    CTL.lock().unwrap().as_mut().map(f)
 }
 
-/// Start a print: checks, asks the printer, opens the connection and sends the IPP request head.
+/// Start a print: quick checks here (the answer comes at once), the rest in the print task.
 pub fn start(j: Job) -> Result<(), (u16, String)> {
-    let mut slot = SESSION.lock().unwrap();
-    drop_stale(&mut slot);
-    let (busy, s, info) = prepare(&j)?;
-    let conn = if s.raw() {
+    let (busy, s) = check(&j)?;
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(PIECES);
+    *CTL.lock().unwrap() = Some(Ctl {
+        name: j.name.clone(),
+        size: j.size,
+        accepted: 0,
+        sent: 0,
+        open: false,
+        pending: 0,
+        cancel: false,
+        result: None,
+        tx: Some(tx),
+    });
+    crate::spawn_psram(c"print", 8192, 4, None, move || {
+        let res = run(&j, &s, rx);
+        record(&j, &res);
+        ctl(|c| {
+            c.result = Some(res);
+            c.open = false;
+            c.tx = None;
+        });
+        drop(busy);
+    });
+    Ok(())
+}
+
+/// The print task: ask the printer, connect, write the pieces as they come, read the answer.
+fn run(j: &Job, s: &Settings, rx: std::sync::mpsc::Receiver<Vec<u8>>) -> Result<String, String> {
+    let mut conn = if s.raw() {
         let fail = |e: std::io::Error| format!("Không kết nối được máy in {}:{} ({e}). Máy in đã bật và cùng mạng chưa?", s.host, s.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(s.host.as_str(), s.port))
-            .map_err(|e| (502, fail(e)))?
+            .map_err(fail)?
             .next()
-            .ok_or_else(|| (502, format!("Không tìm thấy máy in {}", s.host)))?;
-        let sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| (502, fail(e)))?;
-        sock.set_write_timeout(Some(TIMEOUT)).map_err(|e| (502, fail(e)))?;
+            .ok_or_else(|| format!("Không tìm thấy máy in {}", s.host))?;
+        let sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(fail)?;
+        sock.set_write_timeout(Some(TIMEOUT)).map_err(fail)?;
         Conn::Raw(sock)
     } else {
-        let duplex = info.as_ref().is_some_and(|i| i.duplex);
+        let info = query(s)?;
+        if !info.takes(&j.mime) {
+            return Err(format!("Máy in không nhận {}", if j.mime == "application/pdf" { "PDF" } else { "loại ảnh này" }));
+        }
+        if j.sides == 2 && !info.duplex {
+            return Err("Máy in này không in được 2 mặt".into());
+        }
         let mut req = Ipp::new(OP_PRINT_JOB, &s.ipp_uri());
         req.attr(V_NAME, "job-name", clip(&j.name, 200));
         req.attr(V_MIME, "document-format", &j.mime);
-        if duplex {
+        if info.duplex {
             // only told to printers that know the attribute; the others print 1-sided anyway
             req.group(TAG_JOB);
             req.attr(V_KEYWORD, "sides", if j.sides == 2 { "two-sided-long-edge" } else { "one-sided" });
         }
         let head = req.end();
-        let mut c = new_conn().map_err(|e| (502, e))?;
+        let mut c = new_conn()?;
         let len = (head.len() + j.size).to_string();
         c.initiate_request(Method::Post, &s.http_url(), &[("Content-Type", "application/ipp"), ("Content-Length", &len)])
-            .map_err(|e| (502, neterr(&s, "mở", e)))?;
-        write_all(&mut c, &head).map_err(|e| (502, neterr(&s, "gửi", e)))?;
+            .map_err(|e| neterr(s, "mở", e))?;
+        write_all(&mut c, &head).map_err(|e| neterr(s, "gửi", e))?;
         Conn::Ipp(c)
     };
-    slot.0 = Some(Session { job: j, settings: s, conn, sent: 0, last: std::time::Instant::now(), _busy: busy });
-    Ok(())
-}
-
-/// The next piece of the file, at offset `off`. Ok(None) = send the next one, Ok(Some(msg)) = the printer
-/// took the whole file. Any error ends the print.
-pub fn data(off: usize, piece: &[u8]) -> Result<Option<String>, (u16, String)> {
-    let mut slot = SESSION.lock().unwrap();
-    drop_stale(&mut slot);
-    let Some(x) = slot.0.as_mut() else {
-        return Err((409, "Không có lệnh in nào đang gửi (quá lâu không gửi tiếp?), hãy bấm In lại".into()));
-    };
-    if off != x.sent || piece.is_empty() || x.sent + piece.len() > x.job.size {
-        return Err((400, format!("Phần gửi lệch: panel đang chờ byte {}, nhận {} byte từ byte {off}", x.sent, piece.len())));
+    ctl(|c| c.open = true);
+    let mut sent = 0;
+    let mut idle = std::time::Instant::now();
+    while sent < j.size {
+        if ctl(|c| c.cancel).unwrap_or(true) {
+            return Err("Đã huỷ khi đang gửi".into());
+        }
+        let piece = match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(p) => p,
+            Err(_) if idle.elapsed() < IDLE => continue,
+            Err(_) => return Err("Trình duyệt ngừng gửi giữa chừng, máy in bỏ lệnh in này".into()),
+        };
+        let wrote = match &mut conn {
+            Conn::Ipp(c) => write_all(c, &piece).map_err(|e| neterr(s, "gửi file", e)),
+            Conn::Raw(sock) => std::io::Write::write_all(sock, &piece).map_err(|e| format!("Máy in ngắt kết nối khi đang gửi ({e})")),
+        };
+        if let Err(e) = wrote {
+            // the printer may have stopped reading because it refused the job: its answer says why
+            return Err(match &mut conn {
+                Conn::Ipp(c) => ipp_refusal(c, e),
+                Conn::Raw(_) => e,
+            });
+        }
+        sent += piece.len();
+        idle = std::time::Instant::now();
+        drop(piece);
+        ctl(|c| {
+            c.sent = sent;
+            c.pending -= 1;
+        });
     }
-    let s = &x.settings;
-    let wrote = match &mut x.conn {
-        Conn::Ipp(c) => write_all(c, piece).map_err(|e| neterr(s, "gửi file", e)),
-        Conn::Raw(sock) => std::io::Write::write_all(sock, piece).map_err(|e| format!("Máy in ngắt kết nối khi đang gửi ({e})")),
-    };
-    x.sent += piece.len();
-    x.last = std::time::Instant::now();
-    let res = match wrote {
-        // the printer may have stopped reading because it refused the job: its answer says why
-        Err(e) => Err(match &mut x.conn {
-            Conn::Ipp(c) => ipp_refusal(c, e),
-            Conn::Raw(_) => e,
-        }),
-        Ok(()) if x.sent < x.job.size => return Ok(None),
-        Ok(()) => match &mut x.conn {
-            Conn::Ipp(c) => ipp_answer(c, s),
-            Conn::Raw(sock) => {
-                // closing the socket tells the printer the job is complete
-                let _ = sock.shutdown(std::net::Shutdown::Write);
-                Ok("Đã gửi tới máy in (cổng 9100)".into())
-            }
-        },
-    };
-    let x = slot.0.take().unwrap();
-    record(&x.job, &res);
-    res.map(Some).map_err(|e| (502, e))
+    match &mut conn {
+        Conn::Ipp(c) => ipp_answer(c, s),
+        Conn::Raw(sock) => {
+            // closing the socket tells the printer the job is complete
+            let _ = sock.shutdown(std::net::Shutdown::Write);
+            Ok("Đã gửi tới máy in (cổng 9100)".into())
+        }
+    }
 }
 
-/// The page gave up (upload failed): drop the print, the printer drops the half job.
+/// Bytes the next piece must start at, or why no piece may come now: Err((status, reason));
+/// Err((503, _)) = not yet (the page asks /api/print/state first).
+pub fn next_off() -> Result<usize, (u16, String)> {
+    ctl(|c| {
+        if let Some(Err(e)) = &c.result {
+            Err((502, e.clone()))
+        } else if c.result.is_some() || c.accepted >= c.size {
+            Err((409, "Đã nhận đủ file".into()))
+        } else if !c.open || c.pending >= PIECES {
+            Err((503, "Chưa nhận thêm được, chờ chút".into()))
+        } else {
+            Ok(c.accepted)
+        }
+    })
+    .unwrap_or_else(|| Err((409, "Không có lệnh in nào đang gửi, hãy bấm In lại".into())))
+}
+
+/// Hand a piece read by the web server to the print task (checked with next_off just before).
+pub fn data(off: usize, piece: Vec<u8>) -> Result<(), (u16, String)> {
+    let mut g = CTL.lock().unwrap();
+    let Some(c) = g.as_mut() else {
+        return Err((409, "Không có lệnh in nào đang gửi, hãy bấm In lại".into()));
+    };
+    if off != c.accepted || piece.is_empty() || c.accepted + piece.len() > c.size {
+        return Err((400, format!("Phần gửi lệch: panel đang chờ byte {}, nhận {} byte từ byte {off}", c.accepted, piece.len())));
+    }
+    let n = piece.len();
+    match c.tx.as_ref().map(|tx| tx.try_send(piece)) {
+        Some(Ok(())) => {
+            c.accepted += n;
+            c.pending += 1;
+            Ok(())
+        }
+        _ => Err((503, "Chưa nhận thêm được, chờ chút".into())),
+    }
+}
+
+/// For GET /api/print/state: progress of the current (or last) print.
+pub fn state_json() -> Value {
+    let g = CTL.lock().unwrap();
+    let Some(c) = g.as_ref() else {
+        return json!({ "active": false });
+    };
+    let ready = c.open && c.result.is_none() && c.pending < PIECES && c.accepted < c.size;
+    let (done, error) = match &c.result {
+        Some(Ok(m)) => (Value::from(m.as_str()), Value::Null),
+        Some(Err(e)) => (Value::Null, Value::from(e.as_str())),
+        None => (Value::Null, Value::Null),
+    };
+    json!({ "active": c.result.is_none(), "name": c.name, "size": c.size, "open": c.open, "ready": ready,
+            "accepted": c.accepted, "sent": c.sent, "done": done, "error": error })
+}
+
+/// The page gave up: the print task drops the print (the printer drops the half job).
 pub fn cancel() {
-    if let Some(x) = SESSION.lock().unwrap().0.take() {
-        record(&x.job, &Err("Đã huỷ khi đang gửi".into()));
-    }
+    ctl(|c| c.cancel = true);
 }
 
 /// Writing stopped with `e`: the printer's answer, if it sent one, says why.
@@ -906,7 +980,6 @@ pub fn find() -> Result<Value, String> {
 
 /// GET /api/printer: settings + the printer asked now (null when none is set).
 pub fn status_json() -> Value {
-    drop_stale(&mut SESSION.lock().unwrap());
     let Some(s) = get() else {
         return json!({ "printer": null, "info": null, "error": null, "busy": false, "history": history_json() });
     };

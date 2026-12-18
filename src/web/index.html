@@ -3019,7 +3019,7 @@ $('pr-in').onchange = () => { prPick($('pr-in').files[0]); $('pr-in').value = ''
   });
 }
 // One bar for the whole print (drawing pages = first 15 %, sending = the rest). It is moved every frame towards
-// where the current step should be by now (measured speed), so it glides instead of jumping a 256 KB piece at a
+// where the current step should be by now (measured speed), so it glides instead of jumping a piece at a
 // time, and it never goes back.
 function prProgress(drawing) {
   const bar = $('pr-bar'), fill = bar.firstElementChild;
@@ -3029,7 +3029,6 @@ function prProgress(drawing) {
     const goal = v.base + v.span * (v.dur ? Math.min(1, (now - v.t) / v.dur) : 0);
     v.shown = Math.max(v.shown, v.shown + (goal - v.shown) * Math.min(1, (now - v.last) / 150));
     v.last = now;
-    if (v.lastPiece && v.shown >= v.base + v.span - 0.004) v.text('Đang chờ máy in xác nhận', $('pr-st').textContent, '');
     const pct = Math.floor(v.shown * 100);
     fill.style.width = (v.shown * 100).toFixed(2) + '%';
     if (bar.getAttribute('aria-valuenow') !== String(pct)) { bar.setAttribute('aria-valuenow', pct); $('pr-pct').textContent = pct + '%'; }
@@ -3064,7 +3063,6 @@ $('pr-go').onclick = async () => {
   const pv = prProgress(job.mode === 'pwg');
   const done = (ok, msg) => {
     prSending = false; $('pr-other').disabled = false; $('pr-go').disabled = false;
-    pv.lastPiece = false;
     const id = ok && /job (\d+)/.exec(msg);
     pv.end(ok); pv.text(ok ? 'Máy in đã nhận lệnh in' : 'Không in được', ok ? (id ? `Mã lệnh in ${id[1]} · ` : '') + `${prPages || 1} trang` : msg, '');
     toast(msg, !ok);
@@ -3084,33 +3082,50 @@ $('pr-go').onclick = async () => {
       type = 'image/pwg-raster';
     } catch (e) { return done(false, 'Không dựng được trang để in: ' + ((e && e.message) || e)); }
   }
-  // in pieces, the next one only once the panel has passed the last one on to the printer (printer.rs CHUNK):
-  // the panel never holds more than one piece, whatever the file size
+  // In pieces (printer.rs CHUNK) to the panel's print task: a piece goes only when /api/print/state says the
+  // task can take it (printer.rs PIECES held at most), progress follows the bytes the printer actually took (state.sent).
   const R = pv.R, total = body.size, frac = (b) => R + ((1 - R) * b) / total;
   pv.go(R, R, 1); pv.text('Đang hỏi máy in', '', '');
-  const post = async (url, b) => {
-    try { const r = await fetch(url, { method: 'POST', body: b }); return { status: r.status, text: await r.text() }; }
+  const call = async (url, opt) => {
+    try { const r = await fetch(url, opt); return { status: r.status, text: await r.text() }; }
     catch (e) { return { status: 0, text: 'Mất kết nối với panel khi đang gửi, thử lại.' }; }
   };
+  const fail = (r) => { if (r.status === 401) { prSending = false; loginView(); return; } if (r.status === 0) call('/api/print/cancel', { method: 'POST' }); done(false, r.text || `Lỗi ${r.status}`); };
   const q = new URLSearchParams({ name: job.name.slice(0, 40), type, sides, pages: prPages, size: total });
-  let r = await post('/api/print/start?' + q.toString().replace(/\+/g, '%20'));
-  if (r.status === 401) { prSending = false; return loginView(); }
-  if (r.status !== 200) return done(false, r.text || `Lỗi ${r.status}`);
-  let chunk = 262144; try { chunk = JSON.parse(r.text).chunk || chunk; } catch (e) {}
-  // speed of the last print as the first guess (the printer sets the pace, ~150 KB/s for an HP M211dw)
-  let rate = +localStorage.getItem('pr-rate') || 150000, measured = false;
-  for (let off = 0; off < total; off += chunk) {
-    const len = Math.min(chunk, total - off), last = off + len >= total, t = performance.now();
-    pv.go(frac(off), frac(off + len), (len / rate) * 1000 * 1.15);
-    pv.lastPiece = last;
-    pv.text('Đang gửi sang máy in', prSize(off, total), measured || off ? prEta((total - off) / rate) : '');
-    r = await post('/api/print/data?off=' + off, body.slice(off, off + len));
-    if (r.status === 401) { prSending = false; return loginView(); }
-    if (r.status !== 200) { if (r.status === 0) post('/api/print/cancel'); return done(false, r.text || `Lỗi ${r.status}`); }
-    if (len >= 65536) { const now = len / ((performance.now() - t) / 1000); rate = measured ? rate * 0.6 + now * 0.4 : now; measured = true; }
+  let r = await call('/api/print/start?' + q.toString().replace(/\+/g, '%20'), { method: 'POST' });
+  if (r.status !== 200) return fail(r);
+  let chunk = 32768; try { chunk = JSON.parse(r.text).chunk || chunk; } catch (e) {}
+  // speed the printer takes the file at, from the last print at first (~150 KB/s for an HP M211dw)
+  let rate = +localStorage.getItem('pr-rate') || 150000, measured = false, sent = 0, accepted = 0, t0 = performance.now(), tLast = t0;
+  const upd = (st) => {
+    const now = performance.now();
+    if (st.sent > sent) { const r1 = (st.sent - sent) / ((now - tLast) / 1000); rate = measured ? rate * 0.7 + r1 * 0.3 : r1; measured = true; sent = st.sent; tLast = now; }
+    accepted = st.accepted;
+    // glide from what the printer has to where it should be in ~0.4 s, never past what the panel holds
+    pv.go(frac(sent), frac(Math.min(accepted, sent + rate * 0.4)), 400);
+    if (!st.open) pv.text('Đang hỏi máy in', '', '');
+    else if (sent >= total) pv.text('Đang chờ máy in xác nhận', prSize(total, total), '');
+    else pv.text('Đang gửi sang máy in', prSize(sent, total), sent ? prEta((total - sent) / rate) : '');
+  };
+  let off = 0, st = null;
+  for (;;) {
+    if (!st) {
+      r = await call('/api/print/state');
+      if (r.status !== 200) return fail(r);
+      try { st = JSON.parse(r.text); } catch (e) { return done(false, 'Panel trả lời lạ, thử lại.'); }
+    }
+    if (st.error) return done(false, st.error);
+    if (st.done) { if (measured) localStorage.setItem('pr-rate', Math.round(rate)); return done(true, st.done); }
+    upd(st);
+    if (st.ready && off < total) {
+      r = await call('/api/print/data?off=' + off, { method: 'POST', body: body.slice(off, off + chunk) });
+      // the answer is the new state: still ready -> the next piece goes at once, without asking again
+      if (r.status === 200) { off += Math.min(chunk, total - off); try { st = JSON.parse(r.text); } catch (e) { st = null; } continue; }
+      if (r.status !== 503) return fail(r);
+    }
+    st = null;
+    await new Promise((res) => setTimeout(res, 100));
   }
-  if (measured) localStorage.setItem('pr-rate', Math.round(rate));
-  done(true, r.text || 'Máy in đã nhận');
 };
 
 // ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
