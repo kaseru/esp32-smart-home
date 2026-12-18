@@ -159,6 +159,9 @@ PDF nén object stream (7), PDF hỏng ("Không rõ số trang"), .docx bị ch�
 
 ### 5. 👤 Người làm: build, nạp firmware, thử với máy in thật
 
+**Lưu ý trước khi làm**: bản v0.7.45 chưa từng được build (máy agent không có toolchain ESP). Build lỗi thì dán log cho
+agent sửa. Chỗ dễ lệch nhất: tên trường của `mdns_result_t` / `esp_ip_addr_t` trong `printer::find` (bindgen).
+
 **Việc làm**
 - Build + nạp (hoặc OTA) bản mới, vào trang "In", tìm và chọn máy in.
 - In thử: PDF 1 trang, PDF 20+ trang (~10 MB) chọn 2 mặt, ảnh JPG chụp điện thoại, ảnh PNG, file .docx (phải báo
