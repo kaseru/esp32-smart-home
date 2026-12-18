@@ -314,6 +314,9 @@ dialog.rule .df{margin-top:0}
 /* nothing drawn yet: a short placeholder instead of a 1024x600 black box */
 .gd-pv.idle{aspect-ratio:auto;min-height:96px;padding:16px;background:var(--muted);color:var(--muted-fg);border-style:dashed;text-align:center}
 #gd-wx.eff{color:var(--warning)}
+#g-wl .chk span{min-width:0;overflow-wrap:anywhere}
+/* the error sits in the footer: seen even when the long widget list is scrolled */
+#g-err{margin-right:auto;align-self:center;min-width:0;color:var(--destructive);font-size:12px;line-height:16px}
 @media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-ed{min-width:720px}}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
   border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
@@ -1243,12 +1246,12 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <form id="gform" novalidate>
     <div class="dh"><h2 id="gdlg-t">Đặt thẻ</h2></div>
     <div class="dlg-b">
-      <div class="field"><label for="g-kind">Loại thẻ</label><select id="g-kind"></select><p class="hint" id="g-kh"></p><p class="err hidden" id="g-err" role="alert"></p></div>
+      <div class="field"><label for="g-kind">Loại thẻ</label><select id="g-kind"></select><p class="hint" id="g-kh"></p></div>
       <div class="field hidden" id="g-wbox"><span class="lbl" id="g-wl-l">Chọn widget</span><div class="stack" id="g-wl" role="group" aria-labelledby="g-wl-l" style="gap:4px"></div></div>
       <div class="field hidden" id="g-chbox"><label for="g-ch">Kênh camera</label><input id="g-ch" type="number" min="1" max="64" inputmode="numeric">
         <p class="hint">Ô hiện kênh này; chạm vào ô thì màn chính chuyển sang kênh đó.</p></div>
     </div>
-    <div class="df"><button class="btn" type="button" id="gdlg-no">Huỷ</button><button class="btn primary" type="submit">Đặt thẻ</button></div>
+    <div class="df"><p class="err hidden" id="g-err" role="alert"></p><button class="btn" type="button" id="gdlg-no">Huỷ</button><button class="btn primary" type="submit">Đặt thẻ</button></div>
   </form>
 </dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
