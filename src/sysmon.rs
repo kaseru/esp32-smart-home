@@ -67,8 +67,10 @@ fn is_internal(p: usize) -> bool {
     (0x3FC8_8000..0x3FD0_0000).contains(&p)
 }
 
-/// Snapshot of all tasks: (name, run-time counter, prio, stack free, stack in PSRAM).
-fn task_snapshot() -> (Vec<(String, u32, u32, u32, bool)>, u32) {
+/// Snapshot of all tasks: (task number, name, run-time counter, prio, stack free, stack in PSRAM).
+/// Matched between snapshots by task number, not name: two tasks are called "httpd" (web page
+/// and HomeKit), and matching by name subtracted one's counter from the other's.
+fn task_snapshot() -> (Vec<(u32, String, u32, u32, u32, bool)>, u32) {
     let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
     let mut v: Vec<TaskStatus_t> = vec![Default::default(); n];
     let mut total = 0u32;
@@ -77,7 +79,7 @@ fn task_snapshot() -> (Vec<(String, u32, u32, u32, bool)>, u32) {
         .iter()
         .map(|t| {
             let name = unsafe { CStr::from_ptr(t.pcTaskName) }.to_string_lossy().into_owned();
-            (name, t.ulRunTimeCounter, t.uxCurrentPriority as u32, t.usStackHighWaterMark, !is_internal(t.pxStackBase as usize))
+            (t.xTaskNumber as u32, name, t.ulRunTimeCounter, t.uxCurrentPriority as u32, t.usStackHighWaterMark, !is_internal(t.pxStackBase as usize))
         })
         .collect();
     (out, total)
@@ -162,8 +164,8 @@ fn task() {
             let span = tt.wrapping_sub(prev_tt).max(1) as f32;
             let mut list: Vec<TaskInfo> = cur
                 .iter()
-                .map(|(name, rt, prio, free, psram)| {
-                    let before = prev_tasks.iter().find(|p| &p.0 == name).map(|p| p.1).unwrap_or(*rt);
+                .map(|(num, name, rt, prio, free, psram)| {
+                    let before = prev_tasks.iter().find(|p| p.0 == *num).map(|p| p.2).unwrap_or(*rt);
                     TaskInfo {
                         name: name.clone(),
                         cpu: rt.wrapping_sub(before) as f32 * 100.0 / span,
