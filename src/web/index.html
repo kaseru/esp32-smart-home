@@ -315,6 +315,7 @@ dialog.rule .df{margin-top:0}
 .gd-pv.idle{aspect-ratio:auto;min-height:96px;padding:16px;background:var(--muted);color:var(--muted-fg);border-style:dashed;text-align:center}
 #gd-wx.eff{color:var(--warning)}
 #g-wl .chk span{min-width:0;overflow-wrap:anywhere}
+#g-q{margin-bottom:4px}#g-none{overflow-wrap:anywhere}
 /* the error sits in the footer: seen even when the long widget list is scrolled */
 #g-err{margin-right:auto;align-self:center;min-width:0;color:var(--destructive);font-size:12px;line-height:16px}
 @media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-ed{min-width:720px}}
@@ -1247,7 +1248,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="dh"><h2 id="gdlg-t">Đặt thẻ</h2></div>
     <div class="dlg-b">
       <div class="field"><label for="g-kind">Loại thẻ</label><select id="g-kind"></select><p class="hint" id="g-kh"></p></div>
-      <div class="field hidden" id="g-wbox"><span class="lbl" id="g-wl-l">Chọn widget</span><div class="stack" id="g-wl" role="group" aria-labelledby="g-wl-l" style="gap:4px"></div></div>
+      <div class="field hidden" id="g-wbox"><span class="lbl" id="g-wl-l">Chọn widget</span><input class="hidden" id="g-q" type="search" placeholder="Lọc theo tên" aria-label="Lọc widget theo tên" autocomplete="off"><div class="stack" id="g-wl" role="group" aria-labelledby="g-wl-l" style="gap:4px"></div><p class="muted hidden" id="g-none"></p></div>
       <div class="field hidden" id="g-chbox"><label for="g-ch">Kênh camera</label><input id="g-ch" type="number" min="1" max="64" inputmode="numeric">
         <p class="hint">Ô hiện kênh này; chạm vào ô thì màn chính chuyển sang kênh đó.</p></div>
     </div>
@@ -1622,7 +1623,21 @@ function gdKindFields(picked) {
     cb.type = one ? 'radio' : 'checkbox'; cb.name = 'g-w'; cb.value = w.id; cb.checked = picked.includes(w.id);
     lb.append(cb, el('span', '', w.name)); return lb;
   }) : [el('p', 'muted', `Chưa có widget loại ${KIND[k.pick]}. Thêm ở trang Widget.`)]));
+  $('g-q').value = ''; show('g-q', list.length > 10); show('g-none', false);
 }
+// Lọc theo tên, không phân biệt dấu; dòng bị ẩn vẫn giữ trạng thái đã chọn
+const gdFold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+$('g-q').onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+$('g-q').oninput = () => {
+  const q = gdFold($('g-q').value.trim());
+  let n = 0;
+  for (const lb of $('g-wl').querySelectorAll('.chk')) {
+    const ok = !q || gdFold(lb.textContent).includes(q);
+    lb.classList.toggle('hidden', !ok); n += ok;
+  }
+  $('g-none').textContent = n ? '' : `Không có widget nào khớp "${$('g-q').value.trim()}".`;
+  show('g-none', !n);
+};
 $('g-kind').onchange = () => gdKindFields(gdL.tiles[gdI]?.w || []);
 $('gdlg-no').onclick = () => $('gdlg').close();
 $('gform').onsubmit = (e) => {
