@@ -645,7 +645,7 @@ fn task(rx: Receiver<Job>) {
                 let res: Vec<Value> = chats
                     .iter()
                     .map(|c| {
-                        let text = format!("🔔 Thử thông báo từ NVR Panel ({}) tới {}", net::ip(), if c.name.is_empty() { &c.id } else { &c.name });
+                        let text = format!("🔔 Thử thông báo từ Domus ({}) tới {}", net::ip(), if c.name.is_empty() { &c.id } else { &c.name });
                         match tg.send(&token, &c.id, &text) {
                             Ok(()) => json!({ "id": c.id, "ok": true }),
                             Err(e) => json!({ "id": c.id, "ok": false, "error": e.msg }),

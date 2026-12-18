@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>NVR Panel</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230075D9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5'/%3E%3Crect x='2' y='6' width='14' height='12' rx='2'/%3E%3C/svg%3E">
+<title>Domus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230075D9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1Z'/%3E%3C/svg%3E">
 <style>
 @font-face{font-family:"Be Vietnam Pro";font-weight:400;font-display:swap;src:url(/f/400.woff2) format("woff2")}
 @font-face{font-family:"Be Vietnam Pro";font-weight:500;font-display:swap;src:url(/f/500.woff2) format("woff2")}
@@ -539,7 +539,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <!-- ============ login ============ -->
 <div id="v-login" class="center hidden">
   <form id="login" class="card login" novalidate>
-    <div class="brand"><svg class="i"><use href="#i-video"/></svg>NVR Panel</div>
+    <div class="brand"><svg class="i"><use href="#i-home"/></svg>Domus</div>
     <div style="display:grid;gap:4px"><h1>Đăng nhập</h1><p class="muted">Dùng tài khoản quản trị của thiết bị.</p></div>
     <div id="login-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
     <div class="field"><label for="lu">Tên đăng nhập</label><input id="lu" name="user" autocomplete="username" autocapitalize="off" value="admin"></div>
@@ -555,7 +555,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <div id="v-app" class="shell hidden">
 <aside class="side" aria-label="Điều hướng">
   <div class="head">
-    <div class="brand"><svg class="i"><use href="#i-video"/></svg>NVR Panel</div>
+    <div class="brand"><svg class="i"><use href="#i-home"/></svg>Domus</div>
     <span class="grow"></span>
     <button id="logout" class="btn ghost icon hidden" type="button" aria-label="Đăng xuất" title="Đăng xuất"><svg class="i"><use href="#i-logout"/></svg></button>
   </div>
@@ -1244,7 +1244,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="card-b stack">
         <div class="grid2">
           <div class="field"><label for="fw">Tệp firmware (.bin)</label><input id="fw" type="file" accept=".bin,application/octet-stream">
-            <p class="hint">Tạo bằng tools/build.sh, tệp build/nvr-panel.bin.</p></div>
+            <p class="hint">Tạo bằng tools/build.sh, tệp build/domus.bin.</p></div>
           <div class="field"><span class="lbl">Tiến độ</span><div class="bar" id="fw-bar"><i></i></div><p class="hint num" id="fw-st">Chưa chọn tệp</p></div>
         </div>
         <div class="actions">

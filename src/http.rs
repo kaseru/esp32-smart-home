@@ -203,7 +203,7 @@ fn get_once(host: &str, port: u16, path: &str, auth: Option<&str>, timeout: Dura
     sock.set_write_timeout(Some(timeout))?;
     let host_hdr = if port == 80 { host.to_string() } else { format!("{host}:{port}") };
     let mut req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: nvr-panel\r\nAccept: */*\r\nConnection: {}\r\n", if close { "close" } else { "keep-alive" });
+        "GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: domus\r\nAccept: */*\r\nConnection: {}\r\n", if close { "close" } else { "keep-alive" });
     if let Some(a) = auth {
         req += &format!("Authorization: {a}\r\n");
     }

@@ -242,7 +242,7 @@ impl<'a> Session<'a> {
         let (get, start, end) = loop {
             let mut s = connect(&addr, timeout)?;
             let mut req = format!(
-                "GET {path} HTTP/1.0\r\nHost: {host_hdr}\r\nUser-Agent: nvr-panel\r\nx-sessioncookie: {cookie}\r\n\
+                "GET {path} HTTP/1.0\r\nHost: {host_hdr}\r\nUser-Agent: domus\r\nx-sessioncookie: {cookie}\r\n\
                  Accept: application/x-rtsp-tunnelled\r\nPragma: no-cache\r\nCache-Control: no-cache\r\n"
             );
             if let Some(a) = Self::auth_hdr(&http_auth, cred, "GET", path) {
@@ -360,7 +360,7 @@ impl<'a> Session<'a> {
     ) -> Result<TcpStream, Error> {
         let mut s = connect(addr, timeout)?;
         let mut req = format!(
-            "POST {path} HTTP/1.0\r\nHost: {host_hdr}\r\nUser-Agent: nvr-panel\r\nx-sessioncookie: {cookie}\r\n\
+            "POST {path} HTTP/1.0\r\nHost: {host_hdr}\r\nUser-Agent: domus\r\nx-sessioncookie: {cookie}\r\n\
              Content-Type: application/x-rtsp-tunnelled\r\nPragma: no-cache\r\nCache-Control: no-cache\r\n\
              Content-Length: {POST_CL}\r\nExpires: Sun, 9 Jan 1972 00:00:00 GMT\r\n"
         );
@@ -375,7 +375,7 @@ impl<'a> Session<'a> {
     /// Send one RTSP request on the POST connection; returns its CSeq.
     fn send(&mut self, method: &str, url: &str, extra: &str) -> Result<u32, Error> {
         self.cseq += 1;
-        let mut req = format!("{method} {url} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: nvr-panel\r\n", self.cseq);
+        let mut req = format!("{method} {url} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: domus\r\n", self.cseq);
         if !self.session.is_empty() {
             req += &format!("Session: {}\r\n", self.session);
         }

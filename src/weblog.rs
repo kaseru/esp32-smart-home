@@ -29,7 +29,7 @@ impl Log for WebLog {
             Level::Trace => 'V',
         };
         let ms = unsafe { esp_idf_svc::sys::esp_log_timestamp() };
-        let target = r.target().strip_prefix("nvr_panel::").unwrap_or(r.target());
+        let target = r.target().strip_prefix("domus::").unwrap_or(r.target());
         let line = format!("{lv} ({ms}) {target}: {}", r.args());
         println!("{line}");
         // The flash log keeps what helps debugging across resets: not the framework's chatter

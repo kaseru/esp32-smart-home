@@ -120,7 +120,7 @@ fn request(addr: SocketAddr, host: &str, key: &str, method: &str, path: &str, bo
     let _ = s.set_read_timeout(Some(t));
     let _ = s.set_write_timeout(Some(t));
     let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: nvr-panel\r\nAuthorization: Bearer {key}\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: domus\r\nAuthorization: Bearer {key}\r\nConnection: close\r\n"
     );
     if let Some(b) = body {
         req += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len());
@@ -369,7 +369,7 @@ fn run_session(c: &Config, rx: &Receiver<(String, Value)>) -> Result<(), String>
     let key64 = base64::engine::general_purpose::STANDARD.encode(nonce);
     let hs = format!(
         "GET /api/v1/events HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-         Sec-WebSocket-Key: {key64}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {}\r\nUser-Agent: nvr-panel\r\n\r\n",
+         Sec-WebSocket-Key: {key64}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {}\r\nUser-Agent: domus\r\n\r\n",
         c.zgw_key
     );
     s.write_all(hs.as_bytes()).map_err(|e| format!("Gửi tới gateway lỗi: {e}"))?;

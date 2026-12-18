@@ -698,7 +698,7 @@ fn paint_info(c: &mut Canvas) {
     let tw = k.w - 24; // text width
     {
         c.fill(0, 0, k.w, k.view_h, BG);
-        c.text(k.fl, 12, k.s(8), "NVR Panel", WHITE);
+        c.text(k.fl, 12, k.s(8), "Domus", WHITE);
         draw_battery(c, k.w - 12, k.s(12));
 
         let mut y = k.s(44);

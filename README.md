@@ -1,4 +1,4 @@
-# NVR Panel (Rust)
+# Domus (Rust)
 
 Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, LCD ST7789 240×240,
 3 nút bấm), hoặc **ESP32-S3 DevKit N16R8 + màn 3.5" SPI 480×320 ILI9488 cảm ứng XPT2046** (xem
@@ -68,7 +68,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `motion`, `occupancy`, `temp`, `humid`). Mỗi widget giữ một số phụ kiện (AID) cố định theo `id`, nên đổi thứ tự /
   sửa widget không làm Apple Home tạo phụ kiện mới. Nguồn mất kết nối hoặc chưa có giá trị thì phụ kiện báo "Không
   phản hồi". Lệnh từ ứng dụng Nhà đi qua đường điều khiển widget như nút bấm, nên kịch bản Tự động vẫn nghe thấy.
-  Máy chủ HomeKit chạy cổng 51827 (trang web vẫn cổng 80), dịch vụ mDNS `_hap._tcp` trên `nvr-panel.local`; tốn thêm
+  Máy chủ HomeKit chạy cổng 51827 (trang web vẫn cổng 80), dịch vụ mDNS `_hap._tcp` trên `domus.local`; tốn thêm
   ~16 KB RAM trong (stack tác vụ HAP) khi bật. API: `GET|POST /api/homekit` (`{"on":true}`, `{"zgw":["<thing id>",…]}`; trả `on`, `running`,
   `paired`, `conns`, `error`, `code`, `uri` = chuỗi trong mã QR, `port`, `accessories`), `POST /api/homekit/reset`
   (xoá mọi ghép đôi, đổi mã, panel khởi động lại); `/api/status` có `hk` = `{on, running, paired, conns, error}`.
@@ -79,20 +79,22 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   chỉ nhận trang raster (vd HP LaserJet M211dw: PCLm, PWG, URF): trình duyệt tự dựng từng trang vừa khổ giấy mặc định của
   máy in (trang ngang được xoay), 300 dpi xám, gửi dạng `image/pwg-raster`; PDF được vẽ bằng pdf.js tải từ CDN jsdelivr
   nên máy đang mở trang cần internet lúc chọn file. Cài máy in: "Tìm máy in" (mDNS
-  `_ipp._tcp`) hoặc nhập địa chỉ (`IP`, `IP:631/ipp/print`; `IP:9100` = gửi PDF thô, 1 mặt). Chạy trên tác vụ web sẵn
-  có, bộ đệm ở PSRAM, không tác vụ / bộ nhớ đệm riêng; file tối đa 50 MB (dữ liệu raster tối đa 200 MB), mỗi lần một file; máy in ngừng nhận quá 20 s thì lệnh in báo lỗi.
-  Trình duyệt gửi file thành từng gói 256 KB, gói sau chỉ gửi khi panel đã chuyển xong gói trước sang máy in; panel đọc
-  trọn mỗi gói rồi mới ghi sang máy in (một lệnh in, một kết nối tới máy in suốt quá trình). Nhờ vậy file nặng bao nhiêu
-  cũng chỉ tốn 256 KB bộ nhớ, và không có phần upload nào nằm chờ trong bộ đệm nhận Wi-Fi (chuyển một upload liền mạch
-  từng 4 KB thì máy in chậm làm phần chưa đọc chiếm hết bộ đệm, camera / Zigbee mất mạng). Lệnh in bị bỏ dở quá 60 s thì huỷ. Lưu NVS `app`/`printer`.
+  `_ipp._tcp`) hoặc nhập địa chỉ (`IP`, `IP:631/ipp/print`; `IP:9100` = gửi PDF thô, 1 mặt). Việc ghi sang máy in chạy
+  trên tác vụ `print` riêng (ngăn xếp 8 KB ở PSRAM, chỉ có trong lúc in), nên trang web vẫn trả lời bình thường khi máy in
+  chậm; file tối đa 50 MB (dữ liệu raster tối đa 200 MB), mỗi lần một file; máy in ngừng nhận quá 20 s thì lệnh in báo lỗi.
+  Trình duyệt gửi file thành từng gói 32 KB, chỉ gửi khi panel còn chỗ (giữ tối đa 4 gói = 128 KB PSRAM); panel đọc trọn
+  mỗi gói rồi đưa cho tác vụ in (một lệnh in, một kết nối tới máy in suốt quá trình). Nhờ vậy file nặng bao nhiêu cũng chỉ
+  tốn 128 KB, không có phần upload nào nằm chờ trong bộ đệm nhận Wi-Fi, và gói nhỏ không làm tràn bộ đệm nhận (gói 256 KB
+  từng làm rớt gói tin của mọi kết nối, web treo tới 30 s, camera còn 1 khung/s). Lệnh in bị bỏ dở quá 60 s thì huỷ. Lưu NVS `app`/`printer`.
   API: `GET /api/printer` (cài đặt + máy in trả lời lúc gọi: `info` = tên, `state` 3 sẵn sàng / 4 đang in / 5 dừng,
   `problems`, `formats`, `duplex`, `pwg` = độ phân giải / kiểu màu / mặt sau cho PWG raster, `media`; `chunk`; `error`; `history` 10 lần in gần nhất), `POST /api/printer` (`{"addr","name"}`,
   `""` = bỏ máy in), `POST /api/printer/find`, `POST /api/print/start?name=&type=&sides=1|2&pages=&size=` (mở lệnh in, trả `{"chunk"}`),
-  `POST /api/print/data?off=` (thân = gói tiếp theo, tối đa `chunk` byte; trả `more`, hoặc "Máy in đã nhận (job N)" sau gói
-  cuối, hoặc lý do lỗi), `POST /api/print/cancel`.
+  `GET /api/print/state` (`open`, `ready` = gửi gói tiếp được, `accepted` / `sent` byte, `done` = "Máy in đã nhận (job N)",
+  `error`), `POST /api/print/data?off=` (thân = gói tiếp theo, tối đa `chunk` byte, chỉ gửi khi `ready`; trả state như trên,
+  503 = chưa nhận thêm), `POST /api/print/cancel`.
 - **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
-  `NVR-Panel-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `nvr-panel.local`.
-- **Trang quản trị web** (http://nvr-panel.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
+  `Domus-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `domus.local` (tên cũ `nvr-panel.local` vẫn dùng được).
+- **Trang quản trị web** (http://domus.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
   (bấm widget), thẻ "Camera" (ảnh từng kênh, chọn kênh hiển thị), Cài đặt › Tuya (thêm / sửa / xoá / đổi thứ tự widget,
   nhập `devices.json` của `python -m tinytuya wizard`), tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro
   nhúng trong firmware nên trang vẫn đúng font khi thiết bị đang phát Wi-Fi cài đặt (không có internet).
@@ -196,10 +198,10 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
    ```sh
    . tools/env.sh
    esptool.py --chip esp32s3 --port /dev/ttyUSB0 -b 460800 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-     0x0 build/bootloader.bin 0x8000 build/partition-table.bin 0xf000 build/ota_data_initial.bin 0x20000 build/nvr-panel.bin
+     0x0 build/bootloader.bin 0x8000 build/partition-table.bin 0xf000 build/ota_data_initial.bin 0x20000 build/domus.bin
    ```
 
-   Bo chưa có cấu hình nên coi như bo zhengchen: màn chưa lên hình, nhưng Wi-Fi cài đặt `NVR-Panel-XXXX` (mật khẩu
+   Bo chưa có cấu hình nên coi như bo zhengchen: màn chưa lên hình, nhưng Wi-Fi cài đặt `Domus-XXXX` (mật khẩu
    `12345678`) vẫn phát.
 2. Nối vào Wi-Fi đó, mở http://192.168.4.1 › **Hệ thống › Phần cứng**, chọn **ESP32-S3 + màn 3.5" ILI9488 cảm ứng**
    (chân tự điền theo bảng trên), bấm **Lưu và khởi động lại**. Không có Wi-Fi thì gõ `hw s3_35` trên cổng serial.
@@ -267,7 +269,7 @@ sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) v
 `tools/build.sh` tự cài những phần còn thiếu ở lần chạy đầu (`tools/setup.sh`; gói hệ thống như cmake, ninja thì nó in lệnh `apt` để tự chạy).
 
 ```sh
-tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,nvr-panel}.bin
+tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,domus}.bin
 tools/flash_serial.sh          # nạp qua CH340 (bật nguồn ở chế độ download, giữ BOOT)
 tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<admin_pass> nếu có đặt mật khẩu
 python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial

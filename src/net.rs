@@ -148,7 +148,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
 
     let mut mac = [0u8; 6];
     unsafe { esp_read_mac(mac.as_mut_ptr(), esp_mac_type_t_ESP_MAC_WIFI_SOFTAP) };
-    *AP_SSID.lock().unwrap() = format!("NVR-Panel-{:02X}{:02X}", mac[4], mac[5]);
+    *AP_SSID.lock().unwrap() = format!("Domus-{:02X}{:02X}", mac[4], mac[5]);
 
     let client = (!cfg.wifi_ssid.is_empty()).then(|| ClientConfiguration {
         ssid: cfg.wifi_ssid.as_str().try_into().unwrap_or_default(),
@@ -182,6 +182,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             let ip: Ipv4Addr = a.ip();
             *IP.lock().unwrap() = ip.to_string();
             set_sta(StaState::Connected);
+            old_host_alias(ip);
             crate::weather::kick();
             arm_ap_timer(false);
             stop_ap();
@@ -203,8 +204,11 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
 
     let mdns = match EspMdns::take() {
         Ok(mut m) => {
-            let _ = m.set_hostname("nvr-panel");
+            let _ = m.set_hostname("domus");
             let _ = m.add_service(None, "_http", "_tcp", 80, &[]);
+            if let Ok(ip) = IP.lock().unwrap().parse::<Ipv4Addr>() {
+                old_host_alias(ip);
+            }
             Some(m)
         }
         Err(e) => {
@@ -214,6 +218,28 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
     };
 
     Ok(Net { _wifi: wifi, _subs: (wifi_sub, ip_sub), _mdns: mdns })
+}
+
+/// The device used to be called "NVR Panel" (`nvr-panel.local`): keep answering that name
+/// too, so old bookmarks, the Zigbee gateway setting and OTA scripts still find it. Called on every
+/// new IP and once mDNS is up (whichever comes last does the work; before mDNS starts it fails).
+fn old_host_alias(ip: Ipv4Addr) {
+    const OLD: &core::ffi::CStr = c"nvr-panel";
+    let addr = mdns_ip_addr_t {
+        addr: esp_ip_addr_t {
+            u_addr: _ip_addr__bindgen_ty_1 { ip4: esp_ip4_addr_t { addr: u32::from_le_bytes(ip.octets()) } },
+            type_: ESP_IPADDR_TYPE_V4 as u8,
+        },
+        next: core::ptr::null_mut(),
+    };
+    // mDNS copies the address list.
+    unsafe {
+        if mdns_hostname_exists(OLD.as_ptr()) {
+            mdns_delegate_hostname_set_address(OLD.as_ptr(), &addr);
+        } else {
+            mdns_delegate_hostname_add(OLD.as_ptr(), &addr);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- roaming

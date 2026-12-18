@@ -162,8 +162,8 @@ int hk_init(const char *name, const char *serial, const char *fw, const char *co
 
     hap_acc_cfg_t acfg = {
         .name = (char *)name,
-        .manufacturer = "nvr-panel",
-        .model = "NVR Panel",
+        .manufacturer = "domus",
+        .model = "Domus",
         .serial_num = (char *)serial,
         .fw_rev = (char *)fw,
         .hw_rev = NULL,
@@ -206,7 +206,7 @@ int hk_add(uint32_t aid, int type, const char *name)
     snprintf(serial, sizeof(serial), "W%u", (unsigned)aid);
     hap_acc_cfg_t cfg = {
         .name = (char *)name,
-        .manufacturer = "nvr-panel",
+        .manufacturer = "domus",
         .model = "Widget",
         .serial_num = serial,
         .fw_rev = "1.0",
@@ -308,7 +308,7 @@ int hk_add_buttons(uint32_t aid, const char *name, int n)
     snprintf(serial, sizeof(serial), "W%u", (unsigned)aid);
     hap_acc_cfg_t cfg = {
         .name = (char *)name,
-        .manufacturer = "nvr-panel",
+        .manufacturer = "domus",
         .model = "Button",
         .serial_num = serial,
         .fw_rev = "1.0",

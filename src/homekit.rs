@@ -23,7 +23,7 @@ use crate::widgets::{self, Act, Kind, Widget};
 
 const NVS_KEY: &str = "hk";
 /// Bridge name in Apple Home and on mDNS.
-const NAME: &str = "NVR Panel";
+const NAME: &str = "Domus";
 /// HAP server port (CONFIG_HAP_HTTP_SERVER_PORT in sdkconfig.defaults).
 pub const PORT: u16 = 51827;
 /// A Zigbee cover still counts as moving towards the position asked from Apple Home this long.

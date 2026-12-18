@@ -1,13 +1,13 @@
 [package]
-name = "nvr-panel"
+name = "domus"
 version = "0.7.45"
 edition = "2021"
 rust-version = "1.82"
-description = "Màn hình xem camera đầu thu Dahua + điều khiển cửa cuốn, công tắc (ESP32-S3, màn 1.54\" hoặc 3.5\" cảm ứng)"
+description = "Domus: màn hình nhà thông minh trên ESP32-S3 (camera đầu thu Dahua, Tuya, Zigbee, tự động, Telegram, Apple Home, in qua LAN)"
 license = "MIT"
 
 [[bin]]
-name = "nvr-panel"
+name = "domus"
 harness = false # do not use the built in cargo test harness -> resolve rust-analyzer errors
 
 [profile.release]

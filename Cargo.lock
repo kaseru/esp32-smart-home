@@ -421,6 +421,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "domus"
+version = "0.7.45"
+dependencies = [
+ "aes",
+ "anyhow",
+ "base64",
+ "embedded-svc",
+ "embuild",
+ "esp-idf-svc",
+ "log",
+ "md-5",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,22 +1090,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "nvr-panel"
-version = "0.7.45"
-dependencies = [
- "aes",
- "anyhow",
- "base64",
- "embedded-svc",
- "embuild",
- "esp-idf-svc",
- "log",
- "md-5",
- "serde",
- "serde_json",
 ]
 
 [[package]]

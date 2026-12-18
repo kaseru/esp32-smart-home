@@ -150,7 +150,7 @@ impl Ipp {
         r.attr(V_CHARSET, "attributes-charset", "utf-8");
         r.attr(V_LANGUAGE, "attributes-natural-language", "en");
         r.attr(V_URI, "printer-uri", uri);
-        r.attr(V_NAME, "requesting-user-name", "nvr-panel");
+        r.attr(V_NAME, "requesting-user-name", "domus");
         r
     }
 

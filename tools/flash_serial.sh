@@ -19,6 +19,6 @@ E write_mem 0x6000900C 0x1000 0x7000
 echo "LATCHED $(date +%T)"
 esptool.py --chip esp32s3 --port $P -b 230400 --before no_reset --after no_reset write_flash ${ERASE:+--erase-all} \
   --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0 build/bootloader.bin 0x8000 build/partition-table.bin 0xf000 build/ota_data_initial.bin 0x20000 build/nvr-panel.bin \
+  0x0 build/bootloader.bin 0x8000 build/partition-table.bin 0xf000 build/ota_data_initial.bin 0x20000 build/domus.bin \
   2>&1 | tr '\r' '\n' | grep -E 'Chip is|Erasing|Wrote|Hash|fatal|error|Leaving'
 echo "FLASH DONE $(date +%T)"

@@ -1,4 +1,4 @@
-//! NVR Panel: live view of a Dahua NVR channel + roller-shutter / switch control over Tuya LAN
+//! Domus: live view of a Dahua NVR channel + roller-shutter / switch control over Tuya LAN
 //! and a Zigbee gateway. Runs on the zhengchen-1.54tft-wifi board (ST7789 240x240, 3 buttons) or
 //! an ESP32-S3 with a 3.5" ILI9488 480x320 touch module, chosen at run time (board.rs).
 
