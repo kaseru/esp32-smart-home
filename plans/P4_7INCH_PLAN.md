@@ -39,7 +39,8 @@ Tự động, Apple Home, OTA.
 
 - Không dùng bộ mã hoá H.264 phần cứng của P4. Panel chỉ giải mã.
 - Không xem luồng chính (1080p / 4 MP): giải mã bằng phần mềm không kịp. Vẫn dùng luồng phụ như bản S3.
-- Không làm Ethernet, loa, micro, thẻ nhớ, camera MIPI-CSI, dù bo có sẵn.
+- Không làm Ethernet, loa, micro, thẻ nhớ, dù bo có sẵn. Camera MIPI-CSI (bật màn khi có người) làm sau, ở
+  plans/P4_PRESENCE_PLAN.md.
 - Không chạy Zigbee trên con C6 của bo 7". C6 chỉ làm Wi-Fi cho P4. Hub Zigbee vẫn là mạch C6 riêng
   (plans/ZIGBEE_HUB_PLAN.md), panel nói chuyện với hub qua `src/zgw.rs` như bản S3. Lý do: C6 chỉ có một bộ phát
   sóng dùng chung cho Wi-Fi và Zigbee, video sẽ bị giật. Ngoài ra phải tự viết firmware C6 gộp esp_hosted với Zigbee.
