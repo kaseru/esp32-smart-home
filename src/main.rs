@@ -270,6 +270,9 @@ fn main() -> anyhow::Result<()> {
         while let Ok(ev) = bq.recv_timeout(Duration::from_millis(50)) {
             // a press on a resting screen only wakes it: its click / hold is dropped
             let b = ev.id as usize;
+            if ev.ev == BtnEv::Down {
+                ui::show_buttons();
+            }
             if ev.ev == BtnEv::Down && tune::wake("nút") {
                 btn_wake[b] = true;
             }
@@ -301,6 +304,9 @@ fn main() -> anyhow::Result<()> {
             // a touch on a resting screen only wakes it: everything up to the next finger down
             // is dropped (the touch task sends Up before the Tap / Swipe of the same touch)
             if let touch::TouchEv::Down(..) = ev {
+                if tune::asleep() {
+                    ui::show_buttons(); // waking touch: the buttons are there for the next one
+                }
                 touch_wake = tune::wake("chạm");
             }
             if touch_wake {
@@ -308,7 +314,7 @@ fn main() -> anyhow::Result<()> {
                 continue;
             }
             match ev {
-                touch::TouchEv::Down(x, y) => touch_slot = ui::slot_at(x, y),
+                touch::TouchEv::Down(x, y) => touch_slot = ui::touch_down(x, y),
                 touch::TouchEv::Up => touch_slot = None,
                 touch::TouchEv::Tap(x, y) => ui::tap(x, y),
                 touch::TouchEv::Long(x, y) => ui::long_press(x, y),

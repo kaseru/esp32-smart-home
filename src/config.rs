@@ -71,6 +71,10 @@ pub struct Config {
     pub idle_min: u8,
     /// Backlight % while resting: 0 = off, else 5..=30.
     pub idle_bl: u8,
+    /// Night rest window in local hours [from, to): screen fully dark when not in use.
+    /// from == to = no night rest.
+    pub night_from: u8,
+    pub night_to: u8,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -117,6 +121,8 @@ impl Default for Config {
             lcd_rot: 0,
             idle_min: 0,
             idle_bl: 10,
+            night_from: 0,
+            night_to: 6,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -134,7 +140,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 39] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 41] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -172,6 +178,8 @@ impl Config {
             ("lcd_rot", U8(&mut self.lcd_rot)),
             ("idle_min", U8(&mut self.idle_min)),
             ("idle_bl", U8(&mut self.idle_bl)),
+            ("night_from", U8(&mut self.night_from)),
+            ("night_to", U8(&mut self.night_to)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),

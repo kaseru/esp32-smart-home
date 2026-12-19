@@ -9,6 +9,12 @@
 //! Screen rest (`idle_min`, off by default): after that many minutes without a touch or a button
 //! press the backlight drops to `idle_bl` (0 = off) and the camera only decodes key frames
 //! without drawing them. Like the governor it is only an upper limit on what is in force.
+//!
+//! Night rest (`night_from`..`night_to`, local hours): inside that window the screen goes fully
+//! dark (backlight off, panel asleep) after `NIGHT_AWAKE_MS` without use, whatever `idle_min`
+//! says; a touch, a button or a toast (doorbell...) wakes it, and it comes back by itself when
+//! the window ends. A dark rest also puts the panel to sleep so the glass is not driven: a
+//! frozen picture held for hours is what leaves image retention on these IPS panels.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
@@ -56,6 +62,15 @@ static IDLE_BL: AtomicU8 = AtomicU8::new(10);
 static ASLEEP: AtomicBool = AtomicBool::new(false);
 /// Last touch / button press / toast (cam::now_ms).
 static LAST_USE: AtomicU32 = AtomicU32::new(0);
+/// Night window in local hours, [from, to); from == to = no night rest.
+static NIGHT_FROM: AtomicU8 = AtomicU8::new(0);
+static NIGHT_TO: AtomicU8 = AtomicU8::new(0);
+/// The current rest is a night rest (screen fully dark).
+static NIGHT: AtomicBool = AtomicBool::new(false);
+/// At night the screen stays on this long after the last use.
+const NIGHT_AWAKE_MS: u32 = 2 * 60_000;
+/// The panel is asleep (sleep in sent).
+static PANEL_OFF: AtomicBool = AtomicBool::new(false);
 /// Why the screen last woke up ("" = not yet).
 static WAKE_WHY: Mutex<&'static str> = Mutex::new("");
 
@@ -161,7 +176,7 @@ fn effective(g: &Gov) -> Eff {
         e.eco = true;
     }
     if ASLEEP.load(Ordering::Relaxed) {
-        e.bl = e.bl.min(IDLE_BL.load(Ordering::Relaxed));
+        e.bl = if NIGHT.load(Ordering::Relaxed) { 0 } else { e.bl.min(IDLE_BL.load(Ordering::Relaxed)) };
         e.eco = true;
     }
     e
@@ -206,19 +221,62 @@ pub fn wake(why: &'static str) -> bool {
     if !set_asleep(false) {
         return false;
     }
+    NIGHT.store(false, Ordering::Relaxed);
     *WAKE_WHY.lock().unwrap() = why;
     log::info!("screen: awake ({why})");
     true
 }
 
-/// Main loop: rest the screen once it has not been used for `idle_min` minutes.
-pub fn idle_tick() {
-    let min = IDLE_MIN.load(Ordering::Relaxed) as u32;
-    if min == 0 || asleep() || web_busy() {
-        return;
+/// Local hour (Vietnam time) once SNTP has set the clock.
+fn local_hour() -> Option<u8> {
+    let t = unsafe { time(core::ptr::null_mut()) } as i64;
+    (t >= 1_700_000_000).then(|| ((t + 7 * 3600) % 86400 / 3600) as u8)
+}
+
+/// Inside the night window now (false while the clock is unknown).
+fn night_now() -> bool {
+    let (from, to) = (NIGHT_FROM.load(Ordering::Relaxed), NIGHT_TO.load(Ordering::Relaxed));
+    match local_hour() {
+        Some(h) if from != to => {
+            if from < to {
+                (from..to).contains(&h)
+            } else {
+                h >= from || h < to
+            }
+        }
+        _ => false,
     }
-    if cam::now_ms().wrapping_sub(LAST_USE.load(Ordering::Relaxed)) >= min * 60_000 && set_asleep(true) {
-        log::info!("screen: resting after {min} min without use");
+}
+
+/// Main loop (every ~50 ms): rest the screen once it has not been used for `idle_min` minutes,
+/// or for `NIGHT_AWAKE_MS` inside the night window; wake it when the night ends; put the panel
+/// to sleep while the rest is dark. Runs on the main thread, which never holds the screen here.
+pub fn idle_tick() {
+    let night = night_now();
+    if asleep() && NIGHT.load(Ordering::Relaxed) && !night {
+        wake("hết giờ nghỉ đêm");
+    }
+    if asleep() && night && !NIGHT.swap(true, Ordering::Relaxed) {
+        // resting dimmed when the night starts: go fully dark
+        let g = GOV.lock().unwrap();
+        apply_eff(&effective(&g), None);
+    }
+    if !asleep() && !web_busy() {
+        let idle = cam::now_ms().wrapping_sub(LAST_USE.load(Ordering::Relaxed));
+        let min = IDLE_MIN.load(Ordering::Relaxed) as u32;
+        if night && idle >= NIGHT_AWAKE_MS {
+            NIGHT.store(true, Ordering::Relaxed);
+            if set_asleep(true) {
+                log::info!("screen: night rest");
+            }
+        } else if min != 0 && idle >= min * 60_000 && set_asleep(true) {
+            log::info!("screen: resting after {min} min without use");
+        }
+    }
+    let dark = asleep() && (NIGHT.load(Ordering::Relaxed) || IDLE_BL.load(Ordering::Relaxed) == 0);
+    if PANEL_OFF.swap(dark, Ordering::Relaxed) != dark {
+        lcd::with(|s| s.set_panel_off(dark));
+        log::info!("screen: panel {}", if dark { "asleep" } else { "awake" });
     }
 }
 
@@ -291,9 +349,12 @@ pub fn apply(c: &Config, wifi_up: bool) {
     WIFI_PS.store(c.wifi_ps.min(2), Ordering::Relaxed);
     IDLE_MIN.store(c.idle_min, Ordering::Relaxed);
     IDLE_BL.store(idle_bl_step(c.idle_bl), Ordering::Relaxed);
+    NIGHT_FROM.store(c.night_from.min(23), Ordering::Relaxed);
+    NIGHT_TO.store(c.night_to.min(23), Ordering::Relaxed);
     LAST_USE.store(cam::now_ms(), Ordering::Relaxed); // new settings: count from now
     if c.idle_min == 0 {
         ASLEEP.store(false, Ordering::Relaxed);
+        NIGHT.store(false, Ordering::Relaxed);
     }
     let e = {
         let mut guard = GOV.lock().unwrap();
@@ -325,7 +386,7 @@ pub fn apply(c: &Config, wifi_up: bool) {
         cam::restart();
     }
     log::info!(
-        "tune: cpu {} MHz (0 = auto), backlight {}%, wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%",
+        "tune: cpu {} MHz (0 = auto), backlight {}%, wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%, night {}-{}h",
         c.cpu_mhz,
         c.bl_level,
         c.wifi_ps,
@@ -337,7 +398,9 @@ pub fn apply(c: &Config, wifi_up: bool) {
         level(),
         e,
         c.idle_min,
-        idle_bl_step(c.idle_bl)
+        idle_bl_step(c.idle_bl),
+        c.night_from,
+        c.night_to
     );
 }
 

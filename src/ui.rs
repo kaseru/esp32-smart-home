@@ -3,7 +3,7 @@
 //! Sizes are written for the 240x240 screen and scaled by `M::s` (x1.5) on the 480x320 one,
 //! which also uses the next bigger font everywhere.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,22 @@ static SHOW_STATS: AtomicBool = AtomicBool::new(false);
 static PAGE: AtomicUsize = AtomicUsize::new(0);
 /// Physical buttons held down (bit per slot), for the buttons drawn over the video.
 static DOWN: AtomicU8 = AtomicU8::new(0);
+/// Last button press / touch (cam::now_ms): the buttons over the video are only drawn for
+/// `BTN_SHOW_MS` after it, so they do not sit on the same pixels all day (image retention).
+static BTN_SEEN: AtomicU32 = AtomicU32::new(0);
+const BTN_SHOW_MS: u32 = 10_000;
+/// The finger now down landed on a hidden button: that touch only shows the buttons.
+static REVEAL: AtomicBool = AtomicBool::new(false);
+
+/// The buttons over the video are drawn now (always in the web preview).
+fn buttons_shown() -> bool {
+    SIM.with(|s| s.get()).is_some() || cam::now_ms().wrapping_sub(BTN_SEEN.load(Ordering::Relaxed)) < BTN_SHOW_MS
+}
+
+/// A hardware button was pressed: show the buttons over the video again for a while.
+pub fn show_buttons() {
+    BTN_SEEN.store(cam::now_ms(), Ordering::Relaxed);
+}
 
 /// Screen metrics.
 struct M {
@@ -145,7 +161,8 @@ fn draw_stats(c: &mut Canvas) {
     }
     let lh = k.f.line_height as i32 - 2;
     let w = lines.iter().map(|l| k.f.text_width(l)).max().unwrap_or(0) + 16;
-    let (x, y, h) = (k.w - w - 6, 6, lines.len() as i32 * lh + 10);
+    let (dx, dy) = nudge();
+    let (x, y, h) = (k.w - w - 6 + dx, 6 + dy, lines.len() as i32 * lh + 10);
     c.round_rect(x, y, w, h, 8, BG);
     for (i, l) in lines.iter().enumerate() {
         let col = match i {
@@ -255,7 +272,7 @@ fn stats_pill(c: &mut Canvas) {
     let pad = k.s(7);
     let parts = stat_parts();
     let w = stat_width(&k, &parts) + 2 * pad;
-    let (x, y) = if cx + cw + k.s(6) + w <= k.w - k.s(6) { (k.w - k.s(6) - w, cy) } else { (cx, cy - h - k.s(4)) };
+    let (x, y) = if cx + cw + k.s(6) + w <= k.w - k.s(6) { (k.w - k.s(6) - w + nudge().0, cy) } else { (cx, cy - h - k.s(4)) };
     c.round_rect_a(x, y, w, h, h / 2, BLACK, 9);
     draw_stat_line(c, x + pad, y + pill_ty(k.f), &parts);
 }
@@ -287,7 +304,8 @@ const DOOR_OPEN: u16 = rgb(196, 112, 0);
 /// Always-visible battery icon over the video (top-right), no backdrop.
 fn battery_pill(c: &mut Canvas) {
     let k = m();
-    draw_battery(c, k.w - k.s(6), k.s(7));
+    let (dx, dy) = nudge();
+    draw_battery(c, k.w - k.s(6) + dx, k.s(7) + dy);
 }
 
 /// iOS-style battery: 44x20 body with the % inside (and a bolt while charging), right-aligned
@@ -349,6 +367,26 @@ fn door_icon(c: &mut Canvas, x: i32, y: i32, open: bool, fg: u16, bg: u16) {
     }
 }
 
+/// Seconds the overlay stays at one offset before moving 1 px.
+const NUDGE_S: i64 = 120;
+/// Square loop of radius 2 walked 1 px at a time (16 steps, one lap = 32 min).
+const NUDGE_PATH: [(i32, i32); 16] = [
+    (0, -2), (1, -2), (2, -2), (2, -1), (2, 0), (2, 1), (2, 2), (1, 2),
+    (0, 2), (-1, 2), (-2, 2), (-2, 1), (-2, 0), (-2, -1), (-2, -2), (-1, -2),
+];
+
+/// Anti image retention: everything drawn over the video (door / sensor pills, battery, clock,
+/// stats, buttons) moves together by up to 2 px, 1 px every 2 minutes, so their edges never
+/// sit on the same pixels for hours. Rects used for touch go through it too. 0 in the web
+/// preview so the mockup stays put.
+fn nudge() -> (i32, i32) {
+    if SIM.with(|s| s.get()).is_some() {
+        return (0, 0);
+    }
+    let s = unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1_000_000;
+    NUDGE_PATH[((s / NUDGE_S) % NUDGE_PATH.len() as i64) as usize]
+}
+
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
     if grid_mode() {
@@ -367,8 +405,10 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     if video && !widgets::get().is_empty() {
         draw_sensor_pills(c);
     }
-    if video {
+    if video && buttons_shown() {
         draw_video_buttons(c);
+    }
+    if video {
         clock_pill(c);
         stats_pill(c);
     }
@@ -394,7 +434,8 @@ fn clock_pill(c: &mut Canvas) {
 fn clock_rect() -> (i32, i32, i32, i32) {
     let k = m();
     let h = pill_h(k.f);
-    (k.s(6), k.h - k.s(6) - h, k.f.text_width("00:00:00") + k.s(14), h)
+    let (dx, dy) = nudge();
+    (k.s(6) + dx, k.h - k.s(6) - h + dy, k.f.text_width("00:00:00") + k.s(14), h)
 }
 
 /// `t` cut with "…" so it fits in `max` px (normal font).
@@ -420,13 +461,15 @@ fn draw_sensor_pills(c: &mut Canvas) {
     // keep clear of the battery pill (top-right), the buttons (right) and the toast (bottom)
     let max = if battery::get().present { k.s(120) } else { k.w - k.s(28) - if k.big { video_btn_w(false) } else { 0 } };
     let (ph, step) = (pill_h(k.f), pill_h(k.f) + k.s(4));
-    let mut y = k.s(6);
+    let (dx, dy) = nudge();
+    let x = k.s(6) + dx;
+    let mut y = k.s(6) + dy;
     if let Some(p) = widgets::link_problem() {
-        c.pill(k.f, k.s(6), y, &fit(p, max), RED, WHITE);
+        c.pill(k.f, x, y, &fit(p, max), RED, WHITE);
         y += step;
     }
     for w in widgets::get().iter().filter(|w| w.overlay && matches!(w.kind, Kind::Sensor | Kind::Contact)) {
-        if y + ph > k.view_h - k.s(36) {
+        if y - dy + ph > k.view_h - k.s(36) {
             break;
         }
         let t = widgets::text(w);
@@ -436,13 +479,13 @@ fn draw_sensor_pills(c: &mut Canvas) {
         let (bg, fg) = if widgets::is_on(w) == Some(true) && w.kind == Kind::Contact { (DOOR_OPEN, WHITE) } else { (PANEL, WHITE) };
         if w.kind == Kind::Contact {
             let t = fit(&short_state(&t), max - k.s(22));
-            let (x, pad) = (k.s(6), ph / 3);
+            let pad = ph / 3;
             let pw = k.f.text_width(&t) + 2 * pad + k.s(22);
             c.round_rect(x, y, pw, ph, ph / 2, bg);
             door_icon(c, x + pad, y + (ph - k.s(19) + 1) / 2, widgets::is_on(w) == Some(true), fg, bg);
             c.text(k.f, x + pad + k.s(22), y + pill_ty(k.f), &t, fg);
         } else {
-            c.pill(k.f, k.s(6), y, &fit(&t, max), bg, fg);
+            c.pill(k.f, x, y, &fit(&t, max), bg, fg);
         }
         y += step;
     }
@@ -584,8 +627,9 @@ fn video_btn_w(shutter: bool) -> i32 {
 fn video_rect(shutter: bool, slot: usize) -> (i32, i32, i32, i32) {
     let k = m();
     let (bw, bh, gap) = (video_btn_w(shutter), k.s(if shutter { 32 } else { 30 }), k.s(6));
-    let x = k.w - k.s(6) - bw;
-    let y0 = (k.h - (3 * bh + 2 * gap)) / 2;
+    let (dx, dy) = nudge();
+    let x = k.w - k.s(6) - bw + dx;
+    let y0 = (k.h - (3 * bh + 2 * gap)) / 2 + dy;
     (x, y0 + slot as i32 * (bh + gap), bw, bh)
 }
 
@@ -918,11 +962,29 @@ pub fn slot_at(x: i32, y: i32) -> Option<usize> {
     })
 }
 
+/// A finger went down at (x, y): shows the buttons over the video. Landing on a hidden button
+/// only reveals it (the tap of that touch is dropped). Returns the slot to highlight.
+pub fn touch_down(x: i32, y: i32) -> Option<usize> {
+    let hidden = !buttons_shown();
+    show_buttons();
+    let slot = slot_at(x, y);
+    let reveal = hidden && slot.is_some() && view() == View::Video;
+    REVEAL.store(reveal, Ordering::Relaxed);
+    if reveal {
+        None
+    } else {
+        slot
+    }
+}
+
 /// Tap at (x, y): a button slot acts like the hardware button; a switch tile on the widget
 /// board toggles that switch.
 pub fn tap(x: i32, y: i32) {
     if grid_mode() {
         return crate::grid::tap(x, y);
+    }
+    if REVEAL.swap(false, Ordering::Relaxed) && slot_at(x, y).is_some() {
+        return; // this touch only showed the hidden buttons
     }
     if let Some(slot) = slot_at(x, y) {
         return press(slot);

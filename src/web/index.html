@@ -1056,6 +1056,15 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             <input id="ib" type="range" min="0" max="30" step="5">
             <p class="hint">0% là tắt hẳn đèn nền.</p>
           </div>
+          <div class="field">
+            <label for="nf">Tắt màn ban đêm (giờ bắt đầu, giờ kết thúc)</label>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input id="nf" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Từ giờ">
+              <span class="muted">đến</span>
+              <input id="nt" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Đến giờ">
+            </div>
+            <p class="hint">Trong khung giờ này, không dùng 2 phút thì màn tắt hẳn để nghỉ, tránh lưu vết hình. Chạm, bấm nút hoặc có thông báo thì sáng lại, hết giờ thì tự sáng. Đặt hai số bằng nhau để tắt tính năng.</p>
+          </div>
           <div class="field narrow">
             <span class="lbl" id="vm-l">Chế độ xem</span>
             <div class="seg" role="radiogroup" aria-labelledby="vm-l" id="vm">
@@ -3371,6 +3380,7 @@ function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
   $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
   $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
+  $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6;
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
   if (![...$('sr').options].some((o) => o.value === res)) $('sr').add(new Option(res.replace('x', '×'), res));
@@ -3600,6 +3610,7 @@ function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
   return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     idle_min: Math.max(0, Math.min(120, +$('im').value || 0)), idle_bl: +$('ib').value,
+    night_from: Math.max(0, Math.min(23, +$('nf').value || 0)), night_to: Math.max(0, Math.min(23, +$('nt').value || 0)),
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
 }
 async function saveTune() {

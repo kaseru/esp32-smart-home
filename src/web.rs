@@ -38,7 +38,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 const LIVE_KEYS: [&str; 2] = ["zgw_host", "zgw_key"];
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 17] = ["idle_min", "idle_bl", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 19] = ["idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;

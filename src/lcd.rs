@@ -185,7 +185,9 @@ fn ms_to_ticks(ms: u32) -> TickType_t {
     (ms * configTICK_RATE_HZ / 1000).max(1)
 }
 
+const CMD_SLPIN: u8 = 0x10;
 const CMD_SLPOUT: u8 = 0x11;
+const CMD_DISPOFF: u8 = 0x28;
 const CMD_INVOFF: u8 = 0x20;
 const CMD_INVON: u8 = 0x21;
 const CMD_DISPON: u8 = 0x29;
@@ -455,6 +457,20 @@ impl Screen {
         self.cmd(CMD_MADCTL, &[self.madctl]);
         self.gap = if swap { (gap, 0) } else { (0, gap) };
         self.flush_all();
+    }
+
+    /// Panel off (sleep in: the glass is no longer driven, so the liquid crystal rests; the
+    /// display RAM is kept) or back on. Both controllers want 120 ms after sleep out.
+    pub fn set_panel_off(&mut self, off: bool) {
+        stage(2);
+        if off {
+            self.cmd(CMD_DISPOFF, &[]);
+            self.cmd(CMD_SLPIN, &[]);
+        } else {
+            self.cmd(CMD_SLPOUT, &[]);
+            unsafe { vTaskDelay(ms_to_ticks(120)) };
+            self.cmd(CMD_DISPON, &[]);
+        }
     }
 
     pub fn canvas(&mut self) -> Canvas<'_> {
