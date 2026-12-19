@@ -159,6 +159,107 @@ fn draw_stats(c: &mut Canvas) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum StatIcon {
+    Cpu,
+    Ram,
+    Temp,
+}
+
+/// Pixel icons on a 10 px tall grid (scaled like the rest), drawn with fills only so they
+/// also work on the translucent pill over the video: (x, y, w, h) rects.
+const ICON_CPU: &[(i32, i32, i32, i32)] = &[
+    (3, 0, 1, 2), (6, 0, 1, 2), (3, 8, 1, 2), (6, 8, 1, 2), // pins top / bottom
+    (0, 3, 2, 1), (0, 6, 2, 1), (8, 3, 2, 1), (8, 6, 2, 1), // pins left / right
+    (2, 2, 6, 1), (2, 7, 6, 1), (2, 3, 1, 4), (7, 3, 1, 4), // body
+    (4, 4, 2, 2),                                           // die
+];
+const ICON_RAM: &[(i32, i32, i32, i32)] = &[
+    (0, 1, 10, 1), (0, 6, 10, 1), (0, 2, 1, 4), (9, 2, 1, 4), // board
+    (2, 3, 2, 2), (6, 3, 2, 2),                               // chips
+    (1, 7, 1, 2), (3, 7, 1, 2), (6, 7, 1, 2), (8, 7, 1, 2),   // contacts, notch in the middle
+];
+const ICON_TEMP: &[(i32, i32, i32, i32)] = &[
+    (2, 0, 2, 1), (1, 1, 1, 6), (4, 1, 1, 6), // tube
+    (2, 3, 2, 4),                             // mercury
+    (1, 6, 4, 4), (0, 7, 6, 2),               // bulb
+];
+
+impl StatIcon {
+    fn rects(self) -> &'static [(i32, i32, i32, i32)] {
+        match self {
+            StatIcon::Cpu => ICON_CPU,
+            StatIcon::Ram => ICON_RAM,
+            StatIcon::Temp => ICON_TEMP,
+        }
+    }
+
+    /// Width on the 240 px grid.
+    fn w(self) -> i32 {
+        match self {
+            StatIcon::Temp => 6,
+            _ => 10,
+        }
+    }
+}
+
+/// One item of the system line: icon, value, colour.
+type Stat = (StatIcon, String, u16);
+
+/// Always-visible system line: CPU (average of the 2 cores), free internal RAM (KB), chip
+/// temperature, each tinted amber / red when it gets high.
+fn stat_parts() -> Vec<Stat> {
+    let m = sysmon::get();
+    let cpu = (m.cpu[0] + m.cpu[1]) / 2;
+    let kb = m.ram_free >> 10;
+    let mut v = vec![
+        (StatIcon::Cpu, format!("{cpu}%"), if cpu > 90 { RED } else if cpu > 75 { AMBER } else { WHITE }),
+        (StatIcon::Ram, format!("{kb}K"), if kb < 20 { RED } else if kb < 40 { AMBER } else { WHITE }),
+    ];
+    if !m.temp_c.is_nan() {
+        let t = m.temp_c.round() as i32;
+        v.push((StatIcon::Temp, format!("{t}°"), if t > 70 { RED } else if t > 60 { AMBER } else { WHITE }));
+    }
+    v
+}
+
+fn stat_part_w(k: &M, (i, t, _): &Stat) -> i32 {
+    k.s(i.w()) + k.s(3) + k.f.text_width(t)
+}
+
+fn stat_width(k: &M, parts: &[Stat]) -> i32 {
+    parts.iter().map(|p| stat_part_w(k, p)).sum::<i32>() + k.s(6) * (parts.len() as i32 - 1).max(0)
+}
+
+/// Draws the parts from `x` on the text line starting at `y`.
+fn draw_stat_line(c: &mut Canvas, x: i32, y: i32, parts: &[Stat]) {
+    let k = m();
+    let iy = y + (k.f.line_height as i32 - k.s(10)) / 2;
+    let mut x = x;
+    for p in parts {
+        let (icon, t, col) = p;
+        for &(dx, dy, w, h) in icon.rects() {
+            let (x0, y0) = (k.s(dx), k.s(dy));
+            c.fill(x + x0, iy + y0, k.s(dx + w) - x0, k.s(dy + h) - y0, *col);
+        }
+        c.text(k.f, x + k.s(icon.w()) + k.s(3), y, t, *col);
+        x += stat_part_w(&k, p) + k.s(6);
+    }
+}
+
+/// Stats pill over the video: bottom-right next to the clock, or just above the clock when
+/// there is no room beside it (small screen).
+fn stats_pill(c: &mut Canvas) {
+    let k = m();
+    let (cx, cy, cw, h) = clock_rect();
+    let pad = k.s(7);
+    let parts = stat_parts();
+    let w = stat_width(&k, &parts) + 2 * pad;
+    let (x, y) = if cx + cw + k.s(6) + w <= k.w - k.s(6) { (k.w - k.s(6) - w, cy) } else { (cx, cy - h - k.s(4)) };
+    c.round_rect_a(x, y, w, h, h / 2, BLACK, 9);
+    draw_stat_line(c, x + pad, y + pill_ty(k.f), &parts);
+}
+
 pub fn toast(msg: &str, col: u16, ms: u64) {
     crate::tune::wake("thông báo");
     *TOAST.lock().unwrap() = Some(Toast {
@@ -269,6 +370,7 @@ pub fn overlay(c: &mut Canvas, video: bool) {
     if video {
         draw_video_buttons(c);
         clock_pill(c);
+        stats_pill(c);
     }
     if let Some(t) = TOAST.lock().unwrap().as_ref() {
         if Instant::now() < t.until {
@@ -628,7 +730,18 @@ fn draw_board(c: &mut Canvas) {
         Some(p) => (p, AMBER),
         None => ("Thiết bị", WHITE),
     };
-    c.text(k.f, 8, 4, head, col);
+    // stats right-aligned before the battery; the plain "Thiết bị" title gives way when the
+    // row is too narrow for both (a link problem always stays)
+    let bat = if battery::get().present && crate::tune::show_bat() { k.s(BAT_W) + k.s(10) } else { 0 };
+    let parts = stat_parts();
+    let sx = k.w - 8 - bat - stat_width(&k, &parts);
+    let fits = sx >= 8 + k.f.text_width(head) + k.s(10);
+    if fits || col != WHITE {
+        c.text(k.f, 8, 4, head, col);
+    }
+    if fits || col == WHITE {
+        draw_stat_line(c, sx, 4, &parts);
+    }
     draw_battery(c, k.w - 8, 4);
     if list.is_empty() {
         c.text_center(k.f, k.w / 2, k.view_h * 4 / 9, "Chưa có widget", WHITE);
@@ -755,7 +868,14 @@ fn paint_info(c: &mut Canvas) {
                 }
             }
         }
-        c.text(k.f, 12, k.view_h - k.s(22), concat!("v", env!("CARGO_PKG_VERSION")), MUTED);
+        let ver = concat!("v", env!("CARGO_PKG_VERSION"));
+        let vy = k.view_h - k.s(22);
+        let parts = stat_parts();
+        let sx = k.w - 12 - stat_width(&k, &parts);
+        if sx >= 12 + k.f.text_width(ver) + k.s(8) {
+            c.text(k.f, 12, vy, ver, MUTED); // the version gives way on a narrow screen
+        }
+        draw_stat_line(c, sx, vy, &parts);
     }
 }
 
