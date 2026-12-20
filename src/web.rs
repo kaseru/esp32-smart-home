@@ -37,6 +37,10 @@ const FONTS: [(&str, &[u8]); 3] = [
     ("/f/500.woff2", include_bytes!("web/bvp-medium.woff2")),
     ("/f/600.woff2", include_bytes!("web/bvp-semibold.woff2")),
 ];
+/// "Thêm vào màn hình chính": web app manifest + app icon (512 px PNG rendered from web/icon.svg,
+/// full-bleed so it is also a maskable icon; iOS uses it as the apple-touch-icon).
+const MANIFEST: &str = r##"{"id":"/","name":"Domus","short_name":"Domus","description":"Điều khiển nhà","start_url":"/","scope":"/","display":"standalone","background_color":"#FAFAF9","theme_color":"#FAFAF9","icons":[{"src":"/icon.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"/icon.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}"##;
+const ICON: &[u8] = include_bytes!("web/icon-512.png");
 
 /// Keys of /api/config applied without a reboot.
 const LIVE_KEYS: [&str; 2] = ["zgw_host", "zgw_key"];
@@ -481,7 +485,7 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 60, // 56 used (v0.7.48: + login/remember); over the limit start() fails and the panel stays offline
+        max_uri_handlers: 64, // 58 used (v0.7.48: + login/remember, manifest, icon); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -514,6 +518,17 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             Ok(())
         })?;
     }
+
+    // Public like the page: the browser fetches them before anybody signs in.
+    s.fn_handler("/manifest.webmanifest", Method::Get, |req| -> HResult {
+        req.into_response(200, None, &[("Content-Type", "application/manifest+json"), ("Cache-Control", "public, max-age=86400")])?
+            .write_all(MANIFEST.as_bytes())?;
+        Ok(())
+    })?;
+    s.fn_handler("/icon.png", Method::Get, |req| -> HResult {
+        req.into_response(200, None, &[("Content-Type", "image/png"), ("Cache-Control", "public, max-age=604800")])?.write_all(ICON)?;
+        Ok(())
+    })?;
 
     // Who am I: {"required": password set?, "ok": logged in?, "user": admin user name}
     // Diagnostics: per-task CPU / stack and the 2-hour history.

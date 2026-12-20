@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Domus</title>
+<meta name="theme-color" content="#FAFAF9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1015" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Domus">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230075D9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1Z'/%3E%3C/svg%3E">
 <style>
 @font-face{font-family:"Be Vietnam Pro";font-weight:400;font-display:swap;src:url(/f/400.woff2) format("woff2")}
@@ -449,6 +456,16 @@ dialog.rule .df{margin-top:0}
 .hk-qr svg{display:block;width:100%;height:100%}
 .hk-code{font:600 28px/36px "Be Vietnam Pro",system-ui,sans-serif;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .hk-steps{margin:0;padding-left:18px;color:var(--muted-fg)}.hk-steps li+li{margin-top:4px}
+/* ---- "Thêm vào màn hình chính" */
+.inst{align-items:center}.inst>svg{color:var(--primary)}.inst .t p+p{margin-top:2px}
+.inst .btn.icon{width:32px;height:32px;margin:-4px -8px -4px 0}
+.isteps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.isteps li{display:flex;gap:12px;align-items:flex-start}
+.isteps .n{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;border-radius:50%;
+  background:var(--primary-tint);color:var(--primary);font-size:13px;font-weight:600}
+.isteps .ic{display:inline-flex;vertical-align:-4px;padding:2px;border:1px solid var(--border);border-radius:6px;margin:0 2px}
+.isteps .ic .i{width:16px;height:16px}
+.isteps-t{font-size:14px;font-weight:600;margin:0}
 .hk-acc{list-style:none;margin:0;padding:0 20px;border-top:1px solid var(--border)}
 .hk-acc li{display:flex;gap:12px;align-items:center;justify-content:space-between;min-height:44px;padding:8px 0}
 .hk-acc li+li{border-top:1px solid var(--border)}
@@ -571,6 +588,9 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
@@ -603,6 +623,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <div class="head">
     <div class="brand"><svg class="i"><use href="#i-home"/></svg>Domus</div>
     <span class="grow"></span>
+    <button id="inst-btn" class="btn ghost icon hidden" type="button" aria-label="Thêm vào màn hình chính" title="Thêm vào màn hình chính"><svg class="i"><use href="#i-phone"/></svg></button>
     <button id="logout" class="btn ghost icon hidden" type="button" aria-label="Đăng xuất" title="Đăng xuất"><svg class="i"><use href="#i-logout"/></svg></button>
   </div>
   <nav class="nav" id="nav">
@@ -622,6 +643,12 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <form id="cfg" class="main" novalidate>
   <div id="warn-net" class="alert bad hidden" role="alert">
     <svg class="i"><use href="#i-alert"/></svg><div class="t"><p>Mất kết nối tới thiết bị, đang thử lại…</p></div>
+  </div>
+  <div id="inst" class="alert info-note inst hidden" role="region" aria-label="Thêm vào màn hình chính">
+    <svg class="i"><use href="#i-phone"/></svg>
+    <div class="t"><p><b>Mở nhanh hơn từ màn hình chính</b></p><p class="muted small">Thêm biểu tượng Domus lên điện thoại này, mở bằng một chạm như một app.</p></div>
+    <button id="inst-add" class="btn primary" type="button">Thêm</button>
+    <button id="inst-x" class="btn ghost icon" type="button" aria-label="Ẩn" title="Ẩn"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
   <div id="stuck" class="alert bad hidden" role="alert">
     <svg class="i"><use href="#i-alert"/></svg><div class="t"><p><b>Thiết bị đang kẹt.</b> <span id="stuck-t"></span></p>
@@ -1358,6 +1385,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <div class="dh"><h2 id="dlg-t"></h2><p class="muted" id="dlg-d"></p></div>
   <div class="df"><button class="btn" type="button" value="no">Huỷ</button><button class="btn primary" type="button" value="yes" id="dlg-ok"></button></div>
 </dialog>
+<dialog id="adlg" aria-labelledby="adlg-t" aria-describedby="adlg-d">
+  <div class="dh"><h2 id="adlg-t">Thêm vào màn hình chính</h2><p class="muted" id="adlg-d">Mở Domus bằng một chạm, toàn màn hình như một app. Phiên đăng nhập được ghi nhớ.</p></div>
+  <div class="dlg-b" id="adlg-b"></div>
+  <div class="df"><button class="btn primary" type="button" id="adlg-ok">Đã hiểu</button></div>
+</dialog>
 <dialog id="wdlg" class="wide" aria-labelledby="wdlg-t">
   <form id="wform" novalidate>
     <div class="dh"><h2 id="wdlg-t">Thêm widget</h2></div>
@@ -1575,10 +1607,60 @@ $('logout').onclick = async () => {
   lastAutoLogin = Date.now(); session.ok = false; loginView();
 };
 
+// ---------- "Thêm vào màn hình chính" (manifest + /icon.png from web.rs). Android Chrome over
+// HTTPS (the tunnel's domain) installs with one tap; elsewhere a dialog shows the steps.
+const INST_HIDE = 'domus-inst-hidden';
+let instPrompt = null, instDone = false;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instPrompt = e; });
+window.addEventListener('appinstalled', () => { instDone = true; instPrompt = null; instView(); });
+function instPlatform() {
+  const ua = navigator.userAgent;
+  // iPadOS says it is a Mac; touch support gives it away
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+  return /Android/.test(ua) ? 'android' : 'other';
+}
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const canInstall = () => !instDone && !standalone() && instPlatform() !== 'other';
+function instView() {
+  show('inst-btn', canInstall());
+  let hidden = false; try { hidden = !!localStorage.getItem(INST_HIDE); } catch (e) {}
+  show('inst', canInstall() && !hidden);
+}
+function instSteps(kind) {
+  const ic = (id) => `<span class="ic"><svg class="i"><use href="#i-${id}"/></svg></span>`;
+  const ua = navigator.userAgent;
+  const first = kind === 'android' ? `Trong Chrome, bấm nút menu ${ic('dots')} ở góc trên bên phải.`
+    : /CriOS/.test(ua) ? `Trong Chrome, bấm nút Chia sẻ ${ic('share')} ở bên phải thanh địa chỉ.`
+    : /EdgiOS|FxiOS|OPiOS|YaBrowser/.test(ua) ? `Mở menu của trình duyệt, bấm Chia sẻ ${ic('share')}.`
+    : `Trong Safari, bấm nút Chia sẻ ${ic('share')} ở thanh công cụ.`;
+  const rows = kind === 'android'
+    ? [first, 'Chọn <b>Thêm vào màn hình chính</b> hoặc <b>Cài đặt ứng dụng</b>.', 'Bấm <b>Thêm</b>. Biểu tượng Domus sẽ hiện trên màn hình chính.']
+    : [first, 'Kéo xuống, chọn <b>Thêm vào MH chính</b>.', 'Bấm <b>Thêm</b>. Biểu tượng Domus sẽ hiện trên màn hình chính.'];
+  return `<ol class="isteps">${rows.map((r, i) => `<li><span class="n">${i + 1}</span><span>${r}</span></li>`).join('')}</ol>`;
+}
+async function openInstall() {
+  if (instPrompt) {
+    const e = instPrompt; instPrompt = null;
+    e.prompt();
+    const c = await e.userChoice.catch(() => null);
+    if (c && c.outcome === 'accepted') { instDone = true; instView(); }
+    return;
+  }
+  const k = instPlatform();
+  $('adlg-b').innerHTML = k === 'other'
+    ? `<p class="isteps-t">iPhone / iPad</p>${instSteps('ios')}<p class="isteps-t">Android</p>${instSteps('android')}`
+    : instSteps(k);
+  $('adlg').showModal();
+}
+$('adlg-ok').onclick = () => $('adlg').close();
+$('inst-add').onclick = openInstall;
+$('inst-btn').onclick = openInstall;
+$('inst-x').onclick = () => { try { localStorage.setItem(INST_HIDE, '1'); } catch (e) {} show('inst', false); };
+
 async function startApp() {
   remoteView(); // before the app shows: no flash of the LAN-only menu items through the tunnel
   view('v-app');
-  show('logout', session.required);
+  show('logout', session.required); instView();
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
   poll(); loadWidgets(); loadRules(true); if (!session.remote) loadHw(); page = null; route(); refreshRemember();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden && Date.now() >= retryAt) poll(); }, 2000);
