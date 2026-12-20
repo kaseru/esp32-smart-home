@@ -4,6 +4,9 @@
 //!   hw                 -> print the hardware setup (board, pins)
 //!   hw {"board":...}   -> check + save, then reboot ("hw zc154" / "hw s3_35" = preset)
 //!   heap               -> internal RAM by block size, largest blocks, task stacks
+//!   tunnel             -> Cloudflare Tunnel state (build with --features tunnel)
+//!   tunnel <token>     -> save + connect (or the whole `cloudflared ... --token xxx` line); `tunnel off` forgets it;
+//!                         `tunnel pause` / `tunnel resume` stop / restart it, token kept (RAM only)
 //!   reboot
 
 use std::io::Write;
@@ -55,6 +58,21 @@ fn handle(line: &str) {
                     println!("OK");
                     web::request_reboot();
                 }
+                Err(e) => println!("ERR {e}"),
+            }
+        }
+    } else if let Some(arg) = line.strip_prefix("tunnel") {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            println!("{}", crate::tunnel::status_line());
+        } else if arg == "pause" || arg == "resume" {
+            crate::tunnel::pause(arg == "pause");
+            println!("OK");
+        } else {
+            // NVS write on the main task: this thread's stack is in PSRAM
+            let arg = arg.to_string();
+            match crate::on_main(move || crate::tunnel::save_token(&arg)).unwrap_or(Err("busy".into())) {
+                Ok(()) => println!("OK"),
                 Err(e) => println!("ERR {e}"),
             }
         }

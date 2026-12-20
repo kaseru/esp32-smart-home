@@ -14,3 +14,10 @@ MCU = "esp32s3"
 # Used only when IDF_PATH is not set (tools/build.sh points it at the local ESP-IDF checkout).
 ESP_IDF_VERSION = "v5.5.1"
 ESP_IDF_SDKCONFIG_DEFAULTS = "sdkconfig.defaults"
+# C code built by crates through cc-rs (ring, for the tunnel feature). Left alone, cc-rs picks the
+# generic xtensa-esp-elf-gcc, whose default core is big endian: the link then fails with
+# "compiled for a big endian system". The esp32s3 wrapper carries the right core config.
+CC_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-gcc"
+AR_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-ar"
+# Like ESP-IDF's own C: without long calls the linker stops at "call8: call target out of range".
+CFLAGS_xtensa_esp32s3_espidf = "-mlongcalls"

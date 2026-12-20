@@ -275,7 +275,7 @@ tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<a
 python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial
 ```
 
-Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 4 MB) được ghi lúc nạp; esp-idf-sys không
+Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 6 MB; trước v0.7.46 là 4 MB, đổi bảng phải nạp qua cáp) được ghi lúc nạp; esp-idf-sys không
 dùng `CONFIG_PARTITION_TABLE_CUSTOM`.
 
 Font sinh lại bằng `tools/genfont.py <font.ttf> <px> font_16 src/fonts/font_16.rs`

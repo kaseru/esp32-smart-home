@@ -1,6 +1,6 @@
 [package]
 name = "domus"
-version = "0.7.45"
+version = "0.7.47"
 edition = "2021"
 rust-version = "1.82"
 description = "Domus: màn hình nhà thông minh trên ESP32-S3 (camera đầu thu Dahua, Tuya, Zigbee, tự động, Telegram, Apple Home, in qua LAN)"
@@ -31,8 +31,28 @@ aes = "0.8"
 md-5 = "0.10"
 base64 = "0.22"
 
+# Remote access through a Cloudflare Tunnel (plans/CLOUDFLARE_TUNNEL_PLAN.md). Off by default:
+# `cargo build --release --features tunnel` (tools/build.sh --features tunnel).
+libcfd = { version = "0.4.1", default-features = false, features = ["named-tunnel", "h2-edge"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util"], optional = true }
+tokio-util = { version = "0.7", default-features = false, features = ["compat"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["io", "std"], optional = true }
+http1 = { package = "http", version = "1", optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+# rustls' crypto (pulled in by libcfd). ring has no random source for esp-idf unless asked: this one
+# calls esp_fill_random, a true RNG while Wi-Fi is on (always, on this panel).
+ring = { version = "0.17", features = ["less-safe-getrandom-espidf"], optional = true }
+# Same rustls as libcfd's: TLS 1.3 AES-128-GCM is swapped for the ESP32-S3 AES hardware (src/tunnel.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+
+[features]
+default = []
+tunnel = ["dep:libcfd", "dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:http1", "dep:tracing", "dep:ring", "dep:rustls"]
+
 [build-dependencies]
 embuild = "0.33"
+# gzip of the web page at build time (src/web/index.html -> OUT_DIR), pure Rust
+flate2 = "1"
 
 # Remote ESP-IDF components (managed by the IDF component manager).
 [[package.metadata.esp-idf-sys.extra_components]]

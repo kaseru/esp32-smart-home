@@ -28,6 +28,10 @@ pub fn ota_progress() -> i32 {
 }
 
 const PAGE: &str = include_str!("web/index.html");
+/// The page gzip-compressed at build time (build.rs), sent to every browser that accepts gzip.
+const PAGE_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
+/// Changes with the page: a browser holding this copy gets 304 and nothing is sent again.
+const PAGE_ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/index.etag"));
 const FONTS: [(&str, &[u8]); 3] = [
     ("/f/400.woff2", include_bytes!("web/bvp-regular.woff2")),
     ("/f/500.woff2", include_bytes!("web/bvp-medium.woff2")),
@@ -65,9 +69,42 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn check_login(user: &str, pass: &str) -> bool {
+/// Wrong passwords in a row before logins are refused for LOCK_FOR (plans/CLOUDFLARE_TUNNEL_PLAN.md
+/// stage 4). One counter for everybody: behind the tunnel every visitor has the same address.
+const MAX_FAILS: u8 = 5;
+const LOCK_FOR: Duration = Duration::from_secs(5 * 60);
+/// (wrong passwords in a row, locked until)
+static FAILS: Mutex<(u8, Option<Instant>)> = Mutex::new((0, None));
+
+enum Login {
+    Ok,
+    Bad,
+    /// Seconds left of the lock.
+    Locked(u64),
+}
+
+/// Checks a user / password pair (/api/login and Basic auth). While locked, even the right
+/// password is refused, so guessing gains nothing.
+fn check_login(user: &str, pass: &str) -> Login {
+    let mut f = FAILS.lock().unwrap();
+    if let Some(until) = f.1 {
+        let now = Instant::now();
+        if now < until {
+            return Login::Locked((until - now).as_secs() + 1);
+        }
+        *f = (0, None);
+    }
     let c = config::get();
-    !c.admin_pass.is_empty() && same(user, admin_user(&c)) && same(pass, &c.admin_pass)
+    if !c.admin_pass.is_empty() && same(user, admin_user(&c)) && same(pass, &c.admin_pass) {
+        f.0 = 0;
+        return Login::Ok;
+    }
+    f.0 = f.0.saturating_add(1);
+    if f.0 >= MAX_FAILS {
+        f.1 = Some(Instant::now() + LOCK_FOR);
+        log::warn!("đăng nhập: sai mật khẩu {MAX_FAILS} lần liên tiếp, khoá đăng nhập {} phút", LOCK_FOR.as_secs() / 60);
+    }
+    Login::Bad
 }
 
 fn new_session() -> String {
@@ -101,17 +138,45 @@ fn is_authed(req: &Req<'_, '_>) -> bool {
         .and_then(|h| h.strip_prefix("Basic "))
         .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
         .and_then(|d| String::from_utf8(d).ok())
-        .and_then(|s| s.split_once(':').map(|(u, p)| check_login(u, p)))
+        .and_then(|s| s.split_once(':').map(|(u, p)| matches!(check_login(u, p), Login::Ok)))
         .unwrap_or(false)
 }
 
-/// Passes the request through when logged in, otherwise answers 401 (JSON, no browser popup).
-fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
-    if is_authed(&req) {
-        return Ok(Some(req));
+/// Request came in through the Cloudflare Tunnel. The tunnel adds this header itself and passes
+/// only a fixed list of the visitor's headers, so it can't be faked from outside (and on the LAN
+/// setting it only narrows what the sender may do).
+fn is_remote(req: &Req<'_, '_>) -> bool {
+    req.header(REMOTE_HEADER).is_some()
+}
+const REMOTE_HEADER: &str = "X-Domus-Remote";
+
+/// What a remote visitor may use: home control (widgets, Zigbee things, door), automation rules
+/// and printing, plus the status / config reads the page needs. No camera, screen, diagnostics,
+/// settings, OTA or reboot.
+fn remote_allowed(method: Method, path: &str) -> bool {
+    match path {
+        "/api/status" | "/api/config" | "/api/zgw/things" | "/api/print/state" => method == Method::Get,
+        "/api/widgets" | "/api/widget" | "/api/zgw/command" | "/api/door" | "/api/rules" | "/api/rules/run"
+        | "/api/printer" | "/api/printer/find" | "/api/print/start" | "/api/print/data" | "/api/print/cancel" => true,
+        _ => false,
     }
-    send(req, 401, "application/json", br#"{"error":"login"}"#)?;
-    Ok(None)
+}
+
+/// Passes the request through when logged in, otherwise answers 401 (JSON, no browser popup).
+/// Through the tunnel only the remote_allowed() API is reachable (403 for the rest).
+fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
+    if !is_authed(&req) {
+        send(req, 401, "application/json", br#"{"error":"login"}"#)?;
+        return Ok(None);
+    }
+    if is_remote(&req) {
+        let path = req.uri().split('?').next().unwrap_or("");
+        if !remote_allowed(req.method(), path) {
+            send(req, 403, "text/plain; charset=utf-8", "Không dùng được khi truy cập từ xa.".as_bytes())?;
+            return Ok(None);
+        }
+    }
+    Ok(Some(req))
 }
 
 fn send(req: Req<'_, '_>, status: u16, ctype: &str, body: &[u8]) -> HResult {
@@ -147,6 +212,8 @@ fn status_json() -> String {
         "rssi": net::rssi(),
         "uptime": unsafe { esp_timer_get_time() } / 1_000_000,
         "last_reset": crate::last_reset(),
+        // remote access (Cloudflare Tunnel): {"built", "token", "status", "error", "hostnames"}
+        "tunnel": crate::tunnel::status_json(),
         "stuck": crate::stuck(),
         "heap_int": unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL) },
         "heap_psram": unsafe { heap_caps_get_free_size(MALLOC_CAP_SPIRAM) },
@@ -432,14 +499,24 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 56, // 53 used (v0.7.45: + print start / data / state / cancel); over the limit start() fails and the panel stays offline
+        max_uri_handlers: 60, // 55 used (v0.7.46: + tunnel get / set); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
     // The page itself is public; it shows the login form until /api/session says ok.
     s.fn_handler("/", Method::Get, |req| -> HResult {
-        req.into_response(200, None, &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")])?
-            .write_all(PAGE.as_bytes())?;
+        let base = [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache"), ("ETag", PAGE_ETAG), ("Vary", "Accept-Encoding")];
+        if req.header("If-None-Match").is_some_and(|v| v.split(',').any(|t| t.trim() == PAGE_ETAG)) {
+            req.into_response(304, None, &base)?;
+            return Ok(());
+        }
+        if req.header("Accept-Encoding").is_some_and(|v| v.contains("gzip")) {
+            let mut h = base.to_vec();
+            h.push(("Content-Encoding", "gzip"));
+            req.into_response(200, None, &h)?.write_all(PAGE_GZ)?;
+        } else {
+            req.into_response(200, None, &base)?.write_all(PAGE.as_bytes())?;
+        }
         Ok(())
     })?;
 
@@ -491,7 +568,8 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
 
     s.fn_handler("/api/session", Method::Get, |req| -> HResult {
         let c = config::get();
-        let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c) });
+        // remote: came through the tunnel, the page shows only Widget / Tự động / In
+        let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c), "remote": is_remote(&req) });
         send(req, 200, "application/json", body.to_string().as_bytes())
     })?;
 
@@ -502,9 +580,16 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let user = j.get("user").and_then(|v| v.as_str()).unwrap_or("");
         let pass = j.get("pass").and_then(|v| v.as_str()).unwrap_or("");
-        if !check_login(user.trim(), pass) {
-            std::thread::sleep(std::time::Duration::from_millis(800)); // slow down guessing
-            return send(req, 401, "text/plain; charset=utf-8", "Sai tên đăng nhập hoặc mật khẩu".as_bytes());
+        match check_login(user.trim(), pass) {
+            Login::Ok => {}
+            Login::Bad => {
+                std::thread::sleep(std::time::Duration::from_millis(800)); // slow down guessing
+                return send(req, 401, "text/plain; charset=utf-8", "Sai tên đăng nhập hoặc mật khẩu".as_bytes());
+            }
+            Login::Locked(s) => {
+                let msg = format!("Sai mật khẩu quá {MAX_FAILS} lần. Đăng nhập bị khoá, thử lại sau {} phút.", s.div_ceil(60));
+                return send(req, 429, "text/plain; charset=utf-8", msg.as_bytes());
+            }
         }
         let cookie = format!("sid={}; Path=/; HttpOnly; SameSite=Strict", new_session());
         req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
@@ -792,6 +877,26 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
 
     // Telegram notifications (notify.rs): GET = settings (token masked) + recent events,
     // POST = save the settings (applied live).
+    // Remote access through a Cloudflare Tunnel (plans/CLOUDFLARE_TUNNEL_PLAN.md). POST {"token": ...}
+    // saves and connects at once (no reboot); "" disconnects and forgets the token.
+    s.fn_handler("/api/tunnel", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        send(req, 200, "application/json", crate::tunnel::status_json().to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/tunnel", Method::Post, |req| -> HResult {
+        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 2048)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let token = j.get("token").and_then(|v| v.as_str()).unwrap_or("");
+        match crate::tunnel::save_token(token) {
+            Ok(()) => send(req, 200, "application/json", crate::tunnel::status_json().to_string().as_bytes()),
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
     s.fn_handler("/api/notify", Method::Get, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         let body = json!({ "settings": notify::get().masked(), "status": notify::status_json() }).to_string();

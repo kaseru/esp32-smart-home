@@ -27,6 +27,7 @@ mod rules;
 mod sysmon;
 mod touch;
 mod tune;
+mod tunnel;
 mod tuya;
 mod ui;
 mod web;
@@ -245,6 +246,7 @@ fn main() -> anyhow::Result<()> {
     notify::start();
     rules::start();
     weather::start();
+    tunnel::start();
     tune::wifi_started();
     let _sntp = EspSntp::new_default()?;
 

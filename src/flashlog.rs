@@ -1,7 +1,7 @@
 //! Debug log kept in flash, so it survives a reset or a power cut (the RAM log of weblog.rs
 //! does not). Read with GET /api/log, wiped with POST /api/log/clear once the debugging is done.
 //!
-//! It lives in flash no partition uses (the partitions end at 0x820000 of 16 MB; OTA cannot
+//! It lives in flash no partition uses (the partitions end at 0xC20000 of 16 MB; OTA cannot
 //! change the partition table): NSECT sectors of 4 KB used as a ring. Each sector starts with a
 //! 4-byte sequence number (erased = 0xFFFFFFFF); lines follow as text ending in '\n', and the
 //! first 0xFF byte marks the end. Lines are only appended, a sector is erased once per 4 KB of
