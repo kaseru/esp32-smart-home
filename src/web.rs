@@ -43,7 +43,7 @@ const MANIFEST: &str = r##"{"id":"/","name":"Domus","short_name":"Domus","descri
 const ICON: &[u8] = include_bytes!("web/icon-512.png");
 
 /// Keys of /api/config applied without a reboot.
-const LIVE_KEYS: [&str; 3] = ["zgw_host", "zgw_key", "zgw_on"];
+const LIVE_KEYS: [&str; 4] = ["zgw_host", "zgw_key", "zgw_on", "tuya_on"];
 
 /// Keys accepted by /api/tune.
 const TUNE_KEYS: [&str; 19] = ["idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
@@ -651,15 +651,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             .as_object()
             .map(|a| a.iter().filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k.clone()).collect())
             .unwrap_or_default();
-        // Only the gateway changed: the zgw task reconnects with the new address / key, no reboot.
+        // Only the gateway / the on-off switches changed: the zgw and tuya tasks reconnect, no reboot.
         let live = ok && changed.iter().all(|k| LIVE_KEYS.contains(&k.as_str()));
         log::info!("config: {n} keys applied, changed {changed:?}, saved={ok}, reboot={}", ok && !live);
         if !ok {
             return send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes());
         }
         if live {
-            if !changed.is_empty() {
+            if changed.iter().any(|k| k.starts_with("zgw_")) {
                 zgw::reconnect();
+            }
+            if changed.iter().any(|k| k == "tuya_on") {
+                tuya::reconnect();
             }
             let body = json!({ "reboot": false, "msg": "Đã lưu, áp dụng ngay" }).to_string();
             return send(req, 200, "application/json", body.as_bytes());

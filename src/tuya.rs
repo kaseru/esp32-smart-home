@@ -35,6 +35,9 @@ struct Cmd {
 const MAX_DPS: usize = 64;
 
 static CONNECTED: AtomicBool = AtomicBool::new(false);
+/// Set when Tuya is switched on / off from the web page: the open session ends, the task
+/// re-reads the config (no reboot).
+static RECONNECT: AtomicBool = AtomicBool::new(false);
 /// Last reported value per (cid, dp); cid "" = the Wi-Fi device itself.
 static DPS: Mutex<Vec<(String, String, Value)>> = Mutex::new(Vec::new());
 /// Bumped whenever a reported value changes (the panel redraws on change).
@@ -50,6 +53,9 @@ pub fn configured() -> bool {
 }
 pub fn connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
+}
+pub fn reconnect() {
+    RECONNECT.store(true, Ordering::Relaxed);
 }
 /// Last reported value of DP `dp` of device `cid`.
 pub fn value(cid: &str, dp: u8) -> Option<Value> {
@@ -273,6 +279,10 @@ fn run_session(cfg: Config, rx: &Receiver<Cmd>) -> std::io::Result<()> {
     let (mut last_rx, mut last_hb, mut last_q) = (Instant::now(), Instant::now(), Instant::now());
     let mut gen = widgets::gen();
     loop {
+        if RECONNECT.swap(false, Ordering::Relaxed) {
+            log::info!("tuya: settings changed, closing");
+            return Ok(());
+        }
         if let Ok(c) = rx.try_recv() {
             s.send_cmd(&c)?;
         }
@@ -322,6 +332,7 @@ fn task(rx: Receiver<Cmd>) {
     loop {
         CONNECTED.store(false, Ordering::Relaxed);
         let cfg = config::get();
+        RECONNECT.store(false, Ordering::Relaxed);
         if !is_configured(&cfg) || net::sta_state() != net::StaState::Connected {
             std::thread::sleep(Duration::from_secs(1));
             continue;

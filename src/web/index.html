@@ -985,7 +985,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== Kết nối ======== -->
   <section class="page hidden" id="p-conn" aria-labelledby="h-conn">
     <div class="page-h">
-      <div class="t"><h1 id="h-conn">Kết nối</h1><p class="muted">Mạng, đầu thu camera và nguồn thiết bị cho widget. Gateway Zigbee áp dụng ngay; Wi‑Fi, đầu thu, Tuya lưu xong thiết bị khởi động lại.</p></div>
+      <div class="t"><h1 id="h-conn">Kết nối</h1><p class="muted">Mạng, đầu thu camera và nguồn thiết bị cho widget. Gateway Zigbee và công tắc bật/tắt áp dụng ngay; Wi‑Fi, đầu thu, cài đặt Tuya lưu xong thiết bị khởi động lại.</p></div>
     </div>
     <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="conn"><button type="button" role="tab" id="tab-conn-wifi" data-t="wifi" aria-selected="false" tabindex="-1">Wi‑Fi<span class="dot hidden" id="tdot-conn-wifi"></span></button><button type="button" role="tab" id="tab-conn-nvr" data-t="nvr" aria-selected="false" tabindex="-1">Đầu thu<span class="dot hidden" id="tdot-conn-nvr"></span></button><button type="button" role="tab" id="tab-conn-zgw" data-t="zgw" aria-selected="false" tabindex="-1">Zigbee<span class="dot hidden" id="tdot-conn-zgw"></span></button><button type="button" role="tab" id="tab-conn-tuya" data-t="tuya" aria-selected="false" tabindex="-1">Tuya<span class="dot hidden" id="tdot-conn-tuya"></span></button><button type="button" role="tab" id="tab-conn-hk" data-t="hk" aria-selected="false" tabindex="-1">Apple Home<span class="dot hidden" id="tdot-conn-hk"></span></button></div>
     <section data-t="wifi" class="card" id="g-wifi" aria-labelledby="h-wifi">
@@ -3783,7 +3783,7 @@ const fields = () => [...form.querySelectorAll('[name]')];
 const ON_HINT = {
   zgw_on: ['Panel kết nối gateway và nhận trạng thái thiết bị Zigbee. Tắt hoặc bật áp dụng ngay.',
     'Đang tắt: giữ nguyên địa chỉ và khoá, panel không kết nối gateway. Widget Zigbee hiện "–".'],
-  tuya_on: ['Panel điều khiển thiết bị Tuya trong mạng nhà. Lưu xong thiết bị khởi động lại.',
+  tuya_on: ['Panel điều khiển thiết bị Tuya trong mạng nhà. Tắt hoặc bật áp dụng ngay.',
     'Đang tắt: giữ nguyên cài đặt, panel không kết nối Tuya. Widget Tuya hiện "–".'],
 };
 function syncOn() {
@@ -3820,7 +3820,7 @@ function readForm() {
   return o;
 }
 // settings the device applies without a reboot (same list as LIVE_KEYS in web.rs)
-const LIVE = ['zgw_host', 'zgw_key', 'zgw_on'];
+const LIVE = ['zgw_host', 'zgw_key', 'zgw_on', 'tuya_on'];
 function changedKeys() {
   const o = readForm();
   return Object.keys(o).filter((k) => (cfg[k] === '***' ? !!o[k] : String(o[k]) !== String(cfg[k])));
