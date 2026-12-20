@@ -195,7 +195,11 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .wc-h{display:flex;align-items:center;gap:12px;padding:14px 8px 0 16px;min-width:0}
 .wc-h .t{flex:1;min-width:0}
 .wc-h .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wc-h .acts{display:flex;gap:2px;flex:none;align-self:flex-start}
+.wc-h .acts{display:none;gap:2px;flex:none;align-self:flex-start}
+.wgrid.editing .wc-h .acts{display:flex}
+.wgrid:not(.editing) .wc-h{padding-right:16px}
+.wgrid.editing .wc{border-style:dashed;border-color:var(--input)}
+.btn.on{background:var(--primary-tint);border-color:var(--primary);color:var(--primary)}
 .wc-ic{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;flex:none;
   background:var(--muted);color:var(--muted-fg);transition:background-color .15s,color .15s}
 .wc-ic svg{width:20px;height:20px}
@@ -205,6 +209,7 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .wc.is-down .wc-b{opacity:.6}
 .wc-val{display:flex;align-items:baseline;gap:8px;font-size:28px;line-height:36px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .wc.is-alert .wc-val{color:var(--warning)}
+.wc-val.none{font-size:16px;line-height:24px;font-weight:500;color:var(--muted-fg)}
 .wc-st{font-weight:500}
 .switch.wc-tg{display:flex;width:100%;gap:12px;min-height:56px;padding:8px 14px;border:1px solid var(--border);border-radius:10px;
   background:var(--muted);transition:background-color .12s,border-color .12s}
@@ -584,6 +589,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div id="login-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
     <div class="field"><label for="lu">Tên đăng nhập</label><input id="lu" name="user" autocomplete="username" autocapitalize="off" value="admin"></div>
     <div class="field"><label for="lp">Mật khẩu</label><input id="lp" name="pass" type="password" autocomplete="current-password"></div>
+    <label class="chk"><input type="checkbox" id="lr" checked><span>Ghi nhớ đăng nhập trên trình duyệt này</span></label>
     <button class="btn primary lg" type="submit">Đăng nhập</button>
   </form>
 </div>
@@ -616,9 +622,6 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <form id="cfg" class="main" novalidate>
   <div id="warn-net" class="alert bad hidden" role="alert">
     <svg class="i"><use href="#i-alert"/></svg><div class="t"><p>Mất kết nối tới thiết bị, đang thử lại…</p></div>
-  </div>
-  <div id="remote-note" class="alert info-note hidden" role="note">
-    <svg class="i"><use href="#i-link"/></svg><div class="t"><p><b>Đang truy cập từ xa.</b> Chỉ dùng được Widget, Tự động và In. Camera và cài đặt chỉ mở được khi ở trong mạng nhà.</p></div>
   </div>
   <div id="stuck" class="alert bad hidden" role="alert">
     <svg class="i"><use href="#i-alert"/></svg><div class="t"><p><b>Thiết bị đang kẹt.</b> <span id="stuck-t"></span></p>
@@ -739,15 +742,17 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="page-h">
       <div class="t"><h1 id="h-we">Widget</h1><p class="muted">Điều khiển và xem công tắc, rèm, cảm biến lấy từ Gateway Zigbee hoặc Tuya. Thứ tự ở đây là thứ tự trên màn hình thiết bị; thay đổi áp dụng ngay.</p></div>
       <div class="actions">
-        <button id="we-sort" class="btn" type="button" aria-pressed="false"><svg class="i"><use href="#i-sort"/></svg><span>Sắp xếp</span></button>
-        <button id="we-import" class="btn" type="button" title="Thêm widget Tuya từ devices.json của tinytuya"><svg class="i"><use href="#i-file"/></svg>Nhập devices.json</button>
+        <button id="we-edit" class="btn" type="button"><svg class="i"><use href="#i-edit"/></svg>Chỉnh sửa</button>
+        <button id="we-sort" class="btn hidden" type="button" aria-pressed="false"><svg class="i"><use href="#i-sort"/></svg>Sắp xếp</button>
+        <button id="we-import" class="btn hidden" type="button" title="Thêm widget Tuya từ devices.json của tinytuya"><svg class="i"><use href="#i-file"/></svg>Nhập devices.json</button>
         <button id="we-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
+        <button id="we-done" class="btn primary hidden" type="button"><svg class="i"><use href="#i-check"/></svg>Xong</button>
       </div>
       <input id="we-file" type="file" accept=".json,application/json" class="hidden">
     </div>
     <div id="we-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t">Không tải được danh sách widget.</p>
       <button class="btn" type="button" id="we-retry">Thử lại</button></div>
-    <p class="hint hidden" id="we-sort-h">Kéo một dòng, hoặc dùng mũi tên, để đổi chỗ. Thứ tự tự lưu.</p>
+    <p class="hint hidden" id="we-mode-h" aria-live="polite"></p>
     <div id="we-list" class="wgrid" aria-label="Danh sách widget" aria-busy="true"></div>
     <ol id="we-sortl" class="card wsort hidden" aria-label="Thứ tự widget"></ol>
     <section id="we-blank" class="card hidden" aria-label="Chưa có widget"><div class="card-b"><div class="blank" role="status">
@@ -1455,7 +1460,10 @@ const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => $(id).classList.toggle('hidden', !on);
 const views = ['v-boot', 'v-login', 'v-app', 'v-reboot'];
 const view = (v) => views.forEach((x) => show(x, x === v));
-let cfg = null, session = null, timer = null, failures = 0;
+let cfg = null, session = null, timer = null, failures = 0, retryAt = 0;
+// while the device is unreachable (e.g. 530 through the tunnel) the status poll backs off 2→4→8…30 s
+// and the per-page 5 s polls stop, so a dead link is not hammered
+const netOk = () => failures < 2;
 
 // ---------- helpers
 let toastT;
@@ -1495,33 +1503,85 @@ async function boot() {
   if (session.required && !session.ok) return loginView();
   startApp();
 }
+// "Ghi nhớ đăng nhập" (src/session.rs): localStorage keeps the user name and a remember token
+// signed by the device (never the password). With the cookie gone or expired, the login view
+// trades the token for a new cookie by itself. Signing out drops the token, keeps the name.
+const SAVED_LOGIN = 'domus-login';
+const AUTO_LOGIN_GAP = 30000; // ms: never loop if the device keeps rejecting the new cookie
+let lastAutoLogin = 0, autoLogin = false;
+function savedLogin() {
+  try { const s = JSON.parse(localStorage.getItem(SAVED_LOGIN) || 'null'); return s && typeof s.u === 'string' ? s : null; }
+  catch (e) { return null; }
+}
+function saveLogin(u, t) { try { localStorage.setItem(SAVED_LOGIN, JSON.stringify(t ? { u, t } : { u })); } catch (e) {} }
+async function rememberLogin(token) {
+  const r = await fetch('/api/login/remember', { method: 'POST', body: JSON.stringify({ token }) });
+  if (!r.ok) { const e = new Error(await r.text()); e.status = r.status; throw e; }
+  return (await r.json()).remember;
+}
+// Swap the token for a fresh one at most daily while the page is in use, so it never runs out.
+async function refreshRemember() {
+  const s = savedLogin();
+  if (!s || !s.t || !session.required) return;
+  if (Date.now() / 1000 - parseInt(s.t.split('.')[2], 16) < 86400) return;
+  try { saveLogin(s.u, await rememberLogin(s.t)); } catch (e) { if (e.status === 401) saveLogin(s.u); }
+}
+function loginErr(msg) {
+  $('login-err').querySelector('.t').textContent = msg || 'Không kết nối được thiết bị, thử lại.';
+  show('login-err');
+}
+function loginBusy(on, text) {
+  const btn = $('login').querySelector('button');
+  $('login').inert = on; btn.disabled = on; btn.textContent = on ? text : 'Đăng nhập';
+}
 function loginView() {
   clearInterval(timer); timer = null;
-  view('v-login'); $('lp').value = ''; $('lp').focus();
+  if (autoLogin) return; // several requests got 401 at once: one sign-in is enough
+  view('v-login'); $('lp').value = '';
+  const saved = savedLogin();
+  if (saved) $('lu').value = saved.u;
+  if (!saved || !saved.t || Date.now() - lastAutoLogin < AUTO_LOGIN_GAP) { $('lp').focus(); return; }
+  // Remembered browser: sign in without asking, the form stays visible meanwhile.
+  lastAutoLogin = Date.now(); autoLogin = true;
+  show('login-err', false); loginBusy(true, 'Đang đăng nhập lại…');
+  rememberLogin(saved.t).then((t) => {
+    saveLogin(saved.u, t);
+    session = { ...session, required: true, ok: true };
+    autoLogin = false; loginBusy(false); startApp();
+  }, (e) => {
+    autoLogin = false; loginBusy(false);
+    if (e.status === 401) saveLogin(saved.u); // a rejected token is useless; a network error is not
+    loginErr(e.message); $('lp').focus();
+  });
 }
 $('login').onsubmit = async (e) => {
   e.preventDefault();
-  const btn = e.target.querySelector('button'), err = $('login-err');
-  btn.disabled = true; btn.textContent = 'Đang đăng nhập…'; show('login-err', false);
+  const user = $('lu').value.trim(), remember = $('lr').checked;
+  loginBusy(true, 'Đang đăng nhập…'); show('login-err', false);
   try {
-    const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ user: $('lu').value.trim(), pass: $('lp').value }) });
+    const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ user, pass: $('lp').value, remember }) });
     if (!r.ok) throw new Error(await r.text());
-    session = { ...session, required: true, ok: true, user: $('lu').value.trim() };
-    startApp();
+    const j = await r.json();
+    if (remember) saveLogin(user, j.remember); else localStorage.removeItem(SAVED_LOGIN);
+    session = { ...session, required: true, ok: true, user };
+    loginBusy(false); startApp();
   } catch (x) {
-    err.querySelector('.t').textContent = x.message || 'Không kết nối được thiết bị, thử lại.';
-    show('login-err'); $('lp').select();
-  } finally { btn.disabled = false; btn.textContent = 'Đăng nhập'; }
+    loginBusy(false); loginErr(x.message); $('lp').select();
+  }
 };
-$('logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); session.ok = false; loginView(); };
+$('logout').onclick = async () => {
+  await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+  const s = savedLogin(); if (s) saveLogin(s.u);
+  lastAutoLogin = Date.now(); session.ok = false; loginView();
+};
 
 async function startApp() {
   remoteView(); // before the app shows: no flash of the LAN-only menu items through the tunnel
   view('v-app');
   show('logout', session.required);
   try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadWidgets(); loadRules(true); if (!session.remote) loadHw(); page = null; route();
-  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
+  poll(); loadWidgets(); loadRules(true); if (!session.remote) loadHw(); page = null; route(); refreshRemember();
+  clearInterval(timer); timer = setInterval(() => { if (!document.hidden && Date.now() >= retryAt) poll(); }, 2000);
 }
 
 // ---------- pages (#home, #cam…): each loads its slow data (snapshots, diagnostics) only when opened
@@ -1534,7 +1594,6 @@ function remoteView() {
   PAGES = r ? REMOTE_PAGES : ALL_PAGES;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('hidden', !PAGES.includes(a.dataset.p)));
   ALL_PAGES.forEach((x) => { if (!PAGES.includes(x)) show('p-' + x, false); });
-  show('remote-note', r);
 }
 function route() {
   const p = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : PAGES[0];
@@ -1547,12 +1606,12 @@ function route() {
   if (p === 'home' && Date.now() - screenAt > 30000) loadScreen();
   if (p === 'cam' && !cams.length) loadCameras();
   if (p === 'perf') { drawChart(); loadDiag(); }
-  if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && !$('rdlg').open && loadRules(true), 5000); }
-  if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && loadNotify(true), 5000); }
+  if (p === 'auto') { loadRules(); diagTimer = setInterval(() => !document.hidden && netOk() && !$('rdlg').open && loadRules(true), 5000); }
+  if (p === 'notify') { loadNotify(false); diagTimer = setInterval(() => !document.hidden && netOk() && loadNotify(true), 5000); }
   if (p === 'print') loadPrinter();
-  if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden) { loadZgwSys(); loadHk(); } }, 5000); }
+  if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden && netOk()) { loadZgwSys(); loadHk(); } }, 5000); }
   if (p === 'sys' && !gd) loadGrid();
-  if (p === 'sys') { loadPreview(); loadDiag();diagTimer = setInterval(() => !document.hidden && loadDiag(), 5000); }
+  if (p === 'sys') { loadPreview(); loadDiag(); diagTimer = setInterval(() => !document.hidden && netOk() && loadDiag(), 5000); }
 }
 window.addEventListener('hashchange', () => { if (cfg) route(); });
 // gateway health (RAM, CPU, temperature…), asked only while the Kết nối page is open
@@ -1927,8 +1986,12 @@ function fillScreen(s) {
 // ---------- status
 async function poll() {
   let s;
-  try { s = await (await api('/api/status')).json(); failures = 0; show('warn-net', false); }
-  catch (e) { if (e.message !== 'login' && ++failures >= 2) show('warn-net'); return; }
+  try { s = await (await api('/api/status')).json(); failures = 0; retryAt = 0; show('warn-net', false); }
+  catch (e) {
+    if (e.message === 'login') return;
+    if (++failures >= 2) { show('warn-net'); retryAt = Date.now() + Math.min(30000, 2000 << Math.min(failures - 1, 4)); }
+    return;
+  }
   $('meta').textContent = `v${s.version}${s.ip ? ' · ' + s.ip : ''}`;
   fillScreen(s);
   const cam = { 0: ['', 'Camera tắt'], 1: ['warn', 'Đang kết nối'], 2: ['ok', 'Đang xem'], 3: ['bad', 'Lỗi camera'] }[s.cam_state] || ['', 'Camera'];
@@ -1990,7 +2053,7 @@ async function poll() {
 // ---------- widgets on the dashboard (values come with /api/status)
 const KIND = { shutter: 'Rèm / cửa cuốn', switch: 'Công tắc', sensor: 'Cảm biến số', contact: 'Cảm biến bật/tắt' };
 let wgSig = '', wgAdd = false, wgUp = [];
-let wgLive = new Map(), wcCards = [], wcSig = '', wSorting = false, wSortTimer = null, wDrag = null;
+let wgLive = new Map(), wcCards = [], wcSig = '', wMode = '', wSortTimer = null, wDrag = null;
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function icon(id) { const n = 'http://www.w3.org/2000/svg', g = document.createElementNS(n, 'svg'), u = document.createElementNS(n, 'use'); g.setAttribute('class', 'i'); u.setAttribute('href', '#' + id); g.append(u); return g; }
 async function widgetCmd(i, a, btn, okMsg) {
@@ -2144,7 +2207,7 @@ function wcUpdate() {
       r.st.textContent = text || 'Chưa rõ vị trí';
       r.c.classList.toggle('is-on', on === true);
     } else {
-      r.v.textContent = text || '–';
+      r.v.textContent = text || 'Chưa có giá trị'; r.v.classList.toggle('none', !text);
       if (r.w.kind === 'contact') {
         r.c.classList.toggle('is-alert', on === true);
         r.ic.firstChild.firstChild.setAttribute('href', on ? '#i-door-o' : '#i-door-c');
@@ -2192,17 +2255,19 @@ async function wSaveOrder() {
     if (!r.ok) throw new Error(await r.text());
     wl = await r.json(); toast('Đã lưu thứ tự'); poll();
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không lưu được thứ tự, thử lại.', true); await loadWidgets(); return; }
-  if (!wSorting) renderEditor();
+  if (wMode !== 'sort') renderEditor();
 }
-function setSorting(on) {
-  wSorting = on;
-  const b = $('we-sort'); b.setAttribute('aria-pressed', String(on));
-  b.className = 'btn' + (on ? ' primary' : ''); b.firstChild.firstChild.setAttribute('href', on ? '#i-check' : '#i-sort');
-  b.lastChild.textContent = on ? 'Xong' : 'Sắp xếp';
-  if (!on && wSortTimer) { clearTimeout(wSortTimer); wSaveOrder(); }
+// edit mode: edit / delete / reorder / import only show here, so a tap on the cards cannot delete by mistake
+function setWMode(m) {
+  const was = wMode;
+  wMode = m;
+  if (was === 'sort' && m !== 'sort' && wSortTimer) { clearTimeout(wSortTimer); wSaveOrder(); }
   renderEditor();
+  $(m ? 'we-done' : 'we-edit').focus();
 }
-$('we-sort').onclick = () => setSorting(!wSorting);
+$('we-edit').onclick = () => setWMode('edit');
+$('we-done').onclick = () => setWMode('');
+$('we-sort').onclick = () => setWMode(wMode === 'sort' ? 'edit' : 'sort');
 // drag to reorder (mouse); touch screens use the arrows
 $('we-sortl').addEventListener('dragstart', (e) => {
   const li = e.target.closest('li'); if (!li) return;
@@ -2223,11 +2288,22 @@ $('we-sortl').addEventListener('dragend', () => {
   if (to !== from) wMove(from, to); else renderSort();
 });
 function renderEditor() {
-  const box = $('we-list'), n = wl.length, sorting = wSorting && n > 1;
-  if (wSorting && n < 2) wSorting = false;
+  const box = $('we-list'), n = wl.length;
+  if (wlLoaded && !n) wMode = '';
+  if (wMode === 'sort' && n < 2) wMode = 'edit';
+  const sorting = wMode === 'sort', editing = !!wMode;
   show('we-err', wlErr);
   show('we-blank', wlLoaded && !n); show('we-list', !wlErr && !sorting && (!wlLoaded || !!n));
-  show('we-sortl', sorting); show('we-sort-h', sorting); show('we-sort', n > 1);
+  show('we-sortl', sorting);
+  show('we-edit', !editing && n > 0); show('we-done', editing);
+  show('we-sort', editing && n > 1); show('we-import', editing || (wlLoaded && !n));
+  const sb = $('we-sort'); sb.setAttribute('aria-pressed', String(sorting)); sb.classList.toggle('on', sorting);
+  $('we-add').className = 'btn' + (editing ? '' : ' primary');
+  box.classList.toggle('editing', wMode === 'edit');
+  const h = $('we-mode-h');
+  h.textContent = sorting ? 'Kéo một dòng, hoặc dùng mũi tên, để đổi chỗ. Thứ tự tự lưu.'
+    : editing ? 'Đang chỉnh sửa: bấm biểu tượng bút để sửa, thùng rác để xoá widget. Bấm Xong khi sửa xong.' : '';
+  show('we-mode-h', editing);
   $('we-add').disabled = $('we-import').disabled = n >= MAXW || sorting;
   $('nav-wg-n').textContent = n || '';
   $('we-count').textContent = n && !sorting ? `${n} / ${MAXW} widget. Khi tắt camera, màn hình thiết bị hiện ${SLOTS} widget đầu thành ô; công tắc và rèm điều khiển được bằng nút.` : '';

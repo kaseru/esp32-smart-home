@@ -50,11 +50,9 @@ type HResult = anyhow::Result<()>;
 // ---------------------------------------------------------------- auth
 //
 // Admin account = (admin_user, admin_pass). No password set -> the UI is open (the page warns).
-// Browsers log in through POST /api/login and get an HttpOnly session cookie (kept in RAM, so a
-// reboot logs everybody out); scripts can keep using Basic auth (tools/ota.sh).
-
-const MAX_SESSIONS: usize = 6;
-static SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// Browsers log in through POST /api/login and get a signed HttpOnly session cookie that survives
+// a reboot, plus an optional remember token (session.rs); scripts can keep using Basic auth
+// (tools/ota.sh).
 
 fn admin_user(c: &config::Config) -> &str {
     if c.admin_user.is_empty() {
@@ -107,32 +105,16 @@ fn check_login(user: &str, pass: &str) -> Login {
     Login::Bad
 }
 
-fn new_session() -> String {
-    let tok: String = (0..4).map(|_| format!("{:08x}", unsafe { esp_random() })).collect();
-    let mut s = SESSIONS.lock().unwrap();
-    if s.len() >= MAX_SESSIONS {
-        s.remove(0);
-    }
-    s.push(tok.clone());
-    tok
-}
-
 fn session_cookie(req: &Req<'_, '_>) -> Option<String> {
-    req.header("Cookie")?
-        .split(';')
-        .filter_map(|kv| kv.trim().strip_prefix("sid="))
-        .map(str::to_string)
-        .next()
+    crate::session::from_header(req.header("Cookie")?)
 }
 
 fn is_authed(req: &Req<'_, '_>) -> bool {
     if config::get().admin_pass.is_empty() {
         return true;
     }
-    if let Some(sid) = session_cookie(req) {
-        if SESSIONS.lock().unwrap().iter().any(|t| same(t, &sid)) {
-            return true;
-        }
+    if session_cookie(req).is_some_and(|sid| crate::session::cookie_ok(&sid)) {
+        return true;
     }
     req.header("Authorization")
         .and_then(|h| h.strip_prefix("Basic "))
@@ -499,7 +481,7 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 60, // 55 used (v0.7.46: + tunnel get / set); over the limit start() fails and the panel stays offline
+        max_uri_handlers: 60, // 56 used (v0.7.48: + login/remember); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -570,7 +552,14 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let c = config::get();
         // remote: came through the tunnel, the page shows only Widget / Tự động / In
         let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c), "remote": is_remote(&req) });
-        send(req, 200, "application/json", body.to_string().as_bytes())
+        // Sliding expiry: the page asks this on every load, so a browser in use stays signed in.
+        let renewed = session_cookie(&req).and_then(|sid| crate::session::renew(&sid)).map(|n| crate::session::set_cookie(&n));
+        let mut h = vec![("Content-Type", "application/json"), ("Cache-Control", "no-store")];
+        if let Some(c) = &renewed {
+            h.push(("Set-Cookie", c));
+        }
+        req.into_response(200, None, &h)?.write_all(body.to_string().as_bytes())?;
+        Ok(())
     })?;
 
     s.fn_handler("/api/login", Method::Post, |mut req| -> HResult {
@@ -591,15 +580,37 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 return send(req, 429, "text/plain; charset=utf-8", msg.as_bytes());
             }
         }
-        let cookie = format!("sid={}; Path=/; HttpOnly; SameSite=Strict", new_session());
+        // "remember": also a remember token for localStorage (session.rs)
+        let remember = j.get("remember").and_then(|v| v.as_bool()).unwrap_or(false);
+        let (cookie, token) = crate::session::sign_in(remember);
+        let cookie = crate::session::set_cookie(&cookie);
         req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
-            .write_all(b"{}")?;
+            .write_all(json!({ "remember": token }).to_string().as_bytes())?;
+        Ok(())
+    })?;
+
+    // Sign in with a remember token instead of the password: {"token"} -> new cookie +
+    // {"remember": new token}. Also used by a signed-in page to swap its token daily.
+    s.fn_handler("/api/login/remember", Method::Post, |mut req| -> HResult {
+        let Some(body) = read_body(&mut req, 512)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let token = j.get("token").and_then(|v| v.as_str()).unwrap_or("");
+        let old = session_cookie(&req);
+        let Some((cookie, token)) = crate::session::use_remember(token, old.as_deref()) else {
+            std::thread::sleep(Duration::from_millis(300));
+            return send(req, 401, "text/plain; charset=utf-8", "Phiên đăng nhập đã hết hạn, nhập lại mật khẩu.".as_bytes());
+        };
+        let cookie = crate::session::set_cookie(&cookie);
+        req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
+            .write_all(json!({ "remember": token }).to_string().as_bytes())?;
         Ok(())
     })?;
 
     s.fn_handler("/api/logout", Method::Post, |req| -> HResult {
         if let Some(sid) = session_cookie(&req) {
-            SESSIONS.lock().unwrap().retain(|t| t != &sid);
+            crate::session::sign_out(&sid);
         }
         req.into_response(200, None, &[("Set-Cookie", "sid=; Path=/; Max-Age=0")])?.write_all(b"{}")?;
         Ok(())

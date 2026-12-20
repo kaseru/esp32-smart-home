@@ -116,7 +116,7 @@ chỉ đọc dòng `Cookie` đầu nên mất phiên (401 ngay sau đăng nhập
 **Đổi theo yêu cầu (2026-12-20, v0.7.47)**: qua tên miền chỉ dùng được Widget, Tự động, In (điều khiển nhà từ xa),
 không có camera, màn hình, chẩn đoán, cài đặt, OTA, khởi động lại. Tunnel gắn header `X-Domus-Remote: 1` vào mọi
 request (khách không tự gửi được vì tunnel chỉ chuyển danh sách header cố định); `src/web.rs` `remote_allowed()` trả
-403 cho API ngoài danh sách; `/api/session` báo `remote`, trang ẩn các mục khác và hiện dòng "Đang truy cập từ xa".
+403 cho API ngoài danh sách; `/api/session` báo `remote`, trang ẩn các mục khác.
 Đã thử qua tên miền: API được phép trả 200, API khác 403, trong LAN vẫn đủ; Chrome (desktop + mobile) chỉ thấy 3 mục,
 không có request lỗi. Chuyển mục từ xa giờ chỉ tải vài trăm byte đến 2 KB (trước: ảnh màn hình 113 KB, chẩn đoán 13 KB).
 

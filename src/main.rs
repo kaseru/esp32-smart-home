@@ -24,6 +24,7 @@ mod nvr;
 mod printer;
 mod rtsp;
 mod rules;
+mod session;
 mod sysmon;
 mod touch;
 mod tune;
