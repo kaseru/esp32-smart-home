@@ -43,7 +43,7 @@ static SEQ: AtomicU32 = AtomicU32::new(1);
 static TX: OnceLock<SyncSender<Cmd>> = OnceLock::new();
 
 fn is_configured(c: &Config) -> bool {
-    !c.tuya_ip.is_empty() && !c.tuya_id.is_empty() && c.tuya_key.len() == 16
+    c.tuya_on != 0 && !c.tuya_ip.is_empty() && !c.tuya_id.is_empty() && c.tuya_key.len() == 16
 }
 pub fn configured() -> bool {
     is_configured(&config::get())

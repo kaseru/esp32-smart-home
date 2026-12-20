@@ -43,7 +43,7 @@ const MANIFEST: &str = r##"{"id":"/","name":"Domus","short_name":"Domus","descri
 const ICON: &[u8] = include_bytes!("web/icon-512.png");
 
 /// Keys of /api/config applied without a reboot.
-const LIVE_KEYS: [&str; 2] = ["zgw_host", "zgw_key"];
+const LIVE_KEYS: [&str; 3] = ["zgw_host", "zgw_key", "zgw_on"];
 
 /// Keys accepted by /api/tune.
 const TUNE_KEYS: [&str; 19] = ["idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];

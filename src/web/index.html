@@ -501,6 +501,16 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 @keyframes rot{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
+/* page tabs: one card group at a time on long settings pages */
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:2px;margin:-2px -2px 0}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:var(--muted-fg);font:500 14px/20px "Be Vietnam Pro",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.tabs button:hover{background:var(--hover);color:var(--fg)}
+.tabs button[aria-selected=true]{background:var(--primary-tint);color:var(--primary);font-weight:600}
+.tabs button:focus-visible{outline-offset:0}
+.tabs .dot{width:6px;height:6px;border-radius:50%;background:var(--warning)}.tabs .dot.bad{background:var(--destructive)}
+.tab-off{display:none!important}
 /* ---- responsive */
 @media (max-width:1100px){.row{grid-template-columns:1fr}}
 /* narrow: the sidebar becomes a sticky top bar with a scrolling tab row */
@@ -525,6 +535,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 @media (max-width:640px){
   .nt-chat{grid-template-columns:minmax(0,1fr) auto;padding-left:12px}.nt-chat .nid{grid-row:2;grid-column:1}
   .main{padding:16px 16px 140px;gap:16px}
+  .tabs{margin:-2px -16px 0;padding:2px 16px}
   .page-h h1{font-size:20px;line-height:28px}
   .page-h .actions{width:100%}.page-h .actions .btn{flex:1}
   .card-f{padding:12px 16px}
@@ -727,7 +738,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="t"><h1 id="h-cam">Camera</h1><p class="muted" id="cam-sub">Chọn camera để xem trên màn hình thiết bị</p></div>
       <button id="cam-reload" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Tải lại ảnh</button>
     </div>
-    <section class="card" aria-label="Danh sách camera">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="cam"><button type="button" role="tab" id="tab-cam-list" data-t="list" aria-selected="false" tabindex="-1">Camera<span class="dot hidden" id="tdot-cam-list"></span></button><button type="button" role="tab" id="tab-cam-sub" data-t="sub" aria-selected="false" tabindex="-1">Luồng phụ<span class="dot hidden" id="tdot-cam-sub"></span></button></div>
+    <section data-t="list" class="card" aria-label="Danh sách camera">
       <div class="card-b">
         <div class="cam-opt">
           <button id="show-cam" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Hiện camera trên thiết bị</button>
@@ -743,7 +755,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           <button class="btn" type="button" id="cam-retry">Thử lại</button></div>
       </div>
     </section>
-    <section class="card" aria-labelledby="h-sub">
+    <section data-t="sub" class="card" aria-labelledby="h-sub">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-server"/></svg></div>
         <div class="t"><h2 id="h-sub">Luồng phụ trên đầu thu</h2><p class="muted small"><span id="sub-scr">Màn hình chỉ 240×180 điểm ảnh</span>: luồng nhỏ, ít khung hình là đủ và giảm mạnh tải giải mã. Chỉ đổi luồng phụ của kênh đang xem, luồng ghi hình không bị ảnh hưởng.</p></div></div>
       <div class="card-b stack">
@@ -800,7 +812,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="t"><p><b>Panel chưa có giờ.</b> Giờ lấy qua Internet khi có mạng; tới lúc đó kịch bản theo lịch và điều kiện khung giờ, ngày chưa chạy.</p></div></div>
     <div id="ru-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t">Không tải được danh sách kịch bản.</p>
       <button class="btn" type="button" id="ru-retry">Thử lại</button></div>
-    <section class="card" aria-label="Danh sách kịch bản">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="auto"><button type="button" role="tab" id="tab-auto-list" data-t="list" aria-selected="false" tabindex="-1">Kịch bản<span class="dot hidden" id="tdot-auto-list"></span></button><button type="button" role="tab" id="tab-auto-hist" data-t="hist" aria-selected="false" tabindex="-1">Lịch sử<span class="dot hidden" id="tdot-auto-hist"></span></button></div>
+    <section data-t="list" class="card" aria-label="Danh sách kịch bản">
       <div id="ru-list" class="we-list" aria-busy="true"><div class="we-row"><span class="skel">Đang tải danh sách kịch bản</span></div></div>
       <div id="ru-blank" class="card-b hidden"><div class="blank" role="status">
         <div class="ring"><svg class="i"><use href="#i-zap"/></svg></div>
@@ -809,11 +822,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div></div>
       <p class="card-f muted small" id="ru-count"></p>
     </section>
-    <div class="alert info-note ru-note"><svg class="i"><use href="#i-alert"/></svg>
+    <div data-t="list" class="alert info-note ru-note"><svg class="i"><use href="#i-alert"/></svg>
       <div class="t"><p>Kịch bản chỉ chạy khi panel đang bật và có Wi‑Fi. Việc an toàn như có nước thì tắt bơm, có khói thì bật còi nên đặt ngay trên gateway Zigbee: gateway tự chạy kể cả khi panel tắt.</p></div>
       <a class="btn" id="ru-zgw" href="http://zgw.local" target="_blank" rel="noopener">Mở trang gateway</a></div>
 
-    <section class="card" aria-labelledby="h-ruh">
+    <section data-t="hist" class="card" aria-labelledby="h-ruh">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
         <div class="t"><h2 id="h-ruh">Lịch sử</h2><p class="muted small">30 lần chạy gần nhất từ lúc khởi động</p></div></div>
       <div id="ru-hist" aria-live="polite"></div>
@@ -829,7 +842,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     </div>
     <div id="nt-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><div class="t"><p><b>Chưa gửi được thông báo.</b> <span id="nt-err-t"></span></p></div></div>
 
-    <section class="card" aria-labelledby="h-ntb">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="notify"><button type="button" role="tab" id="tab-notify-tg" data-t="tg" aria-selected="false" tabindex="-1">Bot và người nhận<span class="dot hidden" id="tdot-notify-tg"></span></button><button type="button" role="tab" id="tab-notify-ev" data-t="ev" aria-selected="false" tabindex="-1">Báo khi<span class="dot hidden" id="tdot-notify-ev"></span></button><button type="button" role="tab" id="tab-notify-log" data-t="log" aria-selected="false" tabindex="-1">Gần đây<span class="dot hidden" id="tdot-notify-log"></span></button></div>
+    <section data-t="tg" class="card" aria-labelledby="h-ntb">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-bell"/></svg></div>
         <div class="t"><h2 id="h-ntb">Bot Telegram</h2><p class="muted small">Tạo một bot, mọi người nhận dùng chung</p></div></div>
       <div class="card-b stack">
@@ -839,7 +853,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" aria-labelledby="h-ntc">
+    <section data-t="tg" class="card" aria-labelledby="h-ntc">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-users"/></svg></div>
         <div class="t"><h2 id="h-ntc">Người nhận</h2><p class="muted small">Tối đa 10: cá nhân, nhóm hoặc kênh</p></div><span class="val" id="nt-cnt"></span></div>
       <div id="nt-chats"></div>
@@ -858,7 +872,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" aria-labelledby="h-nte">
+    <section data-t="ev" class="card" aria-labelledby="h-nte">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-alert"/></svg></div>
         <div class="t"><h2 id="h-nte">Báo khi</h2><p class="muted small">Sự cố của panel và nguồn thiết bị</p></div></div>
       <div class="card-b stack">
@@ -873,7 +887,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" aria-labelledby="h-nth">
+    <section data-t="log" class="card" aria-labelledby="h-nth">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
         <div class="t"><h2 id="h-nth">Gần đây</h2><p class="muted small">30 sự kiện mới nhất từ lúc khởi động</p></div><span class="val" id="nt-q"></span></div>
       <div id="nt-evs"></div>
@@ -973,7 +987,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="page-h">
       <div class="t"><h1 id="h-conn">Kết nối</h1><p class="muted">Mạng, đầu thu camera và nguồn thiết bị cho widget. Gateway Zigbee áp dụng ngay; Wi‑Fi, đầu thu, Tuya lưu xong thiết bị khởi động lại.</p></div>
     </div>
-    <section class="card" id="g-wifi" aria-labelledby="h-wifi">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="conn"><button type="button" role="tab" id="tab-conn-wifi" data-t="wifi" aria-selected="false" tabindex="-1">Wi‑Fi<span class="dot hidden" id="tdot-conn-wifi"></span></button><button type="button" role="tab" id="tab-conn-nvr" data-t="nvr" aria-selected="false" tabindex="-1">Đầu thu<span class="dot hidden" id="tdot-conn-nvr"></span></button><button type="button" role="tab" id="tab-conn-zgw" data-t="zgw" aria-selected="false" tabindex="-1">Zigbee<span class="dot hidden" id="tdot-conn-zgw"></span></button><button type="button" role="tab" id="tab-conn-tuya" data-t="tuya" aria-selected="false" tabindex="-1">Tuya<span class="dot hidden" id="tdot-conn-tuya"></span></button><button type="button" role="tab" id="tab-conn-hk" data-t="hk" aria-selected="false" tabindex="-1">Apple Home<span class="dot hidden" id="tdot-conn-hk"></span></button></div>
+    <section data-t="wifi" class="card" id="g-wifi" aria-labelledby="h-wifi">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-wifi"/></svg></div>
         <div class="t"><h2 id="h-wifi">Wi‑Fi</h2><p class="muted small">Mạng thiết bị kết nối</p></div><span class="val" data-sum="wifi"></span></div>
       <div class="card-b grid2">
@@ -982,7 +997,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-nvr" aria-labelledby="h-nvr">
+    <section data-t="nvr" class="card" id="g-nvr" aria-labelledby="h-nvr">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-server"/></svg></div>
         <div class="t"><h2 id="h-nvr">Đầu thu Dahua</h2><p class="muted small">Địa chỉ, tài khoản, kênh camera hiển thị</p></div><span class="val" data-sum="nvr"></span></div>
       <div class="card-b stack">
@@ -1000,9 +1015,14 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-zgw" aria-labelledby="h-zgw">
+    <section data-t="zgw" class="card" id="g-zgw" aria-labelledby="h-zgw">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-link"/></svg></div>
         <div class="t"><h2 id="h-zgw">Gateway Zigbee</h2><p class="muted small" id="zgw-st">Gateway ESP32‑C6 (esp32-zigbee-router) trong mạng nhà</p></div><span class="val" data-sum="zgw"></span></div>
+      <div class="card-b stack">
+        <button id="zgw-on" class="switch" type="button" role="switch" aria-checked="true" data-on="zgw_on"><span class="tr"></span>Dùng gateway Zigbee</button>
+        <p class="hint" id="zgw-on-h"></p><input type="hidden" name="zgw_on" data-num>
+      </div>
+      <div id="zgw-body">
       <div id="zs" class="hidden" aria-live="polite">
         <div class="metrics">
           <div class="metric"><span class="l"><svg class="i"><use href="#i-temp"/></svg>Nhiệt độ chip</span>
@@ -1028,14 +1048,19 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <p class="zs-note small hidden" id="zs-note" role="status"></p>
       <div class="card-b grid2">
         <div class="field"><label for="zgw_host">Địa chỉ gateway</label><input id="zgw_host" name="zgw_host" maxlength="63" autocapitalize="off" spellcheck="false" placeholder="zgw.local"><p class="hint">Tên mDNS hoặc IP, thêm <code>:cổng</code> nếu khác 80. Để trống là dùng <code>zgw.local</code>.</p></div>
-        <div class="field"><label for="zgw_key">Khoá API</label><input id="zgw_key" name="zgw_key" type="password" data-secret autocomplete="new-password" maxlength="80" spellcheck="false"><p class="hint">Tạo ở trang gateway: Settings › API keys › Create key. Để trống là không dùng gateway.</p></div>
+        <div class="field"><label for="zgw_key">Khoá API</label><input id="zgw_key" name="zgw_key" type="password" data-secret autocomplete="new-password" maxlength="80" spellcheck="false"><p class="hint">Tạo ở trang gateway: Settings › API keys › Create key.</p></div>
+      </div>
       </div>
     </section>
 
-    <section class="card" id="g-tuya" aria-labelledby="h-tuya">
+    <section data-t="tuya" class="card" id="g-tuya" aria-labelledby="h-tuya">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-door"/></svg></div>
         <div class="t"><h2 id="h-tuya">Tuya LAN</h2><p class="muted small">Gateway Tuya hoặc thiết bị Wi‑Fi Tuya nối trực tiếp (giao thức 3.3)</p></div><span class="val" data-sum="tuya"></span></div>
-      <div class="card-b grid4">
+      <div class="card-b stack">
+        <button id="tuya-on" class="switch" type="button" role="switch" aria-checked="true" data-on="tuya_on"><span class="tr"></span>Dùng Tuya LAN</button>
+        <p class="hint" id="tuya-on-h"></p><input type="hidden" name="tuya_on" data-num>
+      </div>
+      <div class="card-b grid4" id="tuya-body">
         <div class="field"><label for="tuya_ip">IP gateway hoặc công tắc</label><input id="tuya_ip" name="tuya_ip" inputmode="decimal" maxlength="15"></div>
         <div class="field"><label for="tuya_ver">Phiên bản giao thức</label><input id="tuya_ver" name="tuya_ver" maxlength="3"></div>
         <div class="field"><label for="tuya_id">Device ID</label><input id="tuya_id" name="tuya_id" autocapitalize="off" maxlength="31"></div>
@@ -1043,7 +1068,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-hk" aria-labelledby="h-hk">
+    <section data-t="hk" class="card" id="g-hk" aria-labelledby="h-hk">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-home"/></svg></div>
         <div class="t"><h2 id="h-hk">Apple Home</h2><p class="muted small">Widget hiện trong ứng dụng Nhà trên iPhone, điều khiển được bằng Siri. Áp dụng ngay.</p></div><span class="val" id="hk-sum"></span></div>
       <div class="card-b stack">
@@ -1087,7 +1112,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="t"><h1 id="h-perf">Nhiệt độ và hiệu năng</h1><p class="muted">Theo dõi nhiệt độ chip và giảm tải để thiết bị mát hơn. Áp dụng ngay, không khởi động lại.</p></div>
       <span class="badge hidden" id="heat-badge" aria-live="polite"></span>
     </div>
-    <section class="card" aria-labelledby="h-hist">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="perf"><button type="button" role="tab" id="tab-perf-hist" data-t="hist" aria-selected="false" tabindex="-1">Nhiệt độ<span class="dot hidden" id="tdot-perf-hist"></span></button><button type="button" role="tab" id="tab-perf-tune" data-t="tune" aria-selected="false" tabindex="-1">Tối ưu<span class="dot hidden" id="tdot-perf-tune"></span></button></div>
+    <section data-t="hist" class="card" aria-labelledby="h-hist">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-temp"/></svg></div>
         <div class="t"><h2 id="h-hist">Nhiệt độ chip, 2 giờ gần nhất</h2><p class="muted small" id="hist-sub">Mỗi phút một điểm. Dùng để so trước và sau khi chỉnh tối ưu.</p></div></div>
       <div class="card-b">
@@ -1098,7 +1124,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" aria-labelledby="h-tune">
+    <section data-t="tune" class="card" aria-labelledby="h-tune">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-gauge"/></svg></div>
         <div class="t"><h2 id="h-tune">Tối ưu</h2><p class="muted small">Cài đặt đã lưu là mức trần; khi tự giảm nhiệt, thiết bị tạm hạ thấp hơn.</p></div></div>
       <div class="card-b">
@@ -1205,7 +1231,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="page-h">
       <div class="t"><h1 id="h-sys">Hệ thống</h1><p class="muted">Tài khoản quản trị, cập nhật firmware và chẩn đoán.</p></div>
     </div>
-    <section class="card" id="g-admin" aria-labelledby="h-admin">
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="sys"><button type="button" role="tab" id="tab-sys-admin" data-t="admin" aria-selected="false" tabindex="-1">Tài khoản<span class="dot hidden" id="tdot-sys-admin"></span></button><button type="button" role="tab" id="tab-sys-tun" data-t="tun" aria-selected="false" tabindex="-1">Truy cập từ xa<span class="dot hidden" id="tdot-sys-tun"></span></button><button type="button" role="tab" id="tab-sys-hw" data-t="hw" aria-selected="false" tabindex="-1">Phần cứng<span class="dot hidden" id="tdot-sys-hw"></span></button><button type="button" role="tab" id="tab-sys-grid" data-t="grid" aria-selected="false" tabindex="-1">Màn hình 7"<span class="dot hidden" id="tdot-sys-grid"></span></button><button type="button" role="tab" id="tab-sys-fw" data-t="fw" aria-selected="false" tabindex="-1">Firmware<span class="dot hidden" id="tdot-sys-fw"></span></button><button type="button" role="tab" id="tab-sys-diag" data-t="diag" aria-selected="false" tabindex="-1">Chẩn đoán<span class="dot hidden" id="tdot-sys-diag"></span></button></div>
+    <section data-t="admin" class="card" id="g-admin" aria-labelledby="h-admin">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-lock"/></svg></div>
         <div class="t"><h2 id="h-admin">Tài khoản quản trị</h2><p class="muted small">Tên đăng nhập và mật khẩu của trang này. Lưu xong thiết bị khởi động lại.</p></div><span class="val" data-sum="admin"></span></div>
       <div class="card-b grid3">
@@ -1215,7 +1242,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-tun" aria-labelledby="h-tun">
+    <section data-t="tun" class="card" id="g-tun" aria-labelledby="h-tun">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-link"/></svg></div>
         <div class="t"><h2 id="h-tun">Truy cập từ xa</h2><p class="muted small">Mở trang này từ Internet qua Cloudflare Tunnel, không cần mở port trên router</p></div><span class="val" id="tun-val"></span></div>
       <div class="card-b stack">
@@ -1233,7 +1260,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-hw" aria-labelledby="h-hw">
+    <section data-t="hw" class="card" id="g-hw" aria-labelledby="h-hw">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-cpu"/></svg></div>
         <div class="t"><h2 id="h-hw">Phần cứng</h2><p class="muted small">Loại bo, màn hình và chân nối. Lưu xong thiết bị khởi động lại.</p></div><span class="val" data-sum="hw"></span></div>
       <div class="card-b stack" id="hw-box">
@@ -1304,7 +1331,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-grid" aria-labelledby="h-grid">
+    <section data-t="grid" class="card" id="g-grid" aria-labelledby="h-grid">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-grid"/></svg></div>
         <div class="t"><h2 id="h-grid">Màn hình 7"</h2><p class="muted small">Lưới thẻ cho màn 1024×600: chọn mẫu rồi chạm vào từng ô để đặt thẻ. Áp dụng ngay, không cần khởi động lại.</p></div><span class="val" id="gd-state"></span></div>
       <div class="card-b stack" id="gd-box">
@@ -1343,7 +1370,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-fw" aria-labelledby="h-fw">
+    <section data-t="fw" class="card" id="g-fw" aria-labelledby="h-fw">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-upload"/></svg></div>
         <div class="t"><h2 id="h-fw">Firmware</h2><p class="muted small">Cập nhật qua mạng. Nếu bản mới không nối được Wi‑Fi, thiết bị tự quay về bản cũ.</p></div><span class="val" data-sum="fw"></span></div>
       <div class="card-b stack">
@@ -1359,7 +1386,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
     </section>
 
-    <section class="card" id="g-diag" aria-labelledby="h-diag">
+    <section data-t="diag" class="card" id="g-diag" aria-labelledby="h-diag">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-mem"/></svg></div>
         <div class="t"><h2 id="h-diag">Chẩn đoán</h2><p class="muted small">CPU, bộ nhớ của từng tác vụ và nhật ký thiết bị, cập nhật mỗi 5 giây khi mở trang này</p></div><span class="val" data-sum="diag"></span></div>
       <div class="card-b stack">
@@ -1402,7 +1429,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       </div>
       <div class="grid2">
         <div class="field"><label for="w-src">Nguồn</label><select id="w-src">
-          <option value="">Tuya LAN</option><option value="zgw">Gateway Zigbee</option></select></div>
+          <option value="zgw">Gateway Zigbee</option><option value="">Tuya LAN</option></select>
+          <p class="hint hidden" id="w-src-h"></p></div>
         <div class="field" data-s="zgw"><label for="w-thing">Thiết bị của gateway</label><select id="w-thing"></select>
           <p class="hint" id="w-thing-h"></p></div>
       </div>
@@ -1431,7 +1459,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="field" data-k="switch shutter contact"><label for="w-notify">Báo Telegram</label><select id="w-notify">
           <option value="0">Không báo</option><option value="1">Mỗi lần đổi trạng thái</option><option value="2">Chỉ khi bật / mở</option></select>
           <p class="hint">Cài bot và người nhận ở trang Thông báo.</p></div>
-        <div class="field"><label for="w-hk">Apple Home</label><select id="w-hk"></select>
+        <div class="field" id="w-hk-f"><label for="w-hk">Apple Home</label><select id="w-hk"></select>
           <p class="hint" id="w-hk-h"></p></div>
       </div>
       <div data-k="sensor contact">
@@ -1677,8 +1705,42 @@ function remoteView() {
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('hidden', !PAGES.includes(a.dataset.p)));
   ALL_PAGES.forEach((x) => { if (!PAGES.includes(x)) show('p-' + x, false); });
 }
+// ---------- page tabs (#sys/fw): long settings pages show one card group at a time
+const tabNow = {};
+function setTab(p, t) {
+  const bar = document.querySelector(`#p-${p} > .tabs`);
+  if (!bar) return;
+  const btns = [...bar.querySelectorAll('[role=tab]')];
+  if (!btns.some((b) => b.dataset.t === t)) t = btns[0].dataset.t;
+  tabNow[p] = t;
+  btns.forEach((b) => { const on = b.dataset.t === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+  document.querySelectorAll(`#p-${p} > [data-t]`).forEach((x) => x.classList.toggle('tab-off', x.dataset.t !== t));
+  // narrow screens: keep the chosen tab inside the scrolling row
+  requestAnimationFrame(() => {
+    const b = bar.querySelector('[aria-selected=true]'), r = b.getBoundingClientRect(), br = bar.getBoundingClientRect();
+    if (r.left < br.left || r.right > br.right) bar.scrollLeft += r.left - br.left - (br.width - r.width) / 2;
+  });
+}
+function tabDot(p, t, on, bad) { const d = $(`tdot-${p}-${t}`); if (d) d.className = 'dot' + (bad ? ' bad' : '') + (on ? '' : ' hidden'); }
+document.querySelectorAll('.tabs').forEach((bar) => {
+  const p = bar.dataset.page, btns = [...bar.querySelectorAll('[role=tab]')];
+  btns.forEach((b) => b.setAttribute('aria-controls', `p-${p}`));
+  const pick = (b) => {
+    setTab(p, b.dataset.t); history.replaceState(null, '', `#${p}/${b.dataset.t}`);
+    if (bar.getBoundingClientRect().top < 0) bar.scrollIntoView({ block: 'start' });
+  };
+  bar.addEventListener('click', (e) => { const b = e.target.closest('[role=tab]'); if (b) pick(b); });
+  bar.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement);
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (i < 0 || j === undefined) return;
+    e.preventDefault(); const b = btns[(j + btns.length) % btns.length]; pick(b); b.focus();
+  });
+});
 function route() {
-  const p = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : PAGES[0];
+  const [h, t] = location.hash.slice(1).split('/');
+  const p = PAGES.includes(h) ? h : PAGES[0];
+  setTab(p, t || tabNow[p]);
   PAGES.forEach((x) => show('p-' + x, x === p));
   document.querySelectorAll('#nav a').forEach((a) => (a.dataset.p === p ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   document.querySelector('#nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1703,7 +1765,7 @@ const RESET = { 'power on': 'Cấp điện', 'software restart': 'Khởi động
 const ZSTATE = { off: 'đang tắt', starting: 'đang khởi động', error: 'lỗi' };
 function zsNote(t) { show('zs', false); $('zs-note').textContent = t; show('zs-note', !!t); }
 async function loadZgwSys() {
-  if (!cfg || !cfg.zgw_key) return zsNote('');
+  if (!cfg || !cfg.zgw_key || cfg.zgw_on === 0) return zsNote('');
   let r;
   try { r = await api('/api/zgw/system'); } catch (e) { if (e.message !== 'login') zsNote('Không hỏi được panel, thử tải lại trang.'); return; }
   if (!r.ok) return zsNote(`Không đọc được tình trạng gateway: ${(await r.text()) || 'lỗi ' + r.status}`);
@@ -1737,7 +1799,9 @@ async function loadZgwSys() {
 }
 // open a page and put the cursor in a field ("Cài đầu thu", "Đặt mật khẩu"…)
 function goTo(p, focusId) {
-  if (location.hash !== '#' + p) location.hash = p; else route();
+  const t = focusId && $(focusId)?.closest('[data-t]')?.dataset.t, h = p + (t ? '/' + t : '');
+  if (location.hash !== '#' + h) location.hash = h;
+  route();
   if (focusId) setTimeout(() => { const f = $(focusId); f.scrollIntoView({ block: 'center' }); f.focus({ preventScroll: true }); }, 50);
 }
 
@@ -2129,6 +2193,7 @@ async function poll() {
   if (s.tuya_cfg) form.querySelector('[data-sum=tuya]').replaceChildren(chip(cfg.tuya_ip), s.tuya ? badge('Đã kết nối', 'ok') : badge('Mất kết nối', 'bad'));
   show('nav-nt-dot', !!s.notify_err);
   const connBad = (z.cfg && !z.up) || (s.tuya_cfg && !s.tuya);
+  tabDot('conn', 'zgw', z.cfg && !z.up, true); tabDot('conn', 'tuya', s.tuya_cfg && !s.tuya, true);
   show('nav-conn-dot', connBad); $('nav-conn-dot').className = 'dot bad' + (connBad ? '' : ' hidden');
 }
 
@@ -2173,7 +2238,7 @@ function renderWidgets(s) {
   const list = s.widgets || [], box = $('wg'), z = s.zgw || {};
   wgUp = list.map((w) => !!w.up);
   wgLive = new Map(list.map((w) => [w.id, w])); wcUpdate();
-  zgwState = z;
+  zgwState = z; tuyaCfg = !!s.tuya_cfg;
   const anyCfg = s.tuya_cfg || z.cfg;
   const blank = !anyCfg ? ['Chưa cài kết nối', 'Nhập Gateway Zigbee hoặc Tuya LAN ở trang Kết nối.', 'Cài kết nối']
     : !list.length ? ['Chưa có widget', 'Thêm công tắc, rèm hoặc cảm biến để điều khiển ở đây và trên thiết bị.', 'Thêm widget'] : null;
@@ -2453,7 +2518,22 @@ const ZKIND = { switch: 'switch', cover: 'shutter', climate: 'sensor', contact: 
   co: 'contact', motion: 'contact', vibration: 'contact', other: 'contact' };
 const ZTEXT = { contact: ['Mở', 'Đóng'], water: ['Có nước', 'Khô'], smoke: ['Có khói', 'Bình thường'], gas: ['Có gas', 'Bình thường'],
   co: ['Có CO', 'Bình thường'], motion: ['Có chuyển động', 'Yên'], vibration: ['Rung', 'Yên'] };
-let zThings = [], zgwState = {};
+let zThings = [], zgwState = {}, tuyaCfg = false;
+// widget dialog: list only the sources that are switched on and set up, Zigbee first;
+// a widget being edited keeps its own source even when that one is off now
+function fillSrc(cur) {
+  const sel = $('w-src'), h = $('w-src-h');
+  const srcs = [['zgw', 'Gateway Zigbee', !!zgwState.cfg], ['', 'Tuya LAN', tuyaCfg]];
+  let on = srcs.filter((x) => x[2] || x[0] === cur);
+  if (!on.length) on = srcs;
+  sel.replaceChildren(...on.map(([v, l, ok]) => Object.assign(el('option', '', ok ? l : l + ' (đang tắt)'), { value: v })));
+  sel.disabled = on.length < 2;
+  const none = !srcs.some((x) => x[2]);
+  h.textContent = none ? 'Chưa bật kết nối nào: bật Gateway Zigbee hoặc Tuya LAN ở trang Kết nối.' : '';
+  show('w-src-h', none);
+  return cur !== undefined && on.some((x) => x[0] === cur) ? cur : on[0][0];
+}
+function showHkField() { show('w-hk-f', !hk || !!hk.on); }
 async function loadThings() {
   const sel = $('w-thing'), h = $('w-thing-h');
   sel.replaceChildren(el('option', '', 'Đang tải…')); sel.disabled = true; h.textContent = '';
@@ -2494,7 +2574,7 @@ $('w-src').onchange = async () => { if ($('w-src').value === 'zgw' && !zThings.l
 $('w-overlay').onclick = () => $('w-overlay').setAttribute('aria-checked', $('w-overlay').getAttribute('aria-checked') !== 'true');
 function editWidget(i) {
   wEdit = i;
-  const w = i >= 0 ? wl[i] : { name: '', kind: 'switch', src: (zgwState.cfg && !cfg.tuya_ip) ? 'zgw' : '', thing: '', field: '', cid: '', dp: 1, open: 'open', stop: 'stop', close: 'close', scale: 1, unit: '', on_text: '', off_text: '', overlay: false };
+  const w = i >= 0 ? wl[i] : { name: '', kind: 'switch', src: null, thing: '', field: '', cid: '', dp: 1, open: 'open', stop: 'stop', close: 'close', scale: 1, unit: '', on_text: '', off_text: '', overlay: false };
   $('wdlg-t').textContent = i >= 0 ? 'Sửa widget' : 'Thêm widget';
   $('w-name').value = w.name; $('w-kind').value = w.kind; $('w-cid').value = w.cid; $('w-dp').value = w.dp;
   $('w-open').value = w.open || 'open'; $('w-stop').value = w.stop || 'stop'; $('w-close').value = w.close || 'close';
@@ -2503,9 +2583,10 @@ function editWidget(i) {
   $('w-overlay').setAttribute('aria-checked', !!w.overlay);
   $('w-notify').value = String(w.notify || 0);
   $('w-name').removeAttribute('aria-invalid'); show('w-err', false);
-  $('w-src').value = w.src || ''; $('w-name').dataset.auto = '';
+  $('w-src').value = fillSrc(w.src === null ? undefined : w.src || ''); $('w-name').dataset.auto = '';
+  showHkField(); if (!hk) loadHk().then(showHkField);
   fillHkOpts(w.hk || ''); setKindFields(); $('wdlg').showModal(); $('w-name').focus();
-  if (w.src === 'zgw' || (zgwState.cfg && !zThings.length)) {
+  if ($('w-src').value === 'zgw' || (zgwState.cfg && !zThings.length)) {
     loadThings().then(() => {
       fillThings(w.thing);
       if (i < 0 && $('w-src').value === 'zgw') $('w-thing').onchange(); else fillFields(w.field || '');
@@ -3698,6 +3779,25 @@ $('cam-retry').onclick = loadCameras;
 // ---------- config form
 const form = $('cfg');
 const fields = () => [...form.querySelectorAll('[name]')];
+// on/off switches of the connections (Zigbee gateway, Tuya LAN): a hidden form field each
+const ON_HINT = {
+  zgw_on: ['Panel kết nối gateway và nhận trạng thái thiết bị Zigbee. Tắt hoặc bật áp dụng ngay.',
+    'Đang tắt: giữ nguyên địa chỉ và khoá, panel không kết nối gateway. Widget Zigbee hiện "–".'],
+  tuya_on: ['Panel điều khiển thiết bị Tuya trong mạng nhà. Lưu xong thiết bị khởi động lại.',
+    'Đang tắt: giữ nguyên cài đặt, panel không kết nối Tuya. Widget Tuya hiện "–".'],
+};
+function syncOn() {
+  document.querySelectorAll('[data-on]').forEach((b) => {
+    const k = b.dataset.on, on = form.elements[k].value !== '0';
+    b.setAttribute('aria-checked', on);
+    $(b.id + '-h').textContent = ON_HINT[k][on ? 0 : 1];
+    show(b.id.replace('-on', '-body'), on);
+  });
+}
+document.querySelectorAll('[data-on]').forEach((b) => (b.onclick = () => {
+  const i = form.elements[b.dataset.on];
+  i.value = i.value === '0' ? '1' : '0'; syncOn(); dirty();
+}));
 async function loadConfig() {
   cfg = await (await api('/api/config')).json();
   fillForm(); fillTune(); fillShowCam(); summaries();
@@ -3709,7 +3809,7 @@ function fillForm() {
       el.value = ''; el.placeholder = v === '***' ? 'Đã đặt, để trống nếu giữ nguyên' : 'Chưa đặt';
     } else el.value = v ?? '';
   });
-  $('admin_pass2').value = ''; validateAdmin(false); dirty();
+  $('admin_pass2').value = ''; validateAdmin(false); syncOn(); dirty();
 }
 function readForm() {
   const o = {};
@@ -3720,7 +3820,7 @@ function readForm() {
   return o;
 }
 // settings the device applies without a reboot (same list as LIVE_KEYS in web.rs)
-const LIVE = ['zgw_host', 'zgw_key'];
+const LIVE = ['zgw_host', 'zgw_key', 'zgw_on'];
 function changedKeys() {
   const o = readForm();
   return Object.keys(o).filter((k) => (cfg[k] === '***' ? !!o[k] : String(o[k]) !== String(cfg[k])));
@@ -3740,11 +3840,12 @@ function summaries() {
   const set = (k, ...els) => { const s = form.querySelector(`[data-sum=${k}]`); s.replaceChildren(...els); };
   set('wifi', cfg.wifi_ssid ? chip(cfg.wifi_ssid) : badge('Chưa cài', 'warn'));
   set('nvr', ...(cfg.nvr_host ? [chip(`${cfg.nvr_host}:${cfg.nvr_port}`), chip(`Kênh ${cfg.nvr_channel} · ${cfg.nvr_subtype ? 'phụ' : 'chính'}`)] : [badge('Chưa cài', 'warn')]));
-  set('tuya', ...(cfg.tuya_ip ? [chip(cfg.tuya_ip)] : [badge('Chưa cài', '')]));
-  set('zgw', ...(cfg.zgw_key ? [chip(cfg.zgw_host || 'zgw.local'), badge('Có khoá', 'ok')] : [badge('Chưa cài', '')]));
+  set('tuya', ...(cfg.tuya_on === 0 ? [badge('Đang tắt', '')] : cfg.tuya_ip ? [chip(cfg.tuya_ip)] : [badge('Chưa cài', '')]));
+  set('zgw', ...(cfg.zgw_on === 0 ? [badge('Đang tắt', '')] : cfg.zgw_key ? [chip(cfg.zgw_host || 'zgw.local'), badge('Có khoá', 'ok')] : [badge('Chưa cài', '')]));
   set('admin', chip(cfg.admin_user || 'admin'), cfg.admin_pass === '***' ? badge('Đã đặt mật khẩu', 'ok') : badge('Chưa có mật khẩu', 'warn'));
   set('fw');
   show('warn-pass', cfg.admin_pass !== '***'); show('nav-sys-dot', cfg.admin_pass !== '***');
+  tabDot('sys', 'admin', cfg.admin_pass !== '***');
 }
 function validateAdmin(report) {
   const p = $('admin_pass').value, p2 = $('admin_pass2').value;

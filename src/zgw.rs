@@ -48,9 +48,15 @@ const MAX_MSG: usize = 96 * 1024;
 /// Host used when the address field is left empty.
 const DEFAULT_HOST: &str = "zgw.local";
 
-/// The gateway is used as soon as an API key is set (empty address = zgw.local).
+/// The gateway is used when it is switched on and an API key is set (empty address = zgw.local).
+fn active(c: &config::Config) -> bool {
+    c.zgw_on != 0 && !c.zgw_key.is_empty()
+}
+fn inactive_reason(c: &config::Config) -> String {
+    (if c.zgw_key.is_empty() { "Chưa cài gateway Zigbee" } else { "Gateway Zigbee đang tắt" }).into()
+}
 pub fn configured() -> bool {
-    !config::get().zgw_key.is_empty()
+    active(&config::get())
 }
 pub fn connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
@@ -199,8 +205,8 @@ fn err_text(status: u16, body: &str) -> String {
 /// Ok(gateway answer) / Err(Vietnamese reason). Used by the web API and the command queue.
 pub fn command(id: &str, body: &Value) -> Result<Value, (u16, String)> {
     let c = config::get();
-    if c.zgw_key.is_empty() {
-        return Err((409, "Chưa cài gateway Zigbee".into()));
+    if !active(&c) {
+        return Err((409, inactive_reason(&c)));
     }
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err((400, "Mã thiết bị không hợp lệ".into()));
@@ -231,8 +237,8 @@ pub fn command(id: &str, body: &Value) -> Result<Value, (u16, String)> {
 /// Asked only while the web page shows it, never in the background.
 pub fn system() -> Result<Value, (u16, String)> {
     let c = config::get();
-    if c.zgw_key.is_empty() {
-        return Err((409, "Chưa cài gateway Zigbee".into()));
+    if !active(&c) {
+        return Err((409, inactive_reason(&c)));
     }
     let (host, port) = host_port(&c);
     let addr = resolve(&host, port, false).map_err(|e| (502, e))?;
@@ -451,7 +457,7 @@ fn task(rx: Receiver<(String, Value)>) {
     loop {
         CONNECTED.store(false, Ordering::Relaxed);
         let c = config::get();
-        if c.zgw_key.is_empty() || net::sta_state() != net::StaState::Connected {
+        if !active(&c) || net::sta_state() != net::StaState::Connected {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
