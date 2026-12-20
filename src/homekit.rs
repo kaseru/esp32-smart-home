@@ -331,8 +331,18 @@ fn push(aid: u32, w: &Widget, t: i32) {
     let up = widgets::link_up(w) && !widgets::zgw_offline(w);
     let mut online = false;
     match t as u32 {
-        HK_SWITCH | HK_OUTLET | HK_CONTACT | HK_LEAK | HK_SMOKE | HK_MOTION | HK_OCCUPANCY => {
+        HK_SWITCH | HK_OUTLET => {
             if let Some(on) = widgets::is_on(w) {
+                online = up;
+                unsafe { hk_set(aid, if on { 1.0 } else { 0.0 }) };
+            }
+        }
+        HK_CONTACT | HK_LEAK | HK_SMOKE | HK_MOTION | HK_OCCUPANCY => {
+            // battery sensors (TS0203 door, TS0207 leak…) only report on a change: until the
+            // first event the gateway has no state for them. Answering "no response" makes Apple
+            // Home hide them, so a sensor the gateway knows counts as closed / dry until then.
+            let known = if w.is_zgw() { crate::zgw::connected() && crate::zgw::thing(&w.thing).is_some() } else { false };
+            if let Some(on) = widgets::is_on(w).or(known.then_some(false)) {
                 online = up;
                 unsafe { hk_set(aid, if on { 1.0 } else { 0.0 }) };
             }
