@@ -3,8 +3,11 @@
 //! One firmware runs on two kinds of board:
 //! - `zc154`: zhengchen-1.54tft-wifi (xiaozhi board): ST7789 240x240, 3 buttons, battery, power latch.
 //! - `s3_35`: any ESP32-S3 (N16R8) + 3.5" SPI module ILI9488 480x320 with XPT2046 resistive touch.
+//! - `p4_7`: Guition JC1060P470C, ESP32-P4 + 7" MIPI-DSI JD9165 1024x600 + GT911 (P4 build only,
+//!   plans/P4_7INCH_PLAN.md). No pin is configurable: the board is fixed.
 //!
-//! Nothing saved = `zc154` with its fixed pins, so panels already in use keep working after OTA.
+//! Nothing saved = `zc154` on the S3 build (fixed pins, so panels already in use keep working after OTA),
+//! `p4_7` on the P4 build. A board of the other chip is never accepted.
 
 use std::sync::OnceLock;
 
@@ -17,7 +20,15 @@ pub enum Panel {
     St7789,
     /// 480x320 landscape, RGB666 (18-bit) over SPI.
     Ili9488,
+    /// 7" MIPI-DSI JD9165 1024x600 (P4, src/dsi.rs).
+    Dsi,
 }
+
+/// Boards of the chip this firmware is built for (the first one is the default).
+#[cfg(not(esp32p4))]
+pub const BOARDS: &[&str] = &["zc154", "s3_35"];
+#[cfg(esp32p4)]
+pub const BOARDS: &[&str] = &["p4_7"];
 
 /// Widest screen supported (for fixed-size scratch arrays).
 pub const MAX_W: usize = 480;
@@ -25,7 +36,7 @@ pub const MAX_W: usize = 480;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hw {
-    /// "zc154" or "s3_35".
+    /// "zc154", "s3_35" (S3 build) or "p4_7" (P4 build).
     pub board: String,
     pub lcd_sclk: i32,
     pub lcd_mosi: i32,
@@ -61,12 +72,21 @@ const PIN_BAT_ADC: i32 = 8;
 
 impl Default for Hw {
     fn default() -> Self {
-        Self::preset("zc154").unwrap()
+        Self::preset(BOARDS[0]).unwrap()
     }
 }
 
 impl Hw {
+    /// The board's default setup; None for an unknown board or one of the other chip.
     pub fn preset(board: &str) -> Option<Hw> {
+        if !BOARDS.contains(&board) {
+            return None;
+        }
+        Self::any_preset(board)
+    }
+
+    /// Like `preset`, whatever chip this build is for (the web preview draws the other boards too).
+    pub fn any_preset(board: &str) -> Option<Hw> {
         match board {
             "zc154" => Some(Hw {
                 board: "zc154".into(),
@@ -111,15 +131,38 @@ impl Hw {
                 charging: -1,
                 battery: false,
             }),
+            // The DSI and touch pins are fixed on the board and live in dsi.rs / touch.rs; only the
+            // backlight goes through here (lcd.rs drives it like on the S3 boards). The rest stays -1.
+            "p4_7" => Some(Hw {
+                board: "p4_7".into(),
+                lcd_sclk: -1,
+                lcd_mosi: -1,
+                lcd_cs: -1,
+                lcd_dc: -1,
+                lcd_rst: -1,
+                lcd_bl: crate::dsi::PIN_BL,
+                spi_mhz: 40,
+                bgr: false,
+                invert: false,
+                t_clk: -1,
+                t_cs: -1,
+                t_din: -1,
+                t_do: -1,
+                t_irq: -1,
+                btn: [-1, -1, -1],
+                pwr_latch: -1,
+                charging: -1,
+                battery: false,
+            }),
             _ => None,
         }
     }
 
     pub fn panel(&self) -> Panel {
-        if self.board == "s3_35" {
-            Panel::Ili9488
-        } else {
-            Panel::St7789
+        match self.board.as_str() {
+            "s3_35" => Panel::Ili9488,
+            "p4_7" => Panel::Dsi,
+            _ => Panel::St7789,
         }
     }
 
@@ -127,11 +170,13 @@ impl Hw {
         match self.panel() {
             Panel::St7789 => (240, 240),
             Panel::Ili9488 => (480, 320),
+            Panel::Dsi => (crate::dsi::W, crate::dsi::H),
         }
     }
 
     pub fn has_touch(&self) -> bool {
-        self.t_clk >= 0 && self.t_cs >= 0 && self.t_din >= 0 && self.t_do >= 0
+        // p4_7: GT911 capacitive on fixed pins (touch.rs)
+        self.board == "p4_7" || self.t_clk >= 0 && self.t_cs >= 0 && self.t_din >= 0 && self.t_do >= 0
     }
 
     /// Every pin in use, with what it does (for the duplicate check).
@@ -165,6 +210,10 @@ impl Hw {
     pub fn problem(&self) -> Option<String> {
         if Hw::preset(&self.board).is_none() {
             return Some(format!("Loại bo không hợp lệ: \"{}\"", self.board));
+        }
+        if self.board == "p4_7" {
+            // fixed board: the pins of the S3 boards must all stay unused
+            return (self != &Hw::preset("p4_7").unwrap()).then(|| "Bo 7\" không chỉnh chân được".into());
         }
         if self.lcd_sclk < 0 || self.lcd_mosi < 0 || self.lcd_dc < 0 {
             return Some("Màn hình cần ít nhất chân SCK, SDI (MOSI) và DC".into());
@@ -201,18 +250,18 @@ impl Hw {
 
 static HW: OnceLock<Hw> = OnceLock::new();
 
-/// Read the saved setup (config::load must have run). Invalid / missing = zhengchen.
+/// Read the saved setup (config::load must have run). Invalid / missing = BOARDS[0].
 pub fn load() {
     let hw = match crate::config::load_str("hw").map(|s| serde_json::from_str::<Hw>(&s)) {
         Some(Ok(h)) => match h.problem() {
             None => h,
             Some(p) => {
-                log::error!("hw: saved setup unusable ({p}), using zhengchen 1.54\"");
+                log::error!("hw: saved setup unusable ({p}), using {}", BOARDS[0]);
                 Hw::default()
             }
         },
         Some(Err(e)) => {
-            log::error!("hw: bad json ({e}), using zhengchen 1.54\"");
+            log::error!("hw: bad json ({e}), using {}", BOARDS[0]);
             Hw::default()
         }
         None => Hw::default(),
@@ -255,7 +304,7 @@ pub fn status_json() -> Value {
     json!({
         "active": hw().to_json(),
         "saved": saved.to_json(),
-        "presets": { "zc154": Hw::preset("zc154").unwrap().to_json(), "s3_35": Hw::preset("s3_35").unwrap().to_json() },
+        "presets": BOARDS.iter().map(|b| (b.to_string(), Hw::preset(b).unwrap().to_json())).collect::<serde_json::Map<_, _>>(),
         "pending": &saved != hw(),
     })
 }

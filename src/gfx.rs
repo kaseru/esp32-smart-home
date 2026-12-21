@@ -2,10 +2,21 @@
 
 use crate::font::Font;
 
-/// RGB565, byte-swapped (big endian) so the framebuffer can be sent to the panel as-is.
+/// Plain RGB565 <-> framebuffer pixel (the same swap both ways). The SPI panels take the
+/// framebuffer as-is over the wire, so it holds byte-swapped (big-endian) pixels there; the P4's
+/// DSI framebuffer is read by the DPI DMA as little-endian, so pixels stay native.
+#[inline(always)]
+pub const fn fb_px(v: u16) -> u16 {
+    if cfg!(esp32p4) {
+        v
+    } else {
+        v.swap_bytes()
+    }
+}
+
+/// RGB565 as stored in the framebuffer (see `fb_px`).
 pub const fn rgb(r: u8, g: u8, b: u8) -> u16 {
-    let v = (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3);
-    v.swap_bytes()
+    fb_px((((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3))
 }
 
 pub const BLACK: u16 = rgb(0, 0, 0);
@@ -26,15 +37,15 @@ pub struct Canvas<'a> {
 }
 
 #[inline]
-fn blend(dst_be: u16, src_be: u16, a: i32 /* 0..15 */) -> u16 {
-    let d = dst_be.swap_bytes() as i32;
-    let s = src_be.swap_bytes() as i32;
+fn blend(dst_fb: u16, src_fb: u16, a: i32 /* 0..15 */) -> u16 {
+    let d = fb_px(dst_fb) as i32;
+    let s = fb_px(src_fb) as i32;
     let (mut dr, mut dg, mut db) = (d >> 11, (d >> 5) & 63, d & 31);
     let (sr, sg, sb) = (s >> 11, (s >> 5) & 63, s & 31);
     dr += (sr - dr) * a / 15;
     dg += (sg - dg) * a / 15;
     db += (sb - db) * a / 15;
-    (((dr << 11) | (dg << 5) | db) as u16).swap_bytes()
+    fb_px(((dr << 11) | (dg << 5) | db) as u16)
 }
 
 impl Canvas<'_> {

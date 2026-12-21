@@ -876,7 +876,7 @@ fn paint_info(c: &mut Canvas) {
             line(c, &mut y, "Cài đặt: nối Wi-Fi", ACCENT, 22);
             line(c, &mut y, &net::ap_ssid(), WHITE, 22);
             line(c, &mut y, &format!("Mật khẩu {}", net::AP_PASS), WHITE, 22);
-            line(c, &mut y, "Mở http://192.168.4.1", WHITE, 22);
+            line(c, &mut y, &format!("Mở {}", net::ap_url()), WHITE, 22);
         }
         let ota = web::ota_progress();
         if ota >= 0 {
@@ -1056,7 +1056,7 @@ pub fn preview(board: &str, view_req: Option<View>) -> Option<(Vec<u8>, View)> {
     if board == "p4_7" {
         return Some((preview_grid(), View::Info));
     }
-    let (w, h) = crate::board::Hw::preset(board)?.size();
+    let (w, h) = crate::board::Hw::any_preset(board)?.size();
     let v = view_req.unwrap_or_else(view);
     let frame = if v == View::Video { cam::frame_for(w, h) } else { None };
     let has_frame = frame.is_some();
@@ -1101,7 +1101,7 @@ pub fn sim_touch(board: &str, view_req: Option<View>, ev: &str, x: i32, y: i32, 
     let (w, h) = if board == "p4_7" {
         (crate::grid::SW, crate::grid::SH)
     } else {
-        crate::board::Hw::preset(board).ok_or("Loại bo không hợp lệ")?.size()
+        crate::board::Hw::any_preset(board).ok_or("Loại bo không hợp lệ")?.size()
     };
     if !(0..w).contains(&x) || !(0..h).contains(&y) {
         return Err("Toạ độ nằm ngoài màn hình");

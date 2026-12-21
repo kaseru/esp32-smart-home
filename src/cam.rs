@@ -234,7 +234,7 @@ fn yuv_px(y: u8, u: u8, v: u8) -> u16 {
     let r = ((c + 409 * dv) >> 8).clamp(0, 255);
     let g = ((c - 100 * du - 208 * dv) >> 8).clamp(0, 255);
     let b = ((c + 516 * du) >> 8).clamp(0, 255);
-    ((((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)) as u16).swap_bytes()
+    crate::gfx::fb_px((((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)) as u16)
 }
 
 
@@ -306,15 +306,28 @@ fn scale_i420(buf: &[u8], sw: i32, sh: i32, fb: &mut [u16], stride: i32, lw: i32
     unsafe {
         let u_pl = y_pl.add(swu * shu);
         let v_pl = u_pl.add((swu / 2) * (shu / 2));
+        let mut prev_sy = usize::MAX;
         for y in 0..lh as usize {
             let sy = ((((y as i32 + cy0) as u32) * sy_step + sy_step / 2) >> 16).min(sh as u32 - 1) as usize;
+            let dst = fb.as_mut_ptr().add(y * stride as usize);
+            if sy == prev_sy {
+                // scaling up: same source row as the screen row above (y > 0 here), copy it
+                core::ptr::copy_nonoverlapping(dst.sub(stride as usize), dst, lw as usize);
+                continue;
+            }
+            prev_sy = sy;
             let yr = y_pl.add(sy * swu);
             let ur = u_pl.add((sy >> 1) * (swu / 2));
             let vr = v_pl.add((sy >> 1) * (swu / 2));
-            let dst = fb.as_mut_ptr().add(y * stride as usize);
+            // scaling up repeats source columns: convert each one once
+            let (mut last_sx, mut last_px) = (u16::MAX, 0u16);
             for (x, &sx) in xs.iter().enumerate() {
-                let sx = sx as usize;
-                *dst.add(x) = yuv_px(*yr.add(sx), *ur.add(sx >> 1), *vr.add(sx >> 1));
+                if sx != last_sx {
+                    last_sx = sx;
+                    let sx = sx as usize;
+                    last_px = yuv_px(*yr.add(sx), *ur.add(sx >> 1), *vr.add(sx >> 1));
+                }
+                *dst.add(x) = last_px;
             }
         }
     }

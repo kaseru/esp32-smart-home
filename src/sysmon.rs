@@ -62,9 +62,13 @@ pub fn history() -> Vec<Sample> {
     HIST.lock().unwrap().iter().copied().collect()
 }
 
-/// Internal DRAM of the ESP32-S3 (data bus); anything else a stack can live in is PSRAM.
-fn is_internal(p: usize) -> bool {
-    (0x3FC8_8000..0x3FD0_0000).contains(&p)
+/// Internal RAM (S3: DRAM on the data bus; P4: HP L2 memory, 768 KB at 0x4FF0_0000); anything else a
+/// stack can live in is PSRAM.
+pub fn is_internal(p: usize) -> bool {
+    #[cfg(not(esp32p4))]
+    return (0x3FC8_8000..0x3FD0_0000).contains(&p);
+    #[cfg(esp32p4)]
+    return (0x4FF0_0000..0x4FFC_0000).contains(&p);
 }
 
 /// Snapshot of all tasks: (task number, name, run-time counter, prio, stack free, stack in PSRAM).

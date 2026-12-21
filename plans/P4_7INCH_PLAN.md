@@ -4,7 +4,9 @@
 > màn, chip cảm ứng, chân cắm. Giả định theo các bo P4 7" phổ biến: màn MIPI-DSI 1024×600, cảm ứng điện dung qua I2C,
 > Wi-Fi do một con ESP32-C6 trên bo đảm nhận (P4 không có Wi-Fi), nối với P4 qua SDIO.
 >
-> Trạng thái: **chờ có mạch**. Chưa làm giai đoạn nào; bắt đầu từ giai đoạn 0 khi có bo.
+> Trạng thái (21/12/2026): đã có bo. Giai đoạn 0 xong. Giai đoạn 1 đã build và chạy được trên bo, trừ bước OTA bản S3
+> lên hai bo đang dùng (chưa làm). Wi-Fi qua C6 (giai đoạn 2) đã lên một phần, xem ghi chú ở giai đoạn 2. Giai đoạn
+> 3–4 (màn DSI, cảm ứng GT911) đã chạy trên bo ở v0.7.53. Người dùng chưa xác nhận màu, hướng màn và độ lệch chạm.
 
 ## Mục tiêu
 
@@ -80,6 +82,19 @@ Wi-Fi.
   không có màn, không có cảm ứng; firmware vẫn khởi động bình thường.
 - Mức xung CPU trong `src/tune.rs` (160/240 MHz) đổi theo chip: P4 chạy 360/400 MHz.
 
+**Đã làm (21/12/2026):**
+- ESP-IDF v5.5.1 chỉ hỗ trợ P4 tới revision v1.99, nên bản P4 build bằng ESP-IDF **v5.5.7** (`~/esp/esp-idf-v5.5.7`,
+  `tools/env.sh` tự chọn theo `CHIP`). Bản S3 vẫn dùng v5.5.1.
+- `tools/build.sh --chip esp32p4` ra file trong `build/esp32p4/`. `CHIP=esp32p4 tools/flash_serial.sh` nạp qua
+  cổng USB của bo, bootloader ở 0x2000. Bootloader P4 quá 24 KB nên log bootloader hạ xuống mức WARN.
+- sdkconfig tách 3 phần. Phần chung cộng phần S3 ra đúng các dòng `CONFIG_` như trước (đã so).
+- Thêm preset bo `p4_7`: mọi chân của S3 đặt -1. `Panel::Dsi` tạm thời chỉ vẽ vào bộ nhớ, 480×320.
+- P4 v3 lấy xung từ PLL 400 MHz nên chỉ chạy được 400/200/100 MHz, không có 360. Mức "240" ứng với 400 MHz, "160"
+  ứng với 200 MHz, chế độ tự động hạ xuống 100 MHz.
+- Console đọc lệnh qua USB-Serial/JTAG. Tên AP lấy MAC của C6.
+- Kết quả trên bo: khởi động được, lệnh `hw` trên console chạy, AP `Domus-5A91` hiện ra, web server chạy. Không có
+  panic sau 1 phút. Chưa làm: OTA bản S3 lên hai bo đang dùng.
+
 **Cách kiểm tra:**
 - Build cả hai bản không lỗi.
 - Bản S3 nạp OTA lên hai bo đang dùng: chạy như v0.7.42, camera đạt số fps như trước.
@@ -96,6 +111,41 @@ Wi-Fi.
   không hỗ trợ thì bỏ qua và ghi một dòng cảnh báo, không được làm dừng máy.
 - Firmware esp_hosted trên C6 phải khớp phiên bản với bản P4. Nếu không khớp, 👤 người làm nạp lại firmware C6 theo
   hướng dẫn của esp_hosted.
+
+**Ghi chú (21/12/2026):** đã thêm `components/p4_hosted` (kéo `esp_wifi_remote` + `esp_hosted` chỉ cho target P4).
+`src/net.rs` chạy nguyên qua lớp remote. AP cài đặt đã hiện ra. Còn lại:
+- host esp_hosted **3.1.0**, trong khi C6 chạy **2.13.1**. Log báo `major version mismatch — OTA coprocessor from host`
+  nhưng AP vẫn chạy. Chọn một trong hai: ghim esp_hosted về 2.x cho khớp C6, hoặc nâng firmware C6.
+- AP mở ở 192.168.71.1 (mặc định của esp-idf-svc), trong khi log và màn hình ghi 192.168.4.1. Đã sửa ở v0.7.54 cho
+  cả hai chip: địa chỉ đọc từ netif AP (`net::ap_url`). Màn 7" hiện hướng dẫn cài đặt trong ô camera khi đang phát AP.
+- v0.7.55: Wi-Fi qua C6 nối được mạng nhà (người dùng tự cài, log thấy đã nối "DHome"). Cấu hình lưu xong áp dụng ngay
+  cho cả hai chip, không khởi động lại (`web::apply_live`: Wi-Fi đổi trực tiếp, đầu thu, Tuya, gateway nối lại).
+- Tên mDNS của bản P4 là `domus7.local` (không tranh `domus.local` của bo S3), không có tên cũ `nvr-panel`.
+- Đo 21/12/2026 (v0.7.55, 5 phút, luồng phụ 640×368 qua RTSP, giao diện lưới 1024×600): giải mã **~21 ms/khung**
+  (S3 ~42 ms), show_us **~53 ms**, 14–18 khung/giây, CPU lõi 0 ~20 %, lõi 1 55–65 % (tác vụ cam 57 %), RAM trong còn
+  ~220 KB (heap_int_min 126 KB, đứng yên suốt 5 phút), PSRAM còn 28,3/32 MB, 33 °C, RSSI -23 dBm. Show_us là chỗ
+  nghẽn: phóng bằng phần mềm + đảo byte sang framebuffer DPI. Giai đoạn 5 (PPA) nhắm < 10 ms.
+- OTA qua Wi-Fi chạy được (v0.7.55 → v0.7.56 bằng `curl --data-binary @build/esp32p4/domus.bin http://domus7.local/ota`).
+  Chưa thử Telegram, Apple Home.
+- v0.7.57, dồn sang PSRAM + bớt CPU:
+  - Code chạy từ PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), nên ghi flash không tắt cache. Vì vậy mọi luồng
+    (`crate::spawn` trên P4) và httpd đặt ngăn xếp trong PSRAM.
+  - `SPIRAM_MALLOC_ALWAYSINTERNAL=16`.
+  - esp_hosted: ngăn xếp tác vụ và bộ đệm SDIO 2×30 KB ở PSRAM.
+  - lcd vẽ thẳng vào framebuffer DPI: không còn bộ đệm 1,2 MB thứ hai, không chép, không đảo byte (`gfx::fb_px`: P4
+    giữ thứ tự byte gốc). Flush chỉ còn ghi cache xuống.
+  - Phóng ảnh camera: dòng / cột nguồn lặp lại thì chép, không tính lại.
+  - Đo, mỗi lần 1 phút:
+
+    | | Trước | Sau |
+    |---|---|---|
+    | RAM trong còn trống | ~223 KB (min 122 KB) | ~376 KB (min 338 KB) |
+    | Camera toàn màn: show_us | 141 ms | 58 ms |
+    | Camera toàn màn: CPU lõi 1 | 94 % | 63 % |
+    | Lưới: show_us | 53 ms | 40 ms |
+    | Lưới: CPU lõi 1 | ~58 % | ~55 % |
+
+  - Còn ở RAM trong: tác vụ hệ thống IDF (tiT, main, esp_timer, ipc, IDLE) và h264FilterTask (thư viện đóng gói sẵn).
 
 **Cách kiểm tra:**
 - Bản P4 kết nối Wi-Fi nhà và mở được trang web.
@@ -123,6 +173,11 @@ Wi-Fi.
 - Chỉnh đèn nền trên web thì màn sáng/tối theo.
 - RAM trong còn trống ≥ 120 KB (heap_int_min ở "Chẩn đoán").
 
+**Đã làm (21/12/2026, v0.7.53):** `src/dsi.rs` (esp_lcd DSI + DPI, framebuffer DPI 1 bộ ở PSRAM). `flush` đảo byte từng
+vùng chép sang framebuffer DPI rồi ghi cache xuống. Màn dùng ngay giao diện lưới 1024×600 của plans/P4_DASHBOARD_PLAN.md,
+không qua bước tạm 480×320. Giữ `MAX_W` = 480: cam.rs đã tự cấp phát trên heap khi màn rộng hơn. Đèn nền PWM 20 kHz.
+Log: `dsi: JD9165 1024x600 on`. Chưa kiểm: màu, hướng màn, rách hình, heap_int_min.
+
 ### Giai đoạn 4 — Cảm ứng điện dung
 
 **Việc làm:**
@@ -130,6 +185,10 @@ Wi-Fi.
   có thì đọc định kỳ mỗi 20 ms.
 - Kết quả đưa ra đúng loại sự kiện chạm mà giao diện đang dùng, nên `src/ui.rs` không phải sửa.
 - Bỏ hiệu chỉnh: toạ độ chỉ cần xoay theo hướng màn. Trên P4 ẩn nút "Hiệu chỉnh cảm ứng" của trang web.
+
+**Đã làm (21/12/2026, v0.7.53):** đọc GT911 bằng driver I2C master, hỏi mỗi 15–25 ms, mọi lần đọc giới hạn 20 ms. Không
+tìm thấy chip ở 0x5D/0x14 thì reset một lần (INT thấp → 0x5D). Ánh xạ đồng nhất thay cho hiệu chỉnh. Trang web ẩn nút
+"Hiệu chỉnh cảm ứng". Log khi người dùng chạm thử: chạm, nhấn và vuốt ra đúng sự kiện, tọa độ nằm trong 1024×600.
 
 **Cách kiểm tra:**
 - Chạm 4 góc và giữa màn, lệch ≤ 5 điểm ảnh. Xem toạ độ trong `/api/status` hoặc phần trạng thái cảm ứng.
@@ -187,7 +246,22 @@ S3 và chạy 2 giờ.
 
 ## Thông số bo
 
-(điền ở giai đoạn 0)
+Đọc ngày 21/12/2026 bằng esptool và log khởi động của firmware có sẵn trên bo (`lvgl_native` 5.0.0, ESP-IDF v6.1.1).
+
+| Mục | Giá trị |
+|---|---|
+| Bo | Guition **JC1060P470C_I_W_Y** (người dùng xác nhận 21/12/2026) |
+| Chip | ESP32-P4 **revision v3.2**, 400 MHz, thạch anh 40 MHz, MAC `1c:64:65:00:2a:8e` |
+| Flash | 16 MB, hãng Boya (mã 0x68, thiết bị 0x4018) |
+| PSRAM | 32 MB AP hex (16 đường), 200 MHz |
+| Màn | **JD9165** panel bản **V2**, MIPI-DSI 2 lane 750 Mbps, 1024×600, xung điểm ảnh 52 MHz, hsync 24/136/160, vsync 2/21/12. Bảng lệnh khởi tạo trong flash gốc (0x40c00c) khớp từng byte với model `JC1060P470-V2` của ESPHome. Reset GPIO 0, đèn nền GPIO 23. Nguồn D-PHY: LDO kênh 3, 2,5 V |
+| Cảm ứng | **GT911** ở địa chỉ 0x5D, I2C SDA 7 / SCL 8, INT 21, RST 22 (lấy từ cấu hình ESPHome của cộng đồng). Chip báo sẵn tọa độ ngang 1024×600 |
+| Wi-Fi | ESP32-C6 qua SDIO 4 bit 40 MHz: CLK 18, CMD 19, D0 14, D1 15, D2 16, D3 17, reset C6 ở GPIO 54 |
+| Firmware C6 | esp_hosted **2.13.1** (chỉ Wi-Fi + BLE) |
+| Cổng nạp | USB-Serial/JTAG của P4 (`/dev/ttyACM0`), tự reset được |
+
+Bản sao toàn bộ flash gốc trước khi nạp: `~/esp/backup/jc1060p470c-vendor-full.bin` (sha256 bắt đầu `90e83c914c53`).
+Nạp lại firmware gốc: `esptool.py --chip esp32p4 write_flash 0 <file>`.
 
 Dự kiến (18/12/2026, chưa kiểm trên bo thật): bo dòng Guition JC-P4. Người dùng gửi ảnh bản 10.1" `JC8012P4A1C`
 (800×1280 màn dọc, chip P4 **v3.2**, firmware mẫu ESP-Brookesia, có camera, loa). Bản 7" cùng dòng nhiều khả năng là

@@ -399,7 +399,7 @@ dialog.rule .df{margin-top:0}
 .pv-frame img{user-select:none;-webkit-user-drag:none;pointer-events:none}
 .pv-frame.live{cursor:pointer;touch-action:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
 /* 7" tile grid editor: the tiles are drawn dark like the panel itself */
-.gd-tpls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.gd-tpls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .gd-tpl{display:grid;gap:4px;align-content:start;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--fg);
   font:500 14px/20px inherit;font-family:inherit;text-align:left;cursor:pointer}
 .gd-tpl:hover{background:var(--hover)}
@@ -1043,7 +1043,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== Kết nối ======== -->
   <section class="page hidden" id="p-conn" aria-labelledby="h-conn">
     <div class="page-h">
-      <div class="t"><h1 id="h-conn">Kết nối</h1><p class="muted">Mạng, đầu thu camera và nguồn thiết bị cho widget. Gateway Zigbee và công tắc bật/tắt áp dụng ngay; Wi‑Fi, đầu thu, cài đặt Tuya lưu xong thiết bị khởi động lại.</p></div>
+      <div class="t"><h1 id="h-conn">Kết nối</h1><p class="muted">Mạng, đầu thu camera và nguồn thiết bị cho widget. Lưu là áp dụng ngay, không khởi động lại.</p></div>
     </div>
     <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="conn"><button type="button" role="tab" id="tab-conn-wifi" data-t="wifi" aria-selected="false" tabindex="-1">Wi‑Fi<span class="dot hidden" id="tdot-conn-wifi"></span></button><button type="button" role="tab" id="tab-conn-nvr" data-t="nvr" aria-selected="false" tabindex="-1">Đầu thu<span class="dot hidden" id="tdot-conn-nvr"></span></button><button type="button" role="tab" id="tab-conn-zgw" data-t="zgw" aria-selected="false" tabindex="-1">Zigbee<span class="dot hidden" id="tdot-conn-zgw"></span></button><button type="button" role="tab" id="tab-conn-tuya" data-t="tuya" aria-selected="false" tabindex="-1">Tuya<span class="dot hidden" id="tdot-conn-tuya"></span></button><button type="button" role="tab" id="tab-conn-hk" data-t="hk" aria-selected="false" tabindex="-1">Apple Home<span class="dot hidden" id="tdot-conn-hk"></span></button></div>
     <section data-t="wifi" class="card" id="g-wifi" aria-labelledby="h-wifi">
@@ -1468,9 +1468,9 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 </form>
 
 <div id="savebar" class="savebar hidden" role="region" aria-label="Lưu cài đặt">
-  <div class="t"><p class="lbl">Có thay đổi chưa lưu</p><p class="muted small" id="savebar-d">Lưu xong thiết bị sẽ khởi động lại.</p></div>
+  <div class="t"><p class="lbl">Có thay đổi chưa lưu</p><p class="muted small" id="savebar-d">Áp dụng ngay, không khởi động lại.</p></div>
   <button id="cfg-reset" class="btn" type="button">Huỷ thay đổi</button>
-  <button id="cfg-save" class="btn primary" type="button">Lưu và khởi động lại</button>
+  <button id="cfg-save" class="btn primary" type="button">Lưu</button>
 </div>
 </div>
 
@@ -2042,7 +2042,8 @@ $('pv-live').onclick = () => {
 }
 // ---------- 7" tile grid (grid.rs): edited here, saved in one go
 let gd = null, gdL = null, gdI = -1;
-const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', B: 'Camera, hai cột phải, 3 ô lớn', C: 'Không camera, ô vuông', D: 'Camera toàn màn, nút nổi' };
+const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', B: 'Camera, hai cột phải, 3 ô lớn', C: 'Không camera, ô vuông', D: 'Camera toàn màn, nút nổi',
+  E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
 const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió.',
   clk: 'Giờ, thứ, ngày và ngày âm lịch.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
   cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ảnh chụp của kênh khác cần bo P4; trước đó ô hiện số kênh.' };
@@ -2218,8 +2219,10 @@ function fillScreen(s) {
   $('rot').querySelectorAll('[data-sq]').forEach((b) => b.classList.toggle('hidden', wide));
   const fr = $('scr-frame'); fr.style.setProperty('--ar', `${w}/${h}`); fr.style.width = wide ? '480px' : '';
   const t = s.touch || {};
-  show('hw-cal', !!t.on);
-  $('hw-touch-st').textContent = !t.on ? 'Bo đang chạy không có cảm ứng.' : t.calibrating ? 'Màn hình thiết bị đang hiện bước hiệu chỉnh.'
+  show('hw-cal', !!t.on && !t.capacitive);
+  $('hw-touch-st').textContent = !t.on ? 'Bo đang chạy không có cảm ứng.'
+    : t.capacitive ? 'Cảm ứng điện dung, không cần hiệu chỉnh.' + (t.last && t.last.x >= 0 ? ` Chạm gần nhất: x ${t.last.x}, y ${t.last.y}.` : '')
+    : t.calibrating ? 'Màn hình thiết bị đang hiện bước hiệu chỉnh.'
     : !t.cal ? 'Chưa hiệu chỉnh: chạm theo dấu + trên màn hình thiết bị.'
     : t.last && t.last.x >= 0 ? `Đã hiệu chỉnh. Chạm gần nhất: x ${t.last.x}, y ${t.last.y} (thô ${t.last.raw[0]}, ${t.last.raw[1]}).` : 'Đã hiệu chỉnh.';
 }
@@ -3302,7 +3305,7 @@ $('tun-off').onclick = async () => {
   if (!(await confirmDlg('Ngắt truy cập từ xa?', 'Token bị xoá khỏi thiết bị. Muốn bật lại phải dán token lần nữa.', 'Ngắt'))) return;
   tunPost($('tun-off'), 'Đang ngắt…', '', 'Đã ngắt truy cập từ xa');
 };
-// Enter in the token box must not submit the settings form (that saves the config and reboots)
+// Enter in the token box must not submit the settings form (that saves the config)
 $('tun-token').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('tun-save').click(); } });
 
 // ---------- accounts (web.rs /api/users): a table of users, each "admin" (everything, also
@@ -4116,7 +4119,7 @@ function fillForm() {
   fields().forEach((el) => {
     const v = cfg[el.name];
     if (el.dataset.secret !== undefined) {
-      el.value = ''; el.placeholder = v === '***' ? 'Đã đặt, để trống nếu giữ nguyên' : 'Chưa đặt';
+      el.value = ''; delete el.dataset.typed; el.placeholder = v === '***' ? 'Đã đặt, để trống nếu giữ nguyên' : 'Chưa đặt';
     } else el.value = v ?? '';
   });
   syncOn(); dirty();
@@ -4124,24 +4127,32 @@ function fillForm() {
 function readForm() {
   const o = {};
   fields().forEach((el) => {
-    if (el.dataset.secret !== undefined) { if (el.value) o[el.name] = el.value; return; }
+    // a secret goes out only when typed here: the browser may autofill the saved web login into it
+    if (el.dataset.secret !== undefined) { if (el.value && el.dataset.typed) o[el.name] = el.value; return; }
     o[el.name] = el.type === 'number' || el.dataset.num !== undefined ? +el.value : el.value.trim();
   });
   return o;
 }
-// settings the device applies without a reboot (same list as LIVE_KEYS in web.rs)
-const LIVE = ['zgw_host', 'zgw_key', 'zgw_on', 'tuya_on'];
 function changedKeys() {
   const o = readForm();
   return Object.keys(o).filter((k) => (cfg[k] === '***' ? !!o[k] : String(o[k]) !== String(cfg[k])));
 }
 function changed() { return changedKeys().length > 0; }
 function dirty() {
-  const ks = cfg ? changedKeys() : [], d = ks.length > 0, live = d && ks.every((k) => LIVE.includes(k));
+  // every setting here applies at once (web::apply_live): no reboot
+  const ks = cfg ? changedKeys() : [], d = ks.length > 0, wifi = ks.includes('wifi_ssid') || ks.includes('wifi_pass');
   show('savebar', d); document.body.classList.toggle('has-savebar', d);
-  $('savebar-d').textContent = live ? 'Áp dụng ngay, không khởi động lại.' : 'Lưu xong thiết bị sẽ khởi động lại.';
-  $('cfg-save').textContent = live ? 'Lưu' : 'Lưu và khởi động lại';
+  $('savebar-d').textContent = wifi ? 'Áp dụng ngay: thiết bị chuyển sang Wi‑Fi mới, không khởi động lại.' : 'Áp dụng ngay, không khởi động lại.';
 }
+// Password fields count as typed by the user only on a key, paste or drop, or a change while focused
+// (a password manager picked by hand). Chrome fills the saved web login into them on its own, even
+// with autocomplete="new-password", and saving the layout or any other setting then sent it as the
+// NVR / Wi-Fi password.
+form.querySelectorAll('[data-secret]').forEach((el) => {
+  const typed = () => (el.dataset.typed = '1');
+  ['keydown', 'paste', 'drop'].forEach((ev) => el.addEventListener(ev, typed));
+  el.addEventListener('input', () => { if (document.activeElement === el) typed(); });
+});
 form.addEventListener('input', dirty);
 form.addEventListener('change', dirty);
 function chip(t) { const c = document.createElement('span'); c.className = 'chip'; c.textContent = t; return c; }
@@ -4163,10 +4174,14 @@ $('cfg-save').onclick = async () => {
     const r = await postJSON('/api/config', readForm()), t = await r.text();
     if (!r.ok) throw new Error(t);
     let j = null; try { j = JSON.parse(t); } catch (x) { /* older firmware: plain text, always reboots */ }
-    if (j && j.reboot === false) { toast(j.msg); btn.disabled = false; await loadConfig(); poll(); return; }
+    if (j && j.reboot === false) {
+      toast(j.msg); btn.disabled = false; btn.textContent = 'Lưu';
+      // a new Wi-Fi may take this page's connection away: don't wait on it
+      loadConfig().catch(() => {}); poll(); return;
+    }
     rebooting();
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không lưu được, thử lại.', true); }
-  btn.disabled = false; dirty();
+  btn.disabled = false; btn.textContent = 'Lưu'; dirty();
 };
 document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { const [p, f] = b.dataset.go.split(':'); goTo(p, f); }));
 form.onsubmit = (e) => e.preventDefault(); // the whole page is one form: Enter must not reload it

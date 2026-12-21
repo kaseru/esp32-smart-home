@@ -59,6 +59,6 @@ direct_dependencies:
 - espressif/libsodium
 - espressif/mdns
 - idf
-manifest_hash: efd9f35794cf9597dac0bc7ba11b0adf652fbb2b59120d8c7ad86966838e91fc
+manifest_hash: a79ecc0ddbee88118140331b9c5ccc531dd1333ca20df8ae73a01544f8756cb1
 target: esp32s3
 version: 2.0.0

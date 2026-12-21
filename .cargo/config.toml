@@ -6,10 +6,17 @@ linker = "ldproxy"
 runner = "espflash flash --monitor --partition-table partitions.csv"
 rustflags = ["--cfg", "espidf_time64"]
 
+# ESP32-P4 (tools/build.sh --chip esp32p4, which also sets MCU=esp32p4)
+[target.riscv32imafc-esp-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor --partition-table partitions.csv"
+rustflags = ["--cfg", "espidf_time64"]
+
 [unstable]
 build-std = ["std", "panic_abort"]
 
 [env]
+# Default chip; tools/build.sh --chip esp32p4 exports MCU=esp32p4, which wins over this value.
 MCU = "esp32s3"
 # Used only when IDF_PATH is not set (tools/build.sh points it at the local ESP-IDF checkout).
 ESP_IDF_VERSION = "v5.5.1"

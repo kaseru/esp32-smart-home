@@ -1,0 +1,38 @@
+# ESP32-P4 only (picked up by esp-idf-sys next to sdkconfig.defaults when MCU=esp32p4).
+# Board: Guition JC1060P470C (7" 1024x600, P4 v3.2, 16 MB flash, 32 MB PSRAM), plans/P4_7INCH_PLAN.md.
+# The internal-RAM lines measured on the S3 (sdkconfig.defaults.esp32s3) are not copied here on purpose.
+# Needs ESP-IDF >= 5.5.2 (rev v3 chips): tools/env.sh picks ~/esp/esp-idf-v5.5.7 for this chip.
+
+# Chip revision v3.x (the board reports v3.2). The v1.x chips need other libraries (esp_h264 esp32p4_less_v3).
+CONFIG_ESP32P4_REV_MIN_301=y
+
+# 32 MB hex PSRAM at 200 MHz, as the vendor firmware runs it
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+
+# 400 MHz is the default on v3 chips; written out so it does not move silently
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+
+# Log and src/console.rs on the board's USB-Serial/JTAG port (ttyACM0), not UART0
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# The P4 bootloader sits at 0x2000, so it has 24 KB before the partition table (0x8000). With app rollback
+# and INFO logs it came out at 0x61c0 bytes; WARN logs make it fit.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+
+# The board's 16 MB flash is a Boya chip (boot log: "Detected boya flash chip but using generic driver")
+CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
+
+# ---- Internal RAM: everything that can live in PSRAM goes there (v0.7.57)
+# Code and rodata are copied from flash into PSRAM at boot and run from there (~4 MB of the 32 MB). PSRAM
+# (hex, 200 MHz) refills the cache faster than the quad flash, and flash writes (NVS, OTA, flash log) no longer
+# turn the cache off, so tasks with PSRAM stacks keep running through them.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Any malloc over 16 B goes to PSRAM (the default 16 KB kept every Vec / String below that in internal RAM).
+# Same value as the S3; DMA / ISR buffers ask for internal RAM explicitly.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
+# esp_hosted (Wi-Fi via the C6 over SDIO): worker task stacks and the 2 x 30 KB SDIO RX staging buffers in PSRAM
+CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
+CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
+# eh_rpc_rx had 860 B of its 4 KB stack left; in PSRAM a bigger one costs no internal RAM
+CONFIG_ESP_HOSTED_DFLT_TASK_STACK=6144

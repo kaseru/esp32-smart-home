@@ -1,5 +1,5 @@
 //! 7" screen (1024x600 and wider): a grid of tiles like the Windows Start screen, 8 columns x 5
-//! rows of 128x120 cells. The user picks a layout template (A–D) on the web page and puts a tile
+//! rows of 128x120 cells. The user picks a layout template (A–F) on the web page and puts a tile
 //! in each slot: camera (5x3 = 640x360, the sub-stream at its own size), widget tiles (switch,
 //! shutter, button group, sensor, contact, indoor), outdoor weather, clock with the lunar date,
 //! system, automations, extra camera. Tiles point at widgets by their fixed id, like the rules.
@@ -78,13 +78,34 @@ const TPL_C: [Slot; 12] = [
 /// D: camera over the whole screen, four buttons floating down the right edge.
 const TPL_D: [Slot; 5] = [s(0, 0, 8, 5), s(7, 0, 1, 1), s(7, 1, 1, 1), s(7, 2, 1, 1), s(7, 3, 1, 1)];
 
-pub const TPLS: [&str; 4] = ["A", "B", "C", "D"];
+/// E: big camera (6x4 = 768x480), two shutters 2x2 on the right, a row of 8 square buttons.
+const TPL_E: [Slot; 11] = [s(0, 0, 6, 4), s(6, 0, 2, 2), s(6, 2, 2, 2), s(0, 4, 1, 1), s(1, 4, 1, 1), s(2, 4, 1, 1), s(3, 4, 1, 1), s(4, 4, 1, 1), s(5, 4, 1, 1), s(6, 4, 1, 1), s(7, 4, 1, 1)];
+/// F: big camera, four 2x1 tiles on the right (clock + three shutters), a row of 8 square buttons.
+const TPL_F: [Slot; 13] = [
+    s(0, 0, 6, 4),
+    s(6, 0, 2, 1),
+    s(6, 1, 2, 1),
+    s(6, 2, 2, 1),
+    s(6, 3, 2, 1),
+    s(0, 4, 1, 1),
+    s(1, 4, 1, 1),
+    s(2, 4, 1, 1),
+    s(3, 4, 1, 1),
+    s(4, 4, 1, 1),
+    s(5, 4, 1, 1),
+    s(6, 4, 1, 1),
+    s(7, 4, 1, 1),
+];
+
+pub const TPLS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
 
 fn slots(tpl: &str) -> &'static [Slot] {
     match tpl {
         "B" => &TPL_B,
         "C" => &TPL_C,
         "D" => &TPL_D,
+        "E" => &TPL_E,
+        "F" => &TPL_F,
         _ => &TPL_A,
     }
 }
@@ -546,22 +567,26 @@ fn paint_sensor(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool)
     }
 }
 
-/// Open / stop / close buttons of a shutter tile (x, y, w, h).
+/// Open / stop / close buttons of a shutter tile (x, y, w, h): they fill the tile under the name.
 fn shutter_btn(r: (i32, i32, i32, i32), i: usize) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = r;
-    let bh = (h - 52).clamp(40, 72);
+    let bh = (h - 52).max(40);
     let bw = (w - 24 - 2 * 8) / 3;
     (x + 12 + i as i32 * (bw + 8), y + h - 10 - bh, bw, bh)
 }
 
+/// Name and three buttons. No position: the shutters don't report it reliably, so the tile shows
+/// only "Mất kết nối" when the device is gone.
 fn paint_shutter(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, w: &Widget, over: bool) {
     let (x, y, tw, _) = r;
     let ok = up(w);
     card(c, r, PANEL, over);
-    let st = widgets::text(w);
-    let stw = FONT_16.text_width(&st).min(tw / 2);
-    c.text(&FONT_22, x + 12, y + 8, &fit(&FONT_22, &w.name, tw - 36 - stw), WHITE);
-    c.text(&FONT_16, x + tw - 12 - stw, y + 12, &fit(&FONT_16, &st, stw), MUTED);
+    let st = if ok { "" } else { "Mất kết nối" };
+    let stw = if st.is_empty() { 0 } else { FONT_16.text_width(st).min(tw / 2) + 12 };
+    c.text(&FONT_22, x + 12, y + 8, &fit(&FONT_22, &w.name, tw - 24 - stw), WHITE);
+    if !st.is_empty() {
+        c.text(&FONT_16, x + tw - stw, y + 12, &fit(&FONT_16, st, stw - 12), MUTED);
+    }
     const LABEL: [&str; 3] = ["Mở", "Dừng", "Đóng"];
     let accent = [GREEN, AMBER, RED];
     for i in 0..3 {
@@ -576,14 +601,19 @@ fn paint_shutter(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, w: &Widge
             WHITE
         };
         let cx = bx + bw / 2;
-        let label_y = by + bh - 6 - FONT_16.line_height as i32;
-        let icon_y = by + (label_y - by) / 2 + 2;
+        // low buttons (2x1 tile): the symbol alone; tall ones: a bigger symbol over the word
+        let label = bh >= 72;
+        let label_y = by + bh - 8 - FONT_16.line_height as i32;
+        let icon_y = if label { by + (label_y - by) / 2 + 2 } else { by + bh / 2 };
+        let s = if bh >= 120 { 14 } else { 9 };
         match i {
-            0 => c.triangle_up(cx, icon_y, 9, fg),
-            1 => c.fill(cx - 5, icon_y - 5, 10, 10, fg),
-            _ => c.triangle_down(cx, icon_y, 9, fg),
+            0 => c.triangle_up(cx, icon_y, s, fg),
+            1 => c.fill(cx - s * 5 / 9, icon_y - s * 5 / 9, s * 10 / 9, s * 10 / 9, fg),
+            _ => c.triangle_down(cx, icon_y, s, fg),
         }
-        c.text_center(&FONT_16, cx, label_y, LABEL[i], fg);
+        if label {
+            c.text_center(&FONT_16, cx, label_y, LABEL[i], fg);
+        }
     }
 }
 
@@ -932,6 +962,19 @@ fn paint_cam(c: &mut Canvas, cells: (i32, i32, i32, i32), frame: Option<&[u16]>)
     let (x, y, w, h) = cells;
     match frame {
         Some(px) => c.blit(x, y, w, h, px),
+        None if net::ap_active() => {
+            // not on the home Wi-Fi yet: how to reach the setup page, in the biggest tile
+            c.fill(x, y, w, h, BLACK);
+            let cx = x + w / 2;
+            let mut ty = y + h / 2 - 110;
+            c.text_center(&FONT_30, cx, ty, "Cài đặt qua điện thoại", ACCENT);
+            ty += 56;
+            for (k, v) in [("Nối Wi-Fi", net::ap_ssid()), ("Mật khẩu", net::AP_PASS.to_string()), ("Mở trình duyệt", net::ap_url())] {
+                c.text_center(&FONT_16, cx, ty, k, MUTED);
+                c.text_center(&FONT_22, cx, ty + 24, &fit(&FONT_22, &v, w - 40), WHITE);
+                ty += 62;
+            }
+        }
         None => {
             c.fill(x, y, w, h, BLACK);
             let msg = if cam::state() == cam::CamState::Playing { "Chưa có hình camera".to_string() } else { cam::message() };
@@ -1032,7 +1075,7 @@ fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
         "wx" => (weather::gen(), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
         "sys" => (cam::now_ms() / 5000).hash(&mut h),
         "rule" => rules::get().iter().for_each(|r| (&r.name, r.on).hash(&mut h)),
-        "cam" => (cam::state() as u8, cam::message()).hash(&mut h),
+        "cam" => (cam::state() as u8, cam::message(), net::ap_active()).hash(&mut h),
         _ => {}
     }
     h.finish()

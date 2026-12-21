@@ -2,6 +2,12 @@ use std::io::Write;
 
 fn main() {
     embuild::espidf::sysenv::output();
+    // `#[cfg(esp32p4)]` in src/: the chip comes from MCU (tools/build.sh --chip, default esp32s3 in .cargo/config.toml)
+    println!("cargo:rustc-check-cfg=cfg(esp32p4)");
+    println!("cargo:rerun-if-env-changed=MCU");
+    if std::env::var("MCU").as_deref() == Ok("esp32p4") {
+        println!("cargo:rustc-cfg=esp32p4");
+    }
     web_page();
     // libtinyh264's notify to h264FilterTask goes through cam::__wrap_xTaskGenericNotify.
     println!("cargo:rustc-link-arg=-Wl,--wrap=xTaskGenericNotify");

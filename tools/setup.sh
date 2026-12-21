@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup, run by tools/build.sh (only quick checks once everything is installed):
 # Rust (rustup), espup + the Xtensa "esp" toolchain, ldproxy, ESP-IDF v5.5.1 (~/esp/esp-idf on Linux).
+# CHIP=esp32p4: also ESP-IDF v5.5.7 (~/esp/esp-idf-v5.5.7, P4 revision v3 needs >= 5.5.2), tools/env.sh.
 set -e
 missing=()
 for c in git curl cc python3 cmake ninja; do command -v $c >/dev/null || missing+=($c); done
@@ -29,14 +30,16 @@ fi
 # same default location as tools/env.sh
 _esp=/Volumes/MDATA/esp
 [ -d "$_esp/esp-idf" ] || _esp=$HOME/esp
-IDF=${IDF_PATH:-$_esp/esp-idf}
+IDF=${IDF_PATH:-$_esp/esp-idf}; VER=v5.5.1
+[ "$CHIP" = esp32p4 ] && { IDF=${P4_IDF_PATH:-$_esp/esp-idf-v5.5.7}; VER=v5.5.7; }
 if [ -d "$_esp/.espressif" ]; then TOOLS=${IDF_TOOLS_PATH:-$_esp/.espressif}; else TOOLS=${IDF_TOOLS_PATH:-$HOME/.espressif}; fi
 if [ ! -f "$IDF/export.sh" ]; then
-  echo "== Tải ESP-IDF v5.5.1 vào $IDF"
+  echo "== Tải ESP-IDF $VER vào $IDF"
   mkdir -p "$(dirname "$IDF")"
-  git clone -b v5.5.1 --recursive --depth 1 --shallow-submodules https://github.com/espressif/esp-idf.git "$IDF"
+  git clone -b $VER --recursive --depth 1 --shallow-submodules https://github.com/espressif/esp-idf.git "$IDF"
 fi
-if [ ! -d "$TOOLS/python_env" ]; then
-  echo "== Cài công cụ ESP-IDF vào $TOOLS"
-  IDF_TOOLS_PATH=$TOOLS "$IDF/install.sh" esp32s3
+if [ ! -d "$TOOLS/python_env" ] || [ ! -f "$IDF/.installed-${CHIP:-esp32s3}" ]; then
+  echo "== Cài công cụ ESP-IDF cho ${CHIP:-esp32s3} vào $TOOLS"
+  IDF_TOOLS_PATH=$TOOLS "$IDF/install.sh" ${CHIP:-esp32s3}
+  touch "$IDF/.installed-${CHIP:-esp32s3}"
 fi

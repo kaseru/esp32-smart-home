@@ -142,7 +142,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đang áp dụng, không ghi vào cấu hình. `/api/status` có `scr_rest` (đang nghỉ) và `wake_why` (`chạm`, `nút`,
   `thông báo`), hiện ở Hệ thống › Chẩn đoán.
 - **Màn 7" dạng lưới thẻ** (Hệ thống › Màn hình 7", `GET`/`POST /api/grid`, NVS `app`/`grid`, áp dụng ngay): màn rộng
-  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–D rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn),
+  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–F rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn),
   công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
   giờ và lịch (kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
@@ -249,7 +249,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 / ILI9488 qua SPI (polling, có giới hạn thời gian chờ), vẽ hình/chữ, font 4bpp tiếng Việt (16, 22, 30 px; 48 và 72 px chỉ có số cho màn 7") |
 | `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
-| `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A–D (NVS `app`/`grid`), vẽ thẻ, chạm |
+| `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A–F (NVS `app`/`grid`), vẽ thẻ, chạm |
 | `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
 | `src/weather.rs` | thời tiết ngoài trời từ Open-Meteo cho thẻ thời tiết |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
@@ -279,11 +279,29 @@ sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) v
 `tools/build.sh` tự cài những phần còn thiếu ở lần chạy đầu (`tools/setup.sh`; gói hệ thống như cmake, ninja thì nó in lệnh `apt` để tự chạy).
 
 ```sh
-tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,domus}.bin
+tools/build.sh                 # bản S3 -> build/{bootloader,partition-table,ota_data_initial,domus}.bin
 tools/flash_serial.sh          # nạp qua CH340 (bật nguồn ở chế độ download, giữ BOOT)
 tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<mật khẩu>, OTA_USER=<tên> của một quản trị
 python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial
 ```
+
+### Bản ESP32-P4 (bo 7" Guition JC1060P470C)
+
+Đang làm theo `plans/P4_7INCH_PLAN.md`. Hiện tại: build và khởi động được, Wi-Fi chạy qua con ESP32-C6 trên bo
+(`esp_wifi_remote` + `esp_hosted`, SDIO), web, AP cài đặt và console serial chạy được. Màn 7" JD9165 1024×600 qua
+MIPI-DSI (`src/dsi.rs`) hiện giao diện lưới. Cảm ứng điện dung GT911 không cần hiệu chỉnh. Video chưa phóng bằng PPA
+(giai đoạn 5).
+
+```sh
+tools/build.sh --chip esp32p4                  # -> build/esp32p4/{bootloader,partition-table,ota_data_initial,domus}.bin
+CHIP=esp32p4 bash tools/flash_serial.sh        # nạp qua cổng USB của bo (USB-Serial/JTAG, /dev/ttyACM0)
+```
+
+- Chip P4 revision v3.x cần ESP-IDF ≥ 5.5.2. Bản P4 dùng `~/esp/esp-idf-v5.5.7` (đổi bằng `P4_IDF_PATH`), bản S3 vẫn
+  dùng v5.5.1. `tools/setup.sh` tự tải cả hai khi cần.
+- sdkconfig: `sdkconfig.defaults` dùng chung, `sdkconfig.defaults.esp32s3` / `.esp32p4` riêng từng chip.
+- Bootloader P4 nằm ở 0x2000 (S3 ở 0x0). Log và console ra cổng USB-Serial/JTAG.
+- Mức xung CPU trên web giữ số của S3: "240" = 400 MHz, "160" = 200 MHz, tự động hạ xuống 100 MHz.
 
 Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 6 MB; trước v0.7.46 là 4 MB, đổi bảng phải nạp qua cáp) được ghi lúc nạp; esp-idf-sys không
 dùng `CONFIG_PARTITION_TABLE_CUSTOM`.

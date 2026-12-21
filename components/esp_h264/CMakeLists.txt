@@ -22,7 +22,8 @@ list(APPEND public_requires esp_mm)
 
 ENDIF ()
 
-IF (${IDF_TARGET} STREQUAL "esp32p4")
+# nvr-panel: the P4 hardware encoder (hw/) is not copied, the panel only decodes in software.
+IF (${IDF_TARGET} STREQUAL "esp32p4" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/hw")
 
 list(APPEND public_include_dirs "./hw/include")
 list(APPEND private_include_dirs "./hw/src" "./hw/hal/esp32p4" "./hw/soc/esp32p4")

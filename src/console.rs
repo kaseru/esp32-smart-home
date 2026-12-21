@@ -1,6 +1,6 @@
-//! Tiny serial console on UART0 (the CH340 port):
+//! Tiny serial console on UART0 (the CH340 port; on the P4 7" board: the USB-Serial/JTAG port, ttyACM0):
 //!   cfg                -> print config (secrets masked)
-//!   cfg {"key":...}    -> merge + save, then reboot
+//!   cfg {"key":...}    -> merge + save, applied at once (Wi-Fi, NVR, Tuya, gateway reconnect)
 //!   hw                 -> print the hardware setup (board, pins)
 //!   hw {"board":...}   -> check + save, then reboot ("hw zc154" / "hw s3_35" = preset)
 //!   heap               -> internal RAM by block size, largest blocks, task stacks
@@ -48,13 +48,20 @@ fn handle(line: &str) {
                 return;
             };
             // NVS write on the main task: this thread's stack is in PSRAM
+            let before = config::get().to_json(false);
             let Some((n, ok)) = crate::on_main(move || config::apply_and_save(&j)) else {
                 println!("ERR busy");
                 return;
             };
             println!("{} {} keys", if ok { "OK" } else { "ERR save" }, n);
             if ok {
-                web::request_reboot();
+                // applied at once, like the web page (web::apply_live)
+                let after = config::get().to_json(false);
+                let changed: Vec<String> = after
+                    .as_object()
+                    .map(|a| a.iter().filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k.clone()).collect())
+                    .unwrap_or_default();
+                web::apply_live(&changed);
             }
         } else {
             println!("CFG {}", config::get().to_json(true));
@@ -170,7 +177,7 @@ fn heap_report() {
     for t in &v[..got] {
         let nm = unsafe { core::ffi::CStr::from_ptr(t.pcTaskName) }.to_string_lossy();
         let base = t.pxStackBase as usize;
-        println!("TASK {:<16} internal_stack {} free {}", nm, (0x3FC8_8000..0x3FD0_0000).contains(&base), t.usStackHighWaterMark);
+        println!("TASK {:<16} internal_stack {} free {}", nm, crate::sysmon::is_internal(base), t.usStackHighWaterMark);
     }
     println!("HEAP END");
 }
@@ -179,9 +186,12 @@ fn task() {
     let mut line: Vec<u8> = Vec::with_capacity(CMD_LINE_MAX);
     let mut ch = 0u8;
     loop {
+        #[cfg(not(esp32p4))]
         let n = unsafe {
             uart_read_bytes(uart_port_t_UART_NUM_0 as _, (&mut ch as *mut u8).cast(), 1, TickType_t::MAX)
         };
+        #[cfg(esp32p4)]
+        let n = unsafe { usb_serial_jtag_read_bytes((&mut ch as *mut u8).cast(), 1, TickType_t::MAX) };
         if n != 1 {
             continue;
         }
@@ -197,7 +207,15 @@ fn task() {
 }
 
 pub fn start() {
+    #[cfg(not(esp32p4))]
     unsafe { uart_driver_install(uart_port_t_UART_NUM_0 as _, 2048, 0, 0, core::ptr::null_mut(), 0) };
+    // The driver is only used to read. Log output keeps the default (driver-less) path, which drops
+    // bytes when no computer is attached instead of blocking (a wall panel runs on a power-only cable).
+    #[cfg(esp32p4)]
+    unsafe {
+        let mut c = usb_serial_jtag_driver_config_t { tx_buffer_size: 256, rx_buffer_size: 256 };
+        usb_serial_jtag_driver_install(&mut c);
+    }
     // measured peak ~2 KB; NVS writes go through crate::on_main, so the stack can be in PSRAM (v0.7.37)
     crate::spawn_psram(c"console", 4096, 3, None, task);
 }

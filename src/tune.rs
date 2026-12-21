@@ -315,9 +315,19 @@ pub fn wifi_started() {
 
 /// CPU clock: top speed 160 or 240 MHz; `auto` = drop to 80 MHz while both cores idle (the
 /// peripheral clock stays at 80 MHz, so SPI / backlight PWM / UART are unaffected). No light sleep.
+/// P4 (v3 chips, CPU PLL at 400 MHz) only runs 400 / 200 / 100 MHz from that PLL: the "240" setting is
+/// 400 there, "160" is 200, and `auto` drops to 100. Settings and the web page keep the S3 numbers.
 fn apply_cpu(max: u16, auto: bool) {
-    let max = if max == 160 { 160 } else { 240 };
-    let min = if auto { 80 } else { max };
+    #[cfg(not(esp32p4))]
+    let (max, min) = {
+        let max = if max == 160 { 160 } else { 240 };
+        (max, if auto { 80 } else { max })
+    };
+    #[cfg(esp32p4)]
+    let (max, min) = {
+        let max = if max == 160 { 200 } else { 400 };
+        (max, if auto { 100 } else { max })
+    };
     let pm = esp_pm_config_t { max_freq_mhz: max, min_freq_mhz: min, light_sleep_enable: false };
     let r = unsafe { esp_pm_configure(&pm as *const _ as *const core::ffi::c_void) };
     if r != ESP_OK {

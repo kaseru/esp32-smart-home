@@ -1,9 +1,9 @@
 [package]
 name = "domus"
-version = "0.7.51"
+version = "0.7.58"
 edition = "2021"
 rust-version = "1.82"
-description = "Domus: màn hình nhà thông minh trên ESP32-S3 (camera đầu thu Dahua, Tuya, Zigbee, tự động, Telegram, Apple Home, in qua LAN)"
+description = "Domus: màn hình nhà thông minh trên ESP32-S3 / ESP32-P4 (camera đầu thu Dahua, Tuya, Zigbee, tự động, Telegram, Apple Home, in qua LAN)"
 license = "MIT"
 
 [[bin]]
@@ -70,6 +70,11 @@ bindings_module = "h264"
 component_dirs = ["components/homekit", "components/hk_shim"]
 bindings_header = "src/hk/bindings.h"
 bindings_module = "hk"
+
+# ESP32-P4 only: Wi-Fi through the board's ESP32-C6 (esp_wifi_remote + esp_hosted over SDIO). The component's
+# idf_component.yml limits both to target esp32p4, so the S3 build gets nothing from it.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/p4_hosted"]
 
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/json_generator", version = "^2.1.0" }

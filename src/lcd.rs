@@ -4,6 +4,10 @@
 //! DMA strip buffers (ping-pong: one goes out while the next is filled) and sends them with
 //! polling SPI transactions that always give up after SPI_WAIT_MS. The ILI9488 only takes
 //! 18-bit colour over SPI, so for it each pixel becomes 3 bytes while the strip is filled.
+//!
+//! `Panel::Dsi` (P4 7"): the same framebuffer; `flush` copies the rectangle into the DSI panel's own
+//! framebuffer instead (src/dsi.rs). If the DSI panel fails to start, drawing still goes to memory
+//! (web screenshot works) and nothing is sent anywhere.
 
 use core::ffi::c_void;
 use core::ptr;
@@ -22,6 +26,7 @@ fn strip_rows(p: Panel) -> i32 {
     match p {
         Panel::St7789 => 16,
         Panel::Ili9488 => 8,
+        Panel::Dsi => 0,
     }
 }
 /// Bytes per pixel on the wire.
@@ -29,16 +34,23 @@ fn bpp(p: Panel) -> i32 {
     match p {
         Panel::St7789 => 2,
         Panel::Ili9488 => 3,
+        Panel::Dsi => 2,
     }
 }
 const NBUF: usize = 2;
 
 pub struct Screen {
-    fb: Vec<u16>,
+    /// The drawing buffer (PSRAM; never freed, the screen lives for good). On the DSI panel it is
+    /// the DPI framebuffer itself.
+    fb: &'static mut [u16],
     w: i32,
     h: i32,
     panel: Panel,
     dc: i32,
+    /// Panel::Dsi: framebuffer only, `dev` is null and nothing goes over SPI.
+    headless: bool,
+    /// The DSI panel (Panel::Dsi, when it started).
+    dsi: Option<crate::dsi::Dsi>,
     /// Bytes of one DMA strip.
     strip_bytes: usize,
     dev: spi_device_handle_t,
@@ -129,8 +141,8 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
     let px = match shot {
         Some(px) => Some(px),
         None => match SCREEN.try_lock() {
-            Ok(s) => s.as_ref().map(|s| s.fb.clone()),
-            Err(TryLockError::Poisoned(p)) => p.into_inner().as_ref().map(|s| s.fb.clone()),
+            Ok(s) => s.as_ref().map(|s| s.fb.to_vec()),
+            Err(TryLockError::Poisoned(p)) => p.into_inner().as_ref().map(|s| s.fb.to_vec()),
             Err(TryLockError::WouldBlock) => {
                 log::warn!("lcd: screenshot timed out, screen locked by a stuck draw");
                 None
@@ -140,7 +152,7 @@ pub fn screenshot_bmp() -> Option<Vec<u8>> {
     Some(bmp565(&px?, board::w(), board::h()))
 }
 
-/// RGB565 pixels as stored in a framebuffer (byte-swapped) -> 16-bit top-down BMP.
+/// RGB565 pixels as stored in a framebuffer (see gfx::fb_px) -> 16-bit top-down BMP.
 pub fn bmp565(px: &[u16], w: i32, h: i32) -> Vec<u8> {
     let (w, h) = (w as u32, h as u32);
     let data = w * h * 2;
@@ -156,9 +168,9 @@ pub fn bmp565(px: &[u16], w: i32, h: i32) -> Vec<u8> {
     for v in [3u32 /* BI_BITFIELDS */, data, 2835, 2835, 0, 0, 0xF800, 0x07E0, 0x001F] {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    // the framebuffer holds byte-swapped RGB565; BMP wants it little-endian
+    // BMP wants plain RGB565, little-endian
     for p in px {
-        b.extend_from_slice(&p.to_be_bytes());
+        b.extend_from_slice(&crate::gfx::fb_px(*p).to_le_bytes());
     }
     b
 }
@@ -232,33 +244,72 @@ pub fn backlight(percent: u8) {
     }
 }
 
+/// Backlight PWM on `pin` (-1 = none: `backlight` does nothing).
+fn backlight_init(pin: i32) -> Result<(), EspError> {
+    if pin < 0 {
+        return Ok(());
+    }
+    unsafe {
+        let t = ledc_timer_config_t {
+            speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
+            duty_resolution: ledc_timer_bit_t_LEDC_TIMER_10_BIT,
+            timer_num: ledc_timer_t_LEDC_TIMER_0,
+            freq_hz: 20000,
+            clk_cfg: soc_periph_ledc_clk_src_legacy_t_LEDC_AUTO_CLK,
+            ..Default::default()
+        };
+        esp!(ledc_timer_config(&t))?;
+        let ch = ledc_channel_config_t {
+            gpio_num: pin,
+            speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
+            channel: ledc_channel_t_LEDC_CHANNEL_0,
+            timer_sel: ledc_timer_t_LEDC_TIMER_0,
+            duty: 0,
+            ..Default::default()
+        };
+        esp!(ledc_channel_config(&ch))?;
+    }
+    BL_ON.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
 pub fn init() -> Result<(), EspError> {
     let hw = board::hw();
     let panel = hw.panel();
     let (w, h) = hw.size();
+    if panel == Panel::Dsi {
+        backlight_init(hw.lcd_bl)?;
+        let dsi = crate::dsi::init().map_err(|e| log::error!("dsi: panel did not start ({e}), drawing to memory only")).ok();
+        let n = (w * h) as usize;
+        let fb: &'static mut [u16] = match dsi.as_ref().map(|d| d.fb_ptr()).filter(|p| !p.is_null()) {
+            // SAFETY: the DPI framebuffer is W x H pixels (board::Panel::Dsi size), allocated by
+            // esp_lcd for good, and only written here, under the SCREEN mutex.
+            Some(p) if (w, h) == (crate::dsi::W, crate::dsi::H) => unsafe { core::slice::from_raw_parts_mut(p, n) },
+            _ => Vec::leak(vec![0u16; n]), // PSRAM
+        };
+        *SCREEN.lock().unwrap() = Some(Screen {
+            fb,
+            w,
+            h,
+            panel,
+            dc: -1,
+            headless: true,
+            dsi,
+            strip_bytes: 0,
+            dev: ptr::null_mut(),
+            dma: [ptr::null_mut(); NBUF],
+            cmd_buf: ptr::null_mut(),
+            trans: Default::default(),
+            in_flight: false,
+            madctl: 0,
+            gap: (0, 0),
+        });
+        log::info!("{panel:?} {w}x{h} ready");
+        return Ok(());
+    }
     let strip_bytes = (w * strip_rows(panel) * bpp(panel)) as usize;
+    backlight_init(hw.lcd_bl)?;
     unsafe {
-        if hw.lcd_bl >= 0 {
-            let t = ledc_timer_config_t {
-                speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
-                duty_resolution: ledc_timer_bit_t_LEDC_TIMER_10_BIT,
-                timer_num: ledc_timer_t_LEDC_TIMER_0,
-                freq_hz: 20000,
-                clk_cfg: soc_periph_ledc_clk_src_legacy_t_LEDC_AUTO_CLK,
-                ..Default::default()
-            };
-            esp!(ledc_timer_config(&t))?;
-            let ch = ledc_channel_config_t {
-                gpio_num: hw.lcd_bl,
-                speed_mode: ledc_mode_t_LEDC_LOW_SPEED_MODE,
-                channel: ledc_channel_t_LEDC_CHANNEL_0,
-                timer_sel: ledc_timer_t_LEDC_TIMER_0,
-                duty: 0,
-                ..Default::default()
-            };
-            esp!(ledc_channel_config(&ch))?;
-            BL_ON.store(true, Ordering::Relaxed);
-        }
 
         let mut bus: spi_bus_config_t = Default::default();
         bus.__bindgen_anon_1.mosi_io_num = hw.lcd_mosi;
@@ -299,13 +350,15 @@ pub fn init() -> Result<(), EspError> {
         let cmd_buf = heap_caps_malloc(CMD_BUF, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) as *mut u8;
         assert!(!cmd_buf.is_null());
         // > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (16 B), so this lands in PSRAM.
-        let fb = vec![0u16; (w * h) as usize];
+        let fb = Vec::leak(vec![0u16; (w * h) as usize]);
         let mut s = Screen {
             fb,
             w,
             h,
             panel,
             dc: hw.lcd_dc,
+            headless: false,
+            dsi: None,
             strip_bytes,
             dev,
             dma,
@@ -344,6 +397,7 @@ pub fn init() -> Result<(), EspError> {
                 s.cmd(CMD_SLPOUT, &[]);
                 vTaskDelay(ms_to_ticks(120));
             }
+            Panel::Dsi => unreachable!("handled above"),
         }
         s.cmd(CMD_DISPON, &[]);
         s.flush_all();
@@ -421,6 +475,9 @@ impl Screen {
 
     /// Send a command and its parameters (up to CMD_BUF bytes) and wait for it.
     fn cmd(&mut self, c: u8, params: &[u8]) -> bool {
+        if self.headless {
+            return self.dsi.as_mut().is_none_or(|d| d.cmd(c, params));
+        }
         let params = &params[..params.len().min(CMD_BUF)];
         unsafe { *self.cmd_buf = c };
         if !self.start(false, self.cmd_buf, 1, !params.is_empty()) || !self.finish() {
@@ -439,6 +496,9 @@ impl Screen {
     /// ILI9488: landscape only, 90 / 270 are taken as 0 / 180.
     pub fn set_rotation(&mut self, rot: u8) {
         stage(4);
+        if self.headless {
+            return;
+        }
         if self.panel == Panel::Ili9488 {
             self.madctl = self.ili_madctl(rot);
             self.cmd(CMD_MADCTL, &[self.madctl]);
@@ -474,12 +534,12 @@ impl Screen {
     }
 
     pub fn canvas(&mut self) -> Canvas<'_> {
-        Canvas { px: &mut self.fb, w: self.w, h: self.h }
+        Canvas { px: &mut *self.fb, w: self.w, h: self.h }
     }
 
     /// Raw framebuffer access (row-major, `width()` stride).
     pub fn fb(&mut self) -> &mut [u16] {
-        &mut self.fb
+        &mut *self.fb
     }
 
     pub fn flush_all(&mut self) {
@@ -495,10 +555,11 @@ impl Screen {
                 Panel::St7789 => unsafe {
                     ptr::copy_nonoverlapping(src.as_ptr(), (dst as *mut u16).add((k * w) as usize), w as usize)
                 },
+                Panel::Dsi => {}
                 Panel::Ili9488 => {
                     let out = unsafe { core::slice::from_raw_parts_mut(dst.add((k * w * 3) as usize), w as usize * 3) };
                     for (o, p) in out.chunks_exact_mut(3).zip(src) {
-                        let v = p.swap_bytes(); // framebuffer pixels are stored big-endian
+                        let v = crate::gfx::fb_px(*p); // framebuffer order -> plain RGB565
                         // the panel uses the top 6 bits of each byte
                         o[0] = (v >> 8) as u8 & 0xF8;
                         o[1] = (v >> 3) as u8 & 0xFC;
@@ -532,13 +593,20 @@ impl Screen {
             FRAME_MS.store(((unsafe { esp_timer_get_time() } - t0) / 1000) as u32, Ordering::Relaxed);
         }
         if SHOT_REQ.swap(false, Ordering::AcqRel) {
-            *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.clone());
+            *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.to_vec());
             SHOT_CV.notify_all();
         }
         stage(0);
     }
 
     fn send_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        if self.headless {
+            if let Some(d) = self.dsi.as_mut() {
+                stage(2);
+                d.sync(x, y, w, h); // drawn in place: only the cache write-back is left
+            }
+            return;
+        }
         stage(2);
         let (x0, y0) = (x + self.gap.0, y + self.gap.1);
         let (x1, y1) = (x0 + w - 1, y0 + h - 1);

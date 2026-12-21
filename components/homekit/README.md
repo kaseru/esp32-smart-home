@@ -14,6 +14,7 @@ Local changes (search for `nvr-panel` in the sources):
 - `esp_hap_core/src/esp_hap_mdns.c`: share the mDNS already running (`nvr-panel.local`, src/net.rs):
   accept `ESP_ERR_INVALID_STATE` from `mdns_init`, do not rename the host to "MyHost", do not
   `mdns_free` on `hap_stop`.
+- `esp_hap_platform/src/esp_mfi_i2c.c`: include the ESP32-P4 `ets_sys.h` too (P4 build).
 - `esp_hap_core/CMakeLists.txt`: version string fixed to the upstream commit instead of `git log`
   of this repository.
 

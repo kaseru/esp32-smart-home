@@ -1,28 +1,18 @@
-# Flash 16MB (Winbond). The custom partition table (partitions.csv, 2 OTA slots) is applied at
+# Common to both chips. esp-idf-sys also reads sdkconfig.defaults.<mcu> (esp32s3 / esp32p4) after this file.
+
+# Flash 16MB (Winbond on the S3 boards, Boya on the P4 7"). The custom partition table (partitions.csv, 2 OTA slots) is applied at
 # flash time - esp-idf-sys ignores CONFIG_PARTITION_TABLE_CUSTOM, see tools/flash_serial.sh.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
-# ESP32-S3R8: 8MB embedded octal PSRAM
+# PSRAM (type and speed per chip: sdkconfig.defaults.esp32s3 / .esp32p4)
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
-CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# Only allocations of 16 bytes or less are forced into internal RAM (IDF default; was 1024 until v0.7.32,
-# 4096 before). On v0.7.32 allocations <= 1 KB (Rust String / Vec / JSON) held ~85 KB of internal RAM in ~1500
-# blocks (heap_int 22-25 KB, heap_int_min 14 KB). Code that needs internal / DMA memory asks with caps itself
-# (LCD strips, Wi-Fi, FreeRTOS); src/ has no plain-malloc buffer used by DMA or an ISR. If the screen goes black,
-# Wi-Fi drops or SPI errors appear after this change, put 1024 back. Measured after: see plans/INTERNAL_RAM_PLAN.md.
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Performance
-CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-CONFIG_ESP32S3_DATA_CACHE_64KB=y
-CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
-CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
@@ -38,8 +28,6 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
 CONFIG_ESP_TIMER_TASK_STACK_SIZE=3072
 
 # Wi-Fi / lwIP tuned for a ~1 Mbps video stream
-# 10 x 1.6 KB internal DMA buffers are plenty for a ~0.5 Mbps sub-stream (was 16)
-CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=64
 CONFIG_ESP_WIFI_RX_BA_WIN=16
 CONFIG_LWIP_TCP_WND_DEFAULT=65534
@@ -74,17 +62,6 @@ CONFIG_ESP_H264_DECODER_IRAM=y
 # No light sleep - the panel streams video continuously.
 CONFIG_PM_ENABLE=y
 
-# ---- Internal RAM (plans/HEAT_RAM_PLAN.md, phase 1). Each line can be reverted on its own.
-# FreeRTOS / heap / ring buffer code runs from flash instead of IRAM: ~10-15 KB back to the heap.
-CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
-CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
-CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
-# Wi-Fi code out of IRAM: ~25 KB. Costs a little Wi-Fi CPU; a ~0.5 Mbps stream has plenty of margin.
-# If the camera fps drops, turn RX_IRAM_OPT back on first.
-CONFIG_ESP_WIFI_IRAM_OPT=n
-CONFIG_ESP_WIFI_RX_IRAM_OPT=n
-# The panel mostly receives; 8 static TX buffers (was 16). Revert if it does not show up in /api/diag.
-CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
 # IPv4 only on the LAN: a few KB of RAM and flash. First line to drop if the build complains about IPv6.
 CONFIG_LWIP_IPV6=n
 

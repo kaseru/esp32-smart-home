@@ -10,6 +10,7 @@ mod board;
 mod buttons;
 mod cam;
 mod config;
+mod dsi;
 mod console;
 mod font;
 mod gfx;
@@ -57,7 +58,9 @@ use buttons::{Btn, BtnEv, BTN_COUNT};
 
 /// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
 pub fn spawn(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, f: impl FnOnce() + Send + 'static) {
-    spawn_with(name, stack, prio, core, false, f)
+    // P4: the code runs from PSRAM (CONFIG_SPIRAM_XIP_FROM_PSRAM) and flash writes keep the cache on,
+    // so every stack can live in PSRAM.
+    spawn_with(name, stack, prio, core, cfg!(esp32p4), f)
 }
 
 /// Like `spawn`, but the stack lives in PSRAM to keep internal RAM free. Only for threads that

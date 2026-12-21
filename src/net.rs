@@ -124,8 +124,23 @@ fn start_ap() {
     }
     AP_ACTIVE.store(true, Ordering::Relaxed);
     crate::tune::apply_wifi(); // setup AP runs at full transmit power
-    log::warn!("setup AP '{ssid}' (pass {AP_PASS}) at http://192.168.4.1");
+    log::warn!("setup AP '{ssid}' (pass {AP_PASS}) at {}", ap_url());
 }
+
+/// Address of the setup AP's web page (the AP netif's own IP; esp-idf-svc's default is 192.168.71.1).
+static AP_IP: Mutex<String> = Mutex::new(String::new());
+
+pub fn ap_url() -> String {
+    let ip = AP_IP.lock().unwrap();
+    format!("http://{}", if ip.is_empty() { "192.168.71.1" } else { ip.as_str() })
+}
+
+/// mDNS name. The 7" P4 panel is `domus7.local`, so it never takes `domus.local` from an S3 panel on the
+/// same network (OTA scripts and bookmarks point there).
+#[cfg(not(esp32p4))]
+pub const HOST: &str = "domus";
+#[cfg(esp32p4)]
+pub const HOST: &str = "domus7";
 
 fn stop_ap() {
     if !ap_active() {
@@ -140,14 +155,60 @@ fn wifi_connect() {
     unsafe { esp_wifi_connect() };
 }
 
+/// The Wi-Fi settings were saved: join the new network without a reboot. The setup AP stays up
+/// until the station gets an address (the phone that sent the settings keeps its page meanwhile),
+/// and comes back after STA_FAIL_AP when the new network cannot be joined. Empty SSID = forget the
+/// network and open the setup AP.
+pub fn wifi_reconfigure() {
+    let cfg = config::get();
+    log::warn!("wifi: settings changed, joining '{}' without a reboot", cfg.wifi_ssid);
+    unsafe {
+        esp_wifi_disconnect();
+        if cfg.wifi_ssid.is_empty() {
+            set_sta(StaState::Idle);
+            IP.lock().unwrap().clear();
+            arm_ap_timer(false);
+            start_ap();
+            return;
+        }
+        let mut mode: wifi_mode_t = 0;
+        esp_wifi_get_mode(&mut mode);
+        if mode == wifi_mode_t_WIFI_MODE_AP {
+            // the station interface starts now; StaStarted then connects
+            esp_wifi_set_mode(wifi_mode_t_WIFI_MODE_APSTA);
+        }
+        let mut c: wifi_config_t = core::mem::zeroed();
+        let sta = &mut c.sta;
+        let (ssid, pass) = (cfg.wifi_ssid.as_bytes(), cfg.wifi_pass.as_bytes());
+        sta.ssid[..ssid.len().min(32)].copy_from_slice(&ssid[..ssid.len().min(32)]);
+        sta.password[..pass.len().min(64)].copy_from_slice(&pass[..pass.len().min(64)]);
+        // same as the boot-time ClientConfiguration: every channel, strongest access point first
+        sta.scan_method = wifi_scan_method_t_WIFI_ALL_CHANNEL_SCAN;
+        sta.sort_method = wifi_sort_method_t_WIFI_CONNECT_AP_BY_SIGNAL;
+        sta.threshold.authmode = if pass.is_empty() { wifi_auth_mode_t_WIFI_AUTH_OPEN } else { wifi_auth_mode_t_WIFI_AUTH_WPA_PSK };
+        esp_wifi_set_config(wifi_interface_t_WIFI_IF_STA, &mut c);
+        set_sta(StaState::Connecting);
+        IP.lock().unwrap().clear();
+        arm_ap_timer(true);
+        wifi_connect();
+    }
+}
+
 pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Result<Net> {
     let cfg = config::get();
     // No NVS for the driver: credentials come from our own config (WIFI_STORAGE_RAM).
     let wifi = EspWifi::new(modem, sysloop.clone(), None)?;
+    if let Ok(i) = wifi.ap_netif().get_ip_info() {
+        *AP_IP.lock().unwrap() = i.ip.to_string();
+    }
     let wifi = Arc::new(Mutex::new(wifi));
 
     let mut mac = [0u8; 6];
+    #[cfg(not(esp32p4))]
     unsafe { esp_read_mac(mac.as_mut_ptr(), esp_mac_type_t_ESP_MAC_WIFI_SOFTAP) };
+    // P4: no Wi-Fi MAC in its eFuse, the radio is the ESP32-C6's: ask it (esp_wifi_remote)
+    #[cfg(esp32p4)]
+    unsafe { esp_wifi_get_mac(wifi_interface_t_WIFI_IF_AP, mac.as_mut_ptr()) };
     *AP_SSID.lock().unwrap() = format!("Domus-{:02X}{:02X}", mac[4], mac[5]);
 
     let client = (!cfg.wifi_ssid.is_empty()).then(|| ClientConfiguration {
@@ -182,6 +243,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             let ip: Ipv4Addr = a.ip();
             *IP.lock().unwrap() = ip.to_string();
             set_sta(StaState::Connected);
+            #[cfg(not(esp32p4))]
             old_host_alias(ip);
             crate::weather::kick();
             arm_ap_timer(false);
@@ -204,8 +266,9 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
 
     let mdns = match EspMdns::take() {
         Ok(mut m) => {
-            let _ = m.set_hostname("domus");
+            let _ = m.set_hostname(HOST);
             let _ = m.add_service(None, "_http", "_tcp", 80, &[]);
+            #[cfg(not(esp32p4))]
             if let Ok(ip) = IP.lock().unwrap().parse::<Ipv4Addr>() {
                 old_host_alias(ip);
             }
@@ -223,6 +286,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
 /// The device used to be called "NVR Panel" (`nvr-panel.local`): keep answering that name
 /// too, so old bookmarks, the Zigbee gateway setting and OTA scripts still find it. Called on every
 /// new IP and once mDNS is up (whichever comes last does the work; before mDNS starts it fails).
+#[cfg(not(esp32p4))]
 fn old_host_alias(ip: Ipv4Addr) {
     const OLD: &core::ffi::CStr = c"nvr-panel";
     let addr = mdns_ip_addr_t {
@@ -231,6 +295,8 @@ fn old_host_alias(ip: Ipv4Addr) {
             type_: ESP_IPADDR_TYPE_V4 as u8,
         },
         next: core::ptr::null_mut(),
+        // newer mDNS (P4 build) also has a per-address `ttl`: 0 = default
+        ..Default::default()
     };
     // mDNS copies the address list.
     unsafe {

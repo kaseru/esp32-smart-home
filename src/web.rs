@@ -42,8 +42,44 @@ const FONTS: [(&str, &[u8]); 3] = [
 const MANIFEST: &str = r##"{"id":"/","name":"Domus","short_name":"Domus","description":"Điều khiển nhà","start_url":"/","scope":"/","display":"standalone","background_color":"#FAFAF9","theme_color":"#FAFAF9","icons":[{"src":"/icon.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"/icon.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}"##;
 const ICON: &[u8] = include_bytes!("web/icon-512.png");
 
-/// Keys of /api/config applied without a reboot.
-const LIVE_KEYS: [&str; 4] = ["zgw_host", "zgw_key", "zgw_on", "tuya_on"];
+/// Settings saved through /api/config (or the serial console) take effect at once, no reboot: each
+/// task that uses them is told to reconnect, and reads the new values from config::get() when it does.
+/// `changed` = the keys whose value changed.
+pub fn apply_live(changed: &[String]) {
+    let any = |p: &str| changed.iter().any(|k| k.starts_with(p));
+    if any("nvr_") {
+        cam::restart();
+    }
+    if any("tuya_") {
+        tuya::reconnect();
+    }
+    if any("zgw_") {
+        zgw::reconnect();
+    }
+    if wifi_changed(changed) {
+        crate::net::wifi_reconfigure();
+    }
+}
+
+/// The home network itself changed (not the Wi-Fi tuning keys wifi_ps / wifi_txp / wifi_roam).
+fn wifi_changed(changed: &[String]) -> bool {
+    changed.iter().any(|k| k == "wifi_ssid" || k == "wifi_pass")
+}
+
+/// What the web page shows after saving `changed`.
+fn live_msg(changed: &[String]) -> String {
+    if !wifi_changed(changed) {
+        return "Đã lưu, áp dụng ngay".into();
+    }
+    let ssid = config::get().wifi_ssid;
+    if ssid.is_empty() {
+        return "Đã lưu, đã bỏ Wi-Fi nhà và mở lại Wi-Fi cài đặt".into();
+    }
+    format!(
+        "Đã lưu, đang nối Wi-Fi \"{ssid}\". Nối được thì Wi-Fi cài đặt tắt: điện thoại về lại Wi-Fi nhà rồi mở http://{}.local",
+        crate::net::HOST
+    )
+}
 
 /// Keys accepted by /api/tune.
 const TUNE_KEYS: [&str; 19] = ["idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
@@ -530,6 +566,9 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
+        // P4: stack in PSRAM (code runs from PSRAM there, so NVS / OTA writes do not turn the cache off)
+        #[cfg(esp32p4)]
+        task_caps: esp_idf_svc::sys::MALLOC_CAP_SPIRAM | esp_idf_svc::sys::MALLOC_CAP_8BIT,
         max_uri_handlers: 64, // 62 used (v0.7.50: + users, history); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
@@ -713,25 +752,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             .as_object()
             .map(|a| a.iter().filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k.clone()).collect())
             .unwrap_or_default();
-        // Only the gateway / the on-off switches changed: the zgw and tuya tasks reconnect, no reboot.
-        let live = ok && changed.iter().all(|k| LIVE_KEYS.contains(&k.as_str()));
-        log::info!("config: {n} keys applied, changed {changed:?}, saved={ok}, reboot={}", ok && !live);
+        log::info!("config: {n} keys applied, changed {changed:?}, saved={ok}");
         if !ok {
             return send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes());
         }
-        if live {
-            if changed.iter().any(|k| k.starts_with("zgw_")) {
-                zgw::reconnect();
-            }
-            if changed.iter().any(|k| k == "tuya_on") {
-                tuya::reconnect();
-            }
-            let body = json!({ "reboot": false, "msg": "Đã lưu, áp dụng ngay" }).to_string();
-            return send(req, 200, "application/json", body.as_bytes());
+        // answer first: a Wi-Fi change may take the setup AP (and this browser) away shortly after
+        let wifi = wifi_changed(&changed);
+        let msg = live_msg(&changed);
+        send(req, 200, "application/json", json!({ "reboot": false, "msg": msg }).to_string().as_bytes())?;
+        if wifi {
+            std::thread::sleep(Duration::from_millis(300)); // let the answer leave before the radio moves
         }
-        cam::restart();
-        send(req, 200, "application/json", json!({ "reboot": true, "msg": "Đã lưu, thiết bị đang khởi động lại…" }).to_string().as_bytes())?;
-        request_reboot();
+        apply_live(&changed);
         Ok(())
     })?;
 

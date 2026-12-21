@@ -40,6 +40,8 @@
 #include "esp32c6/rom/ets_sys.h"
 #elif CONFIG_IDF_TARGET_ESP32C5
 #include "esp32c5/rom/ets_sys.h"
+#elif CONFIG_IDF_TARGET_ESP32P4 /* nvr-panel: P4 build (plans/P4_7INCH_PLAN.md) */
+#include "esp32p4/rom/ets_sys.h"
 #else
 #error "please include ets_sys.h"
 #endif

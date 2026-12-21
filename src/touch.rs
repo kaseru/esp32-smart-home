@@ -5,6 +5,9 @@
 //! squares, so swapped / mirrored axes need no settings), saved in NVS "app"/"touch_cal".
 //! Gestures: tap, long press (800 ms), horizontal swipe (80 px); holding 10 s opens the
 //! calibration screen again.
+//!
+//! P4 7" board (`p4_7`): GT911 capacitive touch on I2C instead (fixed pins, see `Gt911`). It reports
+//! screen pixels, so there is no calibration: the same gestures run on an identity mapping.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
@@ -60,9 +63,14 @@ pub fn calibrating() -> bool {
     CALIBRATING.load(Ordering::Relaxed)
 }
 
-/// Open the calibration screen. False = no touch fitted.
+/// The board has the GT911 capacitive touch (no calibration).
+fn capacitive() -> bool {
+    board::hw().board == "p4_7"
+}
+
+/// Open the calibration screen. False = no resistive touch fitted (capacitive needs none).
 pub fn request_cal() -> bool {
-    if !board::hw().has_touch() {
+    if !board::hw().has_touch() || capacitive() {
         return false;
     }
     CAL_REQ.store(true, Ordering::Relaxed);
@@ -78,6 +86,7 @@ pub fn status_json() -> Value {
     let last = LAST.lock().ok().and_then(|l| *l);
     json!({
         "on": board::hw().has_touch(),
+        "capacitive": capacitive(),
         "cal": CAL.lock().map(|c| c.is_some()).unwrap_or(false),
         "calibrating": calibrating(),
         "last": last.map(|(rx, ry, x, y)| json!({ "raw": [rx, ry], "x": x, "y": y })),
@@ -147,6 +156,149 @@ impl Pins {
         self.read12(0x90); // leave with the pen interrupt enabled (PD = 00)
         self.set(self.cs, true);
         res
+    }
+}
+
+// ---------------------------------------------------------------- GT911 (P4 7" board)
+
+/// GT911 on the JC1060P470C: I2C SDA 7 / SCL 8, INT 21, RST 22 (ESPHome configs of this board; the
+/// firmware it was sold with logs "GT911 at 0x5d").
+const GT_SDA: i32 = 7;
+const GT_SCL: i32 = 8;
+const GT_INT: i32 = 21;
+const GT_RST: i32 = 22;
+/// Every I2C transfer gives up after this.
+const GT_TIMEOUT_MS: i32 = 20;
+
+struct Gt911 {
+    dev: i2c_master_dev_handle_t,
+    /// The chip reports portrait (x across the 600 side): swap and mirror into the 1024x600 landscape.
+    portrait: bool,
+}
+
+// The handle is only used by the touch task.
+unsafe impl Send for Gt911 {}
+
+impl Gt911 {
+    fn read(&self, reg: u16, buf: &mut [u8]) -> bool {
+        let r = reg.to_be_bytes();
+        unsafe { i2c_master_transmit_receive(self.dev, r.as_ptr(), 2, buf.as_mut_ptr(), buf.len(), GT_TIMEOUT_MS) == ESP_OK }
+    }
+
+    fn write(&self, reg: u16, v: u8) -> bool {
+        let b = [(reg >> 8) as u8, reg as u8, v];
+        unsafe { i2c_master_transmit(self.dev, b.as_ptr(), 3, GT_TIMEOUT_MS) == ESP_OK }
+    }
+
+    /// Find the chip (0x5D, else 0x14; reset it once into 0x5D if neither answers) and read its setup.
+    fn open() -> Option<Gt911> {
+        unsafe {
+            let mut bc: i2c_master_bus_config_t = core::mem::zeroed();
+            bc.i2c_port = -1; // any free controller
+            bc.sda_io_num = GT_SDA;
+            bc.scl_io_num = GT_SCL;
+            bc.__bindgen_anon_1.clk_source = soc_periph_i2c_clk_src_t_I2C_CLK_SRC_DEFAULT;
+            bc.glitch_ignore_cnt = 7;
+            bc.flags.set_enable_internal_pullup(1);
+            let mut bus: i2c_master_bus_handle_t = core::ptr::null_mut();
+            if i2c_new_master_bus(&bc, &mut bus) != ESP_OK {
+                log::error!("touch: I2C bus did not start");
+                return None;
+            }
+            let probe = |a: u16| i2c_master_probe(bus, a, GT_TIMEOUT_MS) == ESP_OK;
+            let mut addr = [0x5Du16, 0x14].into_iter().find(|a| probe(*a));
+            if addr.is_none() {
+                // INT low while RST rises = address 0x5D
+                let o = gpio_config_t {
+                    pin_bit_mask: (1u64 << GT_INT) | (1u64 << GT_RST),
+                    mode: gpio_mode_t_GPIO_MODE_OUTPUT,
+                    ..Default::default()
+                };
+                gpio_config(&o);
+                gpio_set_level(GT_INT, 0);
+                gpio_set_level(GT_RST, 0);
+                std::thread::sleep(Duration::from_millis(10));
+                gpio_set_level(GT_RST, 1);
+                std::thread::sleep(Duration::from_millis(10));
+                gpio_set_direction(GT_INT, gpio_mode_t_GPIO_MODE_INPUT);
+                std::thread::sleep(Duration::from_millis(60));
+                addr = [0x5Du16, 0x14].into_iter().find(|a| probe(*a));
+            }
+            let Some(addr) = addr else {
+                log::error!("touch: GT911 not found on I2C (0x5D / 0x14)");
+                return None;
+            };
+            let dc = i2c_device_config_t {
+                dev_addr_length: i2c_addr_bit_len_t_I2C_ADDR_BIT_LEN_7,
+                device_address: addr,
+                scl_speed_hz: 400_000,
+                ..Default::default()
+            };
+            let mut dev: i2c_master_dev_handle_t = core::ptr::null_mut();
+            if i2c_master_bus_add_device(bus, &dc, &mut dev) != ESP_OK {
+                return None;
+            }
+            let mut g = Gt911 { dev, portrait: false };
+            let mut id = [0u8; 4];
+            let mut res = [0u8; 4];
+            g.read(0x8140, &mut id);
+            g.read(0x8048, &mut res);
+            let (xm, ym) = (u16::from_le_bytes([res[0], res[1]]), u16::from_le_bytes([res[2], res[3]]));
+            g.portrait = xm < ym;
+            log::warn!(
+                "touch: GT{} at 0x{addr:02X}, reports {xm}x{ym}{}",
+                String::from_utf8_lossy(&id).trim_end_matches('\0'),
+                if g.portrait { " (portrait: swapped into landscape)" } else { "" }
+            );
+            Some(g)
+        }
+    }
+
+    /// First finger in screen pixels, or None.
+    fn sample(&self) -> Option<(u16, u16)> {
+        let mut st = [0u8; 1];
+        if !self.read(0x814E, &mut st) || st[0] & 0x80 == 0 {
+            return self.last();
+        }
+        let n = st[0] & 0x0F;
+        let mut p = [0u8; 4];
+        let got = n > 0 && self.read(0x8150, &mut p);
+        self.write(0x814E, 0); // buffer read: the chip may report the next one
+        let pt = got.then(|| {
+            let (rx, ry) = (u16::from_le_bytes([p[0], p[1]]), u16::from_le_bytes([p[2], p[3]]));
+            let (w, h) = (board::w() as u16, board::h() as u16);
+            if self.portrait {
+                // ESPHome on this board: swap_xy + mirror_y
+                (ry.min(w - 1), (h - 1).saturating_sub(rx))
+            } else {
+                (rx.min(w - 1), ry.min(h - 1))
+            }
+        });
+        GT_LAST.store(pt.map_or(u32::MAX, |(x, y)| (x as u32) << 16 | y as u32), Ordering::Relaxed);
+        pt
+    }
+
+    /// No new report since the last read: the finger is where it was (or still lifted).
+    fn last(&self) -> Option<(u16, u16)> {
+        let v = GT_LAST.load(Ordering::Relaxed);
+        (v != u32::MAX).then(|| ((v >> 16) as u16, v as u16))
+    }
+}
+
+/// Last GT911 point (x << 16 | y), u32::MAX = lifted.
+static GT_LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+enum Src {
+    Xpt(Pins),
+    Gt(Gt911),
+}
+
+impl Src {
+    fn sample(&self) -> Option<(u16, u16)> {
+        match self {
+            Src::Xpt(p) => p.sample(),
+            Src::Gt(g) => g.sample(),
+        }
     }
 }
 
@@ -302,10 +454,15 @@ fn calibrate(p: &Pins) {
 
 // ---------------------------------------------------------------- task
 
-fn task(p: Pins, tx: SyncSender<TouchEv>) {
+fn task(src: Src, tx: SyncSender<TouchEv>) {
     let post = |ev| {
         let _ = tx.try_send(ev);
     };
+    let cap = matches!(src, Src::Gt(_));
+    if cap {
+        // capacitive: reports screen pixels already
+        *CAL.lock().unwrap() = Some(Cal { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], rot: rot() });
+    }
     if CAL.lock().unwrap().is_none() {
         std::thread::sleep(Duration::from_millis(1500)); // after the boot splash
         CAL_REQ.store(true, Ordering::Relaxed);
@@ -315,11 +472,13 @@ fn task(p: Pins, tx: SyncSender<TouchEv>) {
     let (mut hits, mut misses) = (0, 0);
     loop {
         if CAL_REQ.swap(false, Ordering::Relaxed) {
-            calibrate(&p);
+            if let Src::Xpt(p) = &src {
+                calibrate(p);
+            }
             cur = None;
             continue;
         }
-        let s = p.sample();
+        let s = src.sample();
         let cal = *CAL.lock().unwrap();
         match s {
             Some((rx, ry)) => {
@@ -342,7 +501,7 @@ fn task(p: Pins, tx: SyncSender<TouchEv>) {
                             *long = true;
                             post(TouchEv::Long(start.0, start.1));
                         }
-                        if since.elapsed() >= RECAL_HOLD && moved < TAP_SLOP {
+                        if !cap && since.elapsed() >= RECAL_HOLD && moved < TAP_SLOP {
                             post(TouchEv::Up);
                             CAL_REQ.store(true, Ordering::Relaxed);
                         }
@@ -384,6 +543,12 @@ fn task(p: Pins, tx: SyncSender<TouchEv>) {
 /// Start reading the touch panel when the board has one; events come on the channel.
 pub fn start() -> Option<Receiver<TouchEv>> {
     let hw = board::hw();
+    if capacitive() {
+        let g = Gt911::open()?;
+        let (tx, rx) = sync_channel(16);
+        crate::spawn(c"touch", 6144, 5, None, move || task(Src::Gt(g), tx));
+        return Some(rx);
+    }
     if !hw.has_touch() {
         return None;
     }
@@ -412,6 +577,6 @@ pub fn start() -> Option<Receiver<TouchEv>> {
     *CAL.lock().unwrap() = load_cal();
     let (tx, rx) = sync_channel(16);
     // saves the calibration to NVS -> stack in internal RAM
-    crate::spawn(c"touch", 6144, 5, None, move || task(p, tx));
+    crate::spawn(c"touch", 6144, 5, None, move || task(Src::Xpt(p), tx));
     Some(rx)
 }
