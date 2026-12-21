@@ -1,12 +1,14 @@
 //! Browser sign-in that survives a reboot (same scheme as kaseru/camrelay's auth.rs).
 //!
-//! Session cookie `issued.sig`: HMAC-SHA256 (mbedtls) over the issue time, keyed with a random
-//! secret kept in NVS plus the admin user / password. So a reboot or OTA keeps everybody signed
-//! in, while changing the user name or password signs every browser out. Lives SESSION_SECS; the
+//! Session cookie `uid.issued.sig`: HMAC-SHA256 (mbedtls) over the user id (users.rs) and the
+//! issue time, keyed with a random secret kept in NVS plus that user's password hash. So a reboot
+//! or OTA keeps everybody signed in, while a new password signs that user's browsers out and a
+//! deleted user's tokens stop working. The role is looked up in the user table on every request,
+//! so a role change applies at once. Lives SESSION_SECS; the
 //! page renews it at most daily on load (/api/session), so a browser in use stays signed in.
 //!
 //! "Remember sign-in": the browser also keeps a remember token `r.rand.issued.sig` in localStorage
-//! (never the password), valid REMEMBER_SECS. When the cookie is gone or expired the page trades
+//! `r.uid.rand.issued.sig` (never the password), valid REMEMBER_SECS. When the cookie is gone or expired the page trades
 //! it on POST /api/login/remember for a new cookie and a new token (the old one is signed out).
 //! Signing out a browser signs out its cookie and the remember token issued with it.
 //!
@@ -20,6 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use esp_idf_svc::sys::*;
 
 use crate::config;
+use crate::users;
 
 /// Cookie lifetime after it was issued (Max-Age too).
 pub const SESSION_SECS: u64 = 7 * 24 * 3600;
@@ -82,13 +85,12 @@ fn secret(st: &mut State) -> [u8; 32] {
     s
 }
 
-fn sign(st: &mut State, body: &str) -> String {
-    let c = config::get();
-    // Key = secret + user + password: changing either signs every browser out.
+fn sign(st: &mut State, uid: &str, body: &str) -> String {
+    let Some(u) = users::by_id(uid) else {
+        return random_hex(4); // deleted user: never valid
+    };
     let mut key = secret(st).to_vec();
-    key.extend_from_slice(c.admin_user.as_bytes());
-    key.push(0);
-    key.extend_from_slice(c.admin_pass.as_bytes());
+    key.extend_from_slice(u.token_key().as_bytes());
     let mut out = [0u8; 32];
     let rc = unsafe {
         mbedtls_md_hmac(
@@ -107,25 +109,27 @@ fn sign(st: &mut State, body: &str) -> String {
     hex(&out[..16])
 }
 
-fn signed(st: &mut State, body: String) -> String {
-    let sig = sign(st, &body);
+fn signed(st: &mut State, uid: &str, body: String) -> String {
+    let sig = sign(st, uid, &body);
     format!("{body}.{sig}")
 }
 
-/// Issue time of a valid, not signed-out token, or None.
-fn check(st: &mut State, token: &str, remember: bool) -> Option<u64> {
+/// User id and issue time of a valid, not signed-out token, or None.
+fn check(st: &mut State, token: &str, remember: bool) -> Option<(String, u64)> {
     let (body, sig) = token.rsplit_once('.')?;
-    if !same(sig, &sign(st, body)) {
+    let rest = if remember { body.strip_prefix("r.")? } else { body };
+    let (uid, rest) = rest.split_once('.')?;
+    if uid.len() != 8 || !same(sig, &sign(st, uid, body)) {
         return None;
     }
     let issued = if remember {
-        let (rand, iss) = body.strip_prefix("r.")?.split_once('.')?;
+        let (rand, iss) = rest.split_once('.')?;
         if rand.len() != 8 {
             return None;
         }
         iss
     } else {
-        body
+        rest
     };
     let issued = u64::from_str_radix(issued, 16).ok()?;
     let max_age = if remember { REMEMBER_SECS } else { SESSION_SECS };
@@ -136,7 +140,7 @@ fn check(st: &mut State, token: &str, remember: bool) -> Option<u64> {
     if st.revoked.iter().any(|(r, _)| r == token) {
         return None;
     }
-    Some(issued)
+    Some((uid.to_string(), issued))
 }
 
 fn issued_of(token: &str) -> u64 {
@@ -175,12 +179,12 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
     ST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn create_cookie(st: &mut State) -> String {
-    signed(st, format!("{:x}", now()))
+fn create_cookie(st: &mut State, uid: &str) -> String {
+    signed(st, uid, format!("{uid}.{:x}", now()))
 }
 
-fn create_remember(st: &mut State) -> String {
-    signed(st, format!("r.{}.{:x}", random_hex(1), now()))
+fn create_remember(st: &mut State, uid: &str) -> String {
+    signed(st, uid, format!("r.{uid}.{}.{:x}", random_hex(1), now()))
 }
 
 /// `Set-Cookie` value for a session cookie.
@@ -198,31 +202,33 @@ pub fn from_header(cookie: &str) -> Option<String> {
 }
 
 /// A browser just signed in with the password: its cookie, and a remember token if asked.
-pub fn sign_in(remember: bool) -> (String, Option<String>) {
+pub fn sign_in(uid: &str, remember: bool) -> (String, Option<String>) {
     let mut st = lock();
-    let cookie = create_cookie(&mut st);
+    let cookie = create_cookie(&mut st, uid);
     let r = remember.then(|| {
-        let r = create_remember(&mut st);
+        let r = create_remember(&mut st, uid);
         link(&mut st, &cookie, &r);
         r
     });
     (cookie, r)
 }
 
-pub fn cookie_ok(token: &str) -> bool {
-    check(&mut lock(), token, false).is_some()
+/// The user of a valid session cookie.
+pub fn cookie_user(token: &str) -> Option<users::User> {
+    let (uid, _) = check(&mut lock(), token, false)?;
+    users::by_id(&uid)
 }
 
 /// Sliding expiry: a valid cookie older than a day gets a new one (the old one is signed out
 /// and its remember token moves over).
 pub fn renew(token: &str) -> Option<String> {
     let mut st = lock();
-    let issued = check(&mut st, token, false)?;
+    let (uid, issued) = check(&mut st, token, false)?;
     let t = now();
     if t < CLOCK_OK || t.saturating_sub(issued) <= RENEW_AFTER {
         return None;
     }
-    let new = create_cookie(&mut st);
+    let new = create_cookie(&mut st, &uid);
     revoke(&mut st, token, SESSION_SECS);
     if let Some(r) = unlink(&mut st, token) {
         st.links.push((new.clone(), r));
@@ -230,26 +236,29 @@ pub fn renew(token: &str) -> Option<String> {
     Some(new)
 }
 
-/// Sign in with a remember token: a new cookie and remember token (the old token signed out).
-/// None when the token is expired, signed out or forged.
-pub fn use_remember(token: &str, old_cookie: Option<&str>) -> Option<(String, String)> {
+/// Sign in with a remember token: its user, a new cookie and remember token (the old token
+/// signed out). None when the token is expired, signed out, forged, its user deleted or not
+/// allowed here.
+/// `allow`: whether this user may sign in from where the request came (remote switch).
+pub fn use_remember(token: &str, old_cookie: Option<&str>, allow: impl Fn(&users::User) -> bool) -> Option<(users::User, String, String)> {
     let mut st = lock();
-    check(&mut st, token, true)?;
+    let (uid, _) = check(&mut st, token, true)?;
+    let user = users::by_id(&uid).filter(|u| allow(u))?;
     // The page's daily swap: requests already on their way still carry the old cookie, so it is
     // not signed out (it ages out); only the token stops belonging to it.
     if let Some(c) = old_cookie {
         unlink(&mut st, c);
     }
-    let cookie = create_cookie(&mut st);
+    let cookie = create_cookie(&mut st, &uid);
     // Unset clock: a new token would carry a 1970 issue time and die once SNTP sets the clock.
     let r = if now() >= CLOCK_OK {
         revoke(&mut st, token, REMEMBER_SECS);
-        create_remember(&mut st)
+        create_remember(&mut st, &uid)
     } else {
         token.to_string()
     };
     link(&mut st, &cookie, &r);
-    Some((cookie, r))
+    Some((user, cookie, r))
 }
 
 /// Sign out a browser: its cookie and the remember token issued with it.

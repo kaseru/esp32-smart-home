@@ -53,58 +53,62 @@ type HResult = anyhow::Result<()>;
 
 // ---------------------------------------------------------------- auth
 //
-// Admin account = (admin_user, admin_pass). No password set -> the UI is open (the page warns).
-// Browsers log in through POST /api/login and get a signed HttpOnly session cookie that survives
-// a reboot, plus an optional remember token (session.rs); scripts can keep using Basic auth
-// (tools/ota.sh).
+// Accounts are a table of users with a role (users.rs): admin = everything (on the LAN and
+// through the Cloudflare Tunnel), user = the widgets only (user_allowed). No account yet -> the
+// LAN page is open (the page warns) and the tunnel stays off. Browsers log in through POST
+// /api/login and get a signed HttpOnly session cookie that survives a reboot, plus an optional
+// remember token (session.rs); scripts can keep using Basic auth (tools/ota.sh).
 
-fn admin_user(c: &config::Config) -> &str {
-    if c.admin_user.is_empty() {
-        "admin"
-    } else {
-        &c.admin_user
-    }
-}
-
-/// Constant-time-ish comparison so the password can't be guessed byte by byte from timing.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
+use crate::users::{Role, User};
 
 /// Wrong passwords in a row before logins are refused for LOCK_FOR (plans/CLOUDFLARE_TUNNEL_PLAN.md
-/// stage 4). One counter for everybody: behind the tunnel every visitor has the same address.
+/// stage 4). One counter for the LAN and one for the tunnel (behind it every visitor has the same
+/// address), so guessing from the Internet can't lock the family out at home.
 const MAX_FAILS: u8 = 5;
 const LOCK_FOR: Duration = Duration::from_secs(5 * 60);
-/// (wrong passwords in a row, locked until)
-static FAILS: Mutex<(u8, Option<Instant>)> = Mutex::new((0, None));
+/// [LAN, tunnel]: (wrong passwords in a row, locked until)
+static FAILS: Mutex<[(u8, Option<Instant>); 2]> = Mutex::new([(0, None); 2]);
 
 enum Login {
-    Ok,
+    Ok(User),
     Bad,
+    /// A user whose remote switch is off, through the tunnel (refused before the password is
+    /// checked, so it tells nothing about the password).
+    LocalOnly,
     /// Seconds left of the lock.
     Locked(u64),
 }
 
-/// Checks a user / password pair (/api/login and Basic auth). While locked, even the right
+/// Checks a user name / password (/api/login and Basic auth). While locked, even the right
 /// password is refused, so guessing gains nothing.
-fn check_login(user: &str, pass: &str) -> Login {
-    let mut f = FAILS.lock().unwrap();
-    if let Some(until) = f.1 {
-        let now = Instant::now();
-        if now < until {
-            return Login::Locked((until - now).as_secs() + 1);
+fn check_login(user: &str, pass: &str, remote: bool) -> Login {
+    {
+        let mut all = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+        let f = &mut all[remote as usize];
+        if let Some(until) = f.1 {
+            let now = Instant::now();
+            if now < until {
+                return Login::Locked((until - now).as_secs() + 1);
+            }
+            *f = (0, None);
         }
-        *f = (0, None);
     }
-    let c = config::get();
-    if !c.admin_pass.is_empty() && same(user, admin_user(&c)) && same(pass, &c.admin_pass) {
+    if remote && crate::users::by_name(user).is_some_and(|u| !u.remote) {
+        return Login::LocalOnly;
+    }
+    // the hash takes ~50 ms: not under the lock
+    let found = crate::users::check(user, pass);
+    let mut all = FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let f = &mut all[remote as usize];
+    if let Some(u) = found {
         f.0 = 0;
-        return Login::Ok;
+        return Login::Ok(u);
     }
     f.0 = f.0.saturating_add(1);
     if f.0 >= MAX_FAILS {
         f.1 = Some(Instant::now() + LOCK_FOR);
-        log::warn!("đăng nhập: sai mật khẩu {MAX_FAILS} lần liên tiếp, khoá đăng nhập {} phút", LOCK_FOR.as_secs() / 60);
+        let wh = if remote { "từ xa" } else { "trong mạng nhà" };
+        log::warn!("đăng nhập {wh}: sai mật khẩu {MAX_FAILS} lần liên tiếp, khoá đăng nhập {} phút", LOCK_FOR.as_secs() / 60);
     }
     Login::Bad
 }
@@ -113,56 +117,83 @@ fn session_cookie(req: &Req<'_, '_>) -> Option<String> {
     crate::session::from_header(req.header("Cookie")?)
 }
 
-fn is_authed(req: &Req<'_, '_>) -> bool {
-    if config::get().admin_pass.is_empty() {
-        return true;
+/// Who sent the request.
+struct Who {
+    /// "" = nobody signed in (no account yet, LAN)
+    id: String,
+    name: String,
+    role: Role,
+}
+
+/// By session cookie or Basic auth; None = not signed in. With no account yet everybody on the
+/// LAN is admin, nobody through the tunnel.
+fn who(req: &Req<'_, '_>) -> Option<Who> {
+    if crate::users::is_empty() {
+        return (!is_remote(req)).then(|| Who { id: String::new(), name: String::new(), role: Role::Admin });
     }
-    if session_cookie(req).is_some_and(|sid| crate::session::cookie_ok(&sid)) {
-        return true;
+    let u = session_cookie(req).and_then(|sid| crate::session::cookie_user(&sid)).or_else(|| {
+        req.header("Authorization")
+            .and_then(|h| h.strip_prefix("Basic "))
+            .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
+            .and_then(|d| String::from_utf8(d).ok())
+            .and_then(|s| s.split_once(':').and_then(|(u, p)| match check_login(u, p, is_remote(req)) {
+                Login::Ok(u) => Some(u),
+                _ => None,
+            }))
+    })?;
+    // remote switch turned off: that user's sessions stop working through the tunnel at once
+    if is_remote(req) && !u.remote {
+        return None;
     }
-    req.header("Authorization")
-        .and_then(|h| h.strip_prefix("Basic "))
-        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
-        .and_then(|d| String::from_utf8(d).ok())
-        .and_then(|s| s.split_once(':').map(|(u, p)| matches!(check_login(u, p), Login::Ok)))
-        .unwrap_or(false)
+    Some(Who { id: u.id, name: u.name, role: u.role })
 }
 
 /// Request came in through the Cloudflare Tunnel. The tunnel adds this header itself and passes
-/// only a fixed list of the visitor's headers, so it can't be faked from outside (and on the LAN
-/// setting it only narrows what the sender may do).
+/// only a fixed list of the visitor's headers, so it can't be faked from outside.
 fn is_remote(req: &Req<'_, '_>) -> bool {
     req.header(REMOTE_HEADER).is_some()
 }
 const REMOTE_HEADER: &str = "X-Domus-Remote";
 
-/// What a remote visitor may use: home control (widgets, Zigbee things, door), automation rules
-/// and printing, plus the status / config reads the page needs. No camera, screen, diagnostics,
-/// settings, OTA or reboot.
-fn remote_allowed(method: Method, path: &str) -> bool {
+/// What the "user" role may do: read the widgets and their state, and press them. No settings,
+/// widget editing, rules, camera, printing, diagnostics, OTA or reboot.
+fn user_allowed(method: Method, path: &str) -> bool {
     match path {
-        "/api/status" | "/api/config" | "/api/zgw/things" | "/api/print/state" => method == Method::Get,
-        "/api/widgets" | "/api/widget" | "/api/zgw/command" | "/api/door" | "/api/rules" | "/api/rules/run"
-        | "/api/printer" | "/api/printer/find" | "/api/print/start" | "/api/print/data" | "/api/print/cancel" => true,
+        "/api/status" | "/api/widgets" => method == Method::Get,
+        "/api/widget" | "/api/door" => method == Method::Post,
         _ => false,
     }
 }
 
-/// Passes the request through when logged in, otherwise answers 401 (JSON, no browser popup).
-/// Through the tunnel only the remote_allowed() API is reachable (403 for the rest).
-fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
-    if !is_authed(&req) {
+/// Passes the request through with its sender when signed in and allowed, otherwise answers 401
+/// (JSON, no browser popup) or 403.
+fn authorized_who<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<(Req<'a, 'b>, Who)>> {
+    let Some(w) = who(&req) else {
         send(req, 401, "application/json", br#"{"error":"login"}"#)?;
         return Ok(None);
-    }
-    if is_remote(&req) {
+    };
+    if w.role == Role::User {
         let path = req.uri().split('?').next().unwrap_or("");
-        if !remote_allowed(req.method(), path) {
-            send(req, 403, "text/plain; charset=utf-8", "Không dùng được khi truy cập từ xa.".as_bytes())?;
+        if !user_allowed(req.method(), path) {
+            send(req, 403, "text/plain; charset=utf-8", "Tài khoản này chỉ dùng được widget.".as_bytes())?;
             return Ok(None);
         }
     }
-    Ok(Some(req))
+    Ok(Some((req, w)))
+}
+
+fn authorized<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<Req<'a, 'b>>> {
+    Ok(authorized_who(req)?.map(|(r, _)| r))
+}
+
+/// Admin only (account management): 403 for the rest.
+fn admin_who<'a, 'b>(req: Req<'a, 'b>) -> anyhow::Result<Option<(Req<'a, 'b>, Who)>> {
+    let Some((req, w)) = authorized_who(req)? else { return Ok(None) };
+    if w.role != Role::Admin {
+        send(req, 403, "text/plain; charset=utf-8", "Chỉ quản trị dùng được.".as_bytes())?;
+        return Ok(None);
+    }
+    Ok(Some((req, w)))
 }
 
 fn send(req: Req<'_, '_>, status: u16, ctype: &str, body: &[u8]) -> HResult {
@@ -251,6 +282,20 @@ fn status_json() -> String {
         "notify_err": if notify::get().on { notify::last_error() } else { String::new() },
         // Apple Home bridge: {"on", "running", "paired" (-1 = not started this boot), "conns", "error"}
         "hk": homekit::status_json(),
+    })
+    .to_string()
+}
+
+/// /api/status for the "user" role: only what the widget page shows (no addresses, tunnel or
+/// diagnostics).
+fn user_status_json() -> String {
+    let z = zgw::status_json();
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "widgets": widgets::status_json(),
+        "zgw": { "cfg": z["cfg"], "up": z["up"] },
+        "tuya": tuya::connected(),
+        "tuya_cfg": tuya::configured(),
     })
     .to_string()
 }
@@ -485,7 +530,7 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        max_uri_handlers: 64, // 58 used (v0.7.48: + login/remember, manifest, icon); over the limit start() fails and the panel stays offline
+        max_uri_handlers: 64, // 62 used (v0.7.50: + users, history); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -507,7 +552,10 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     })?;
 
     s.fn_handler("/api/status", Method::Get, |req| -> HResult {
-        let Some(req) = authorized(req)? else { return Ok(()) };
+        let Some((req, w)) = authorized_who(req)? else { return Ok(()) };
+        if w.role == Role::User {
+            return send(req, 200, "application/json", user_status_json().as_bytes());
+        }
         send(req, 200, "application/json", status_json().as_bytes())
     })?;
 
@@ -530,7 +578,6 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         Ok(())
     })?;
 
-    // Who am I: {"required": password set?, "ok": logged in?, "user": admin user name}
     // Diagnostics: per-task CPU / stack and the 2-hour history.
     s.fn_handler("/api/diag", Method::Get, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
@@ -563,10 +610,13 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         send(req, 200, "text/plain; charset=utf-8", "Đã xoá log".as_bytes())
     })?;
 
+    // Who am I: {"required": sign-in needed?, "ok": signed in?, "role": "admin" | "user" | null,
+    // "user": name, "open": no account yet (LAN page open to all), "remote": through the tunnel}.
+    // The page shows only the widgets to "user".
     s.fn_handler("/api/session", Method::Get, |req| -> HResult {
-        let c = config::get();
-        // remote: came through the tunnel, the page shows only Widget / Tự động / In
-        let body = json!({ "required": !c.admin_pass.is_empty(), "ok": is_authed(&req), "user": admin_user(&c), "remote": is_remote(&req) });
+        let (remote, open, w) = (is_remote(&req), crate::users::is_empty(), who(&req));
+        let body = json!({ "required": remote || !open, "ok": w.is_some(), "role": w.as_ref().map(|w| w.role.name()),
+                           "user": w.as_ref().map(|w| w.name.clone()), "open": open, "remote": remote });
         // Sliding expiry: the page asks this on every load, so a browser in use stays signed in.
         let renewed = session_cookie(&req).and_then(|sid| crate::session::renew(&sid)).map(|n| crate::session::set_cookie(&n));
         let mut h = vec![("Content-Type", "application/json"), ("Cache-Control", "no-store")];
@@ -584,28 +634,34 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let user = j.get("user").and_then(|v| v.as_str()).unwrap_or("");
         let pass = j.get("pass").and_then(|v| v.as_str()).unwrap_or("");
-        match check_login(user.trim(), pass) {
-            Login::Ok => {}
+        let remote = is_remote(&req);
+        let u = match check_login(user.trim(), pass, remote) {
+            Login::Ok(u) => u,
             Login::Bad => {
                 std::thread::sleep(std::time::Duration::from_millis(800)); // slow down guessing
                 return send(req, 401, "text/plain; charset=utf-8", "Sai tên đăng nhập hoặc mật khẩu".as_bytes());
+            }
+            Login::LocalOnly => {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let msg = "Tài khoản này đã tắt truy cập từ xa, chỉ đăng nhập được trong mạng nhà.";
+                return send(req, 403, "text/plain; charset=utf-8", msg.as_bytes());
             }
             Login::Locked(s) => {
                 let msg = format!("Sai mật khẩu quá {MAX_FAILS} lần. Đăng nhập bị khoá, thử lại sau {} phút.", s.div_ceil(60));
                 return send(req, 429, "text/plain; charset=utf-8", msg.as_bytes());
             }
-        }
+        };
         // "remember": also a remember token for localStorage (session.rs)
         let remember = j.get("remember").and_then(|v| v.as_bool()).unwrap_or(false);
-        let (cookie, token) = crate::session::sign_in(remember);
+        let (cookie, token) = crate::session::sign_in(&u.id, remember);
         let cookie = crate::session::set_cookie(&cookie);
         req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
-            .write_all(json!({ "remember": token }).to_string().as_bytes())?;
+            .write_all(json!({ "remember": token, "role": u.role.name(), "user": u.name }).to_string().as_bytes())?;
         Ok(())
     })?;
 
     // Sign in with a remember token instead of the password: {"token"} -> new cookie +
-    // {"remember": new token}. Also used by a signed-in page to swap its token daily.
+    // {"remember": new token, "role", "user"}. Also used by a signed-in page to swap its token daily.
     s.fn_handler("/api/login/remember", Method::Post, |mut req| -> HResult {
         let Some(body) = read_body(&mut req, 512)? else {
             return send(req, 400, "text/plain", b"too large");
@@ -613,13 +669,14 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         let token = j.get("token").and_then(|v| v.as_str()).unwrap_or("");
         let old = session_cookie(&req);
-        let Some((cookie, token)) = crate::session::use_remember(token, old.as_deref()) else {
+        let remote = is_remote(&req);
+        let Some((u, cookie, token)) = crate::session::use_remember(token, old.as_deref(), |u| !remote || u.remote) else {
             std::thread::sleep(Duration::from_millis(300));
             return send(req, 401, "text/plain; charset=utf-8", "Phiên đăng nhập đã hết hạn, nhập lại mật khẩu.".as_bytes());
         };
         let cookie = crate::session::set_cookie(&cookie);
         req.into_response(200, None, &[("Content-Type", "application/json"), ("Set-Cookie", &cookie)])?
-            .write_all(json!({ "remember": token }).to_string().as_bytes())?;
+            .write_all(json!({ "remember": token, "role": u.role.name(), "user": u.name }).to_string().as_bytes())?;
         Ok(())
     })?;
 
@@ -641,9 +698,14 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let Some(body) = read_body(&mut req, 4096)? else {
             return send(req, 400, "text/plain", b"too large");
         };
-        let Ok(j) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        let Ok(mut j) = serde_json::from_slice::<serde_json::Value>(&body) else {
             return send(req, 400, "text/plain", b"bad json");
         };
+        // accounts live in the user table now (/api/users)
+        if let Some(o) = j.as_object_mut() {
+            o.remove("admin_user");
+            o.remove("admin_pass");
+        }
         let before = config::get().to_json(false);
         let (n, ok) = config::apply_and_save(&j);
         let after = config::get().to_json(false);
@@ -1125,7 +1187,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
 
     // POST /api/door  body: open | stop | close
     s.fn_handler("/api/door", Method::Post, |req| -> HResult {
-        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some((mut req, w)) = authorized_who(req)? else { return Ok(()) };
         let mut b = [0u8; 15];
         let n = req.read(&mut b).unwrap_or(0);
         if n == 0 {
@@ -1137,14 +1199,18 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             x if x.starts_with(b"close") => widgets::Act::Close,
             _ => return send(req, 400, "text/plain", b"open|stop|close"),
         };
-        let ok = widgets::first_shutter().is_some_and(|i| widgets::run(i, a).is_ok());
+        let i = widgets::first_shutter();
+        let ok = i.is_some_and(|i| widgets::run(i, a).is_ok());
+        if let Some(wg) = i.and_then(|i| widgets::get().get(i).cloned()) {
+            crate::history::append(&w.name, &wg.name, a, ok, is_remote(&req));
+        }
         let msg: &[u8] = if ok { b"sent\n" } else { b"not connected\n" };
         send(req, 200, "text/plain", msg)
     })?;
 
     // Press a widget from the web page.  body: {"i": index | "id": widget id, "a": "open|stop|close|toggle|on|off"}
     s.fn_handler("/api/widget", Method::Post, |req| -> HResult {
-        let Some(mut req) = authorized(req)? else { return Ok(()) };
+        let Some((mut req, w)) = authorized_who(req)? else { return Ok(()) };
         let Some(body) = read_body(&mut req, 256)? else {
             return send(req, 400, "text/plain", b"too large");
         };
@@ -1156,10 +1222,57 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let Some(a) = j.get("a").and_then(|v| v.as_str()).and_then(widgets::Act::parse) else {
             return send(req, 400, "text/plain; charset=utf-8", "Lệnh không hợp lệ".as_bytes());
         };
-        match widgets::run(i, a) {
+        let res = widgets::run(i, a);
+        if let Some(wg) = widgets::get().get(i) {
+            crate::history::append(&w.name, &wg.name, a, res.is_ok(), is_remote(&req));
+        }
+        match res {
             Ok(()) => send(req, 200, "text/plain; charset=utf-8", "Đã gửi lệnh".as_bytes()),
             Err(e) => send(req, 409, "text/plain; charset=utf-8", e.as_bytes()),
         }
+    })?;
+
+    // Accounts (users.rs), admin only. GET = [{"id", "name", "role", "me"}]; POST {"op": "add" |
+    // "edit" | "del", ...} -> the new list.
+    s.fn_handler("/api/users", Method::Get, |req| -> HResult {
+        let Some((req, w)) = admin_who(req)? else { return Ok(()) };
+        send(req, 200, "application/json", crate::users::list_json(&w.id).to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/users", Method::Post, |req| -> HResult {
+        let Some((mut req, w)) = admin_who(req)? else { return Ok(()) };
+        let Some(body) = read_body(&mut req, 512)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        // turning off one's own remote access from outside would lock this very browser out
+        if is_remote(&req) && j["op"] == "edit" && j["id"].as_str() == Some(w.id.as_str()) && j["remote"] == false {
+            return send(req, 400, "text/plain; charset=utf-8", "Bạn đang truy cập từ xa: tắt truy cập từ xa của chính mình khi ở nhà.".as_bytes());
+        }
+        match crate::users::apply(&j) {
+            Ok(()) => {
+                log::warn!("tài khoản: {} {} ({})", if w.name.is_empty() { "?" } else { &w.name },
+                    j["op"].as_str().unwrap_or(""), j["name"].as_str().or(j["id"].as_str()).unwrap_or(""));
+                // the first account: this browser has no session yet, the page signs in
+                send(req, 200, "application/json", crate::users::list_json(&w.id).to_string().as_bytes())
+            }
+            Err(e) => send(req, 400, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
+    // Widget presses from the web page (history.rs), admin only: ?n=<max, default 100>&user=<name>.
+    s.fn_handler("/api/history", Method::Get, |req| -> HResult {
+        let Some((req, _)) = admin_who(req)? else { return Ok(()) };
+        let uri = req.uri().to_string();
+        let n = query_param(&uri, "n").and_then(|v| v.parse().ok()).unwrap_or(100usize).clamp(1, 1000);
+        let user = query_param(&uri, "user").map(printer::pct_decode).filter(|u| !u.is_empty());
+        send(req, 200, "application/json", crate::history::json(n, user.as_deref()).to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/history/clear", Method::Post, |req| -> HResult {
+        let Some((req, _)) = admin_who(req)? else { return Ok(()) };
+        crate::history::clear();
+        send(req, 200, "text/plain; charset=utf-8", "Đã xoá lịch sử".as_bytes())
     })?;
 
     Ok(s)

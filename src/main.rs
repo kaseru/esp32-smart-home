@@ -14,6 +14,7 @@ mod console;
 mod font;
 mod gfx;
 mod grid;
+mod history;
 mod homekit;
 mod http;
 mod lcd;
@@ -30,6 +31,7 @@ mod touch;
 mod tune;
 mod tunnel;
 mod tuya;
+mod users;
 mod ui;
 mod web;
 mod weather;
@@ -218,6 +220,7 @@ fn main() -> anyhow::Result<()> {
     // The board (pins, screen) is saved in NVS: read it before touching any pin.
     let nvs = EspDefaultNvsPartition::take()?; // erases + re-inits on version/space mismatch
     config::load(nvs);
+    users::load(); // after the config: moves an old admin account into the user table
     board::load();
     power_latch();
     lcd::init()?;

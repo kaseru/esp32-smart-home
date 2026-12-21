@@ -29,6 +29,7 @@ mod off {
         serde_json::json!({ "built": false })
     }
     pub fn pause(_on: bool) {}
+    pub fn account_changed() {}
 }
 #[cfg(not(feature = "tunnel"))]
 pub use off::*;
@@ -92,6 +93,13 @@ mod imp {
         TOKEN.lock().unwrap().clone()
     }
 
+    /// The user table changed: a tunnel waiting for the first account ("no_pass") connects now.
+    pub fn account_changed() {
+        if RUNNING.load(Ordering::SeqCst) && state().status == "no_pass" {
+            CHANGED.notify_one();
+        }
+    }
+
     /// Console: stop the tunnel without forgetting the token (to measure what it costs), or start
     /// it again.
     pub fn pause(on: bool) {
@@ -140,8 +148,8 @@ mod imp {
             if NamedTunnel::from_token(&token).is_err() {
                 return Err("Token không đúng. Dán token (hoặc cả dòng lệnh cloudflared) từ trang Cloudflare.".into());
             }
-            if config::get().admin_pass.is_empty() {
-                return Err("Đặt mật khẩu quản trị trước: không có mật khẩu thì ai vào tên miền cũng điều khiển được panel.".into());
+            if crate::users::is_empty() {
+                return Err("Tạo tài khoản quản trị trước (Hệ thống › Tài khoản): không có tài khoản thì ai vào tên miền cũng điều khiển được panel.".into());
             }
         }
         if !config::save_str(NVS_KEY, &token) {
@@ -293,9 +301,9 @@ mod imp {
                 }
                 continue;
             }
-            // Without a password the admin page is open to anyone: never put it on the Internet.
-            if config::get().admin_pass.is_empty() {
-                log::warn!("tunnel: chưa đặt mật khẩu admin, không kết nối");
+            // Without an account the page is open to anyone: never put it on the Internet.
+            if crate::users::is_empty() {
+                log::warn!("tunnel: chưa có tài khoản, không kết nối");
                 update(|s| *s = State { status: "no_pass", ..Default::default() });
                 tokio::select! {
                     _ = CHANGED.notified() => {}
@@ -500,8 +508,8 @@ mod imp {
         let (rd, mut wr) = sock.into_split();
 
         let path = req.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-        // X-Domus-Remote: the web server then serves only home control / rules / printing
-        // (src/web.rs remote_allowed). Visitors can't send it: only PASS_HEADERS go through.
+        // X-Domus-Remote: the web server then always asks for a sign-in (even with no account
+        // yet) and marks widget presses as remote in the history (src/web.rs). Visitors can't send it: only PASS_HEADERS go through.
         let mut head = format!(
             "{} {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Domus-Remote: 1\r\n",
             req.method, path

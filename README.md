@@ -111,6 +111,16 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `POST /api/zgw/command` (`{"id":"<thing id>","cmd":"on|off|toggle|open|close|stop|position","position":0..100}`,
   chuyển tiếp sang gateway; 202 khi đã gửi qua Zigbee, trạng thái mới hiện ở `/api/zgw/things` khi thiết bị báo về),
   `POST /ota`. Script vẫn dùng được Basic auth (`tools/ota.sh`, `OTA_AUTH=<mật khẩu>`).
+- **Người dùng** (Hệ thống › Tài khoản, `GET|POST /api/users`): bảng tối đa 10 người, mỗi người một vai trò.
+  *Quản trị* toàn quyền, cả khi truy cập từ xa; *Người dùng* chỉ xem và bấm widget (trang web chỉ còn
+  lưới widget, máy chủ từ chối mọi API khác). Mật khẩu chỉ lưu dạng băm có muối (PBKDF2-HMAC-SHA256);
+  luôn còn ít nhất một quản trị. Mỗi người có nút **Từ xa** (mặc định bật): tắt thì người đó chỉ đăng nhập
+  được trong mạng nhà, phiên đang mở qua tunnel cũng bị ngắt ngay. Chưa có tài khoản nào thì trang mở cho mọi người trong mạng nhà và
+  tunnel không kết nối. Bản cũ có một tài khoản quản trị trong cấu hình: lần khởi động đầu nó được
+  chuyển vào bảng. Quên mật khẩu: lệnh console `users` (xem `src/console.rs`).
+- **Lịch sử thao tác widget** (`GET /api/history?n=&user=`, `POST /api/history/clear`): mỗi lần bấm widget
+  trên web ghi giờ, người bấm, widget, lệnh, kết quả, có qua tunnel không. Lưu trong vùng flash riêng
+  (64 KB ở 0xF20000) dạng vòng: giữ khoảng 765–816 lần gần nhất, không bao giờ đầy, gần như không mòn flash.
 - **Theo dõi hệ thống**: CPU từng nhân, RAM/PSRAM, nhiệt độ chip, fps — trên trang web và
   bảng nổi trên màn hình (**giữ nút giữa 1 s** để bật/tắt).
 - **Ẩn/hiện camera** (thẻ Camera trên trang web, khoá `show_cam`, áp dụng ngay): khi tắt thì không kéo luồng, đóng bộ
@@ -152,7 +162,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Console UART0**: `cfg` (xem cấu hình), `cfg {"key":...}` (gộp + lưu + khởi động lại), `heap` (RAM trong: theo cỡ block, các block lớn nhất, stack từng task), `reboot`.
 - OTA 2 slot có rollback: ảnh mới chỉ được đánh dấu hợp lệ sau khi nối được Wi-Fi.
 
-Cấu hình (kể cả mật khẩu Wi-Fi, đầu thu, local key Tuya, mật khẩu quản trị) chỉ lưu trong NVS trên flash của
+Cấu hình (kể cả mật khẩu Wi-Fi, đầu thu, local key Tuya; mật khẩu người dùng chỉ lưu dạng băm) chỉ lưu trong NVS trên flash của
 thiết bị, **không nằm trong repo**. API trả về các trường bí mật dưới dạng `***`. NVS chưa mã hoá: ai cầm được
 thiết bị và nối cáp USB vẫn đọc được flash.
 
@@ -271,7 +281,7 @@ sẵn là `--toolchain-version 1.90.0.0`), `ldproxy` (`cargo install ldproxy`) v
 ```sh
 tools/build.sh                 # -> build/{bootloader,partition-table,ota_data_initial,domus}.bin
 tools/flash_serial.sh          # nạp qua CH340 (bật nguồn ở chế độ download, giữ BOOT)
-tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<admin_pass> nếu có đặt mật khẩu
+tools/ota.sh [host]            # git pull + build + nạp qua Wi-Fi; OTA_AUTH=<mật khẩu>, OTA_USER=<tên> của một quản trị
 python3 tools/boot_and_cfg.py '{"wifi_ssid":"...","wifi_pass":"..."}'   # cấu hình qua serial
 ```
 

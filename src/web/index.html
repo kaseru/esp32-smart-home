@@ -38,6 +38,7 @@ p{margin:0}
 .muted{color:var(--muted-fg)}.small{font-size:12px;line-height:16px}
 .num{font-variant-numeric:tabular-nums}
 .hidden{display:none!important}
+.role-user .admin-only,.role-user .nav,body:not(.role-user) .user-only{display:none!important}
 svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* ---- app shell: sidebar + page */
@@ -202,10 +203,46 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .wc-h{display:flex;align-items:center;gap:12px;padding:14px 8px 0 16px;min-width:0}
 .wc-h .t{flex:1;min-width:0}
 .wc-h .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wc-h .acts{display:none;gap:2px;flex:none;align-self:flex-start}
-.wgrid.editing .wc-h .acts{display:flex}
-.wgrid:not(.editing) .wc-h{padding-right:16px}
-.wgrid.editing .wc{border-style:dashed;border-color:var(--input)}
+.wc-h .acts,.ws-row .acts{display:none;gap:2px;flex:none;align-self:flex-start}
+.wgroups.editing .wc-h .acts,.wgroups.editing .ws-row .acts{display:flex}
+.wgroups:not(.editing) .wc-h{padding-right:16px}
+.wgroups.editing .wc,.wgroups.editing .wsens{border-style:dashed;border-color:var(--input)}
+/* groups by function: sensors in one compact card, then shutters, then switches */
+.wgroups{display:grid;gap:28px;max-width:1400px}
+.wsec{display:grid;gap:12px;min-width:0}
+.wsec-h{display:flex;align-items:center;gap:8px;min-width:0}
+.wsec-h h2{font-size:14px;line-height:20px;color:var(--muted-fg);font-weight:600}
+.wsec-h .n{color:var(--muted-fg);font-size:12px;line-height:16px}
+.wsec-h .badge{margin-left:auto}
+.wgrid.sw{grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
+.wsens{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));column-gap:32px;padding:0 16px;overflow:hidden}
+.ws-row{display:flex;align-items:center;gap:12px;min-width:0;min-height:68px;padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:-1px}
+.ws-row .wc-ic{width:36px;height:36px}.ws-row .wc-ic svg{width:18px;height:18px}
+.ws-row .t{flex:1;min-width:0}
+.ws-row .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-v{flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ws-v .n{font-size:20px;line-height:28px;font-weight:600}
+.ws-v .u{margin-left:2px;color:var(--muted-fg);font-weight:500}
+.ws-v .none{color:var(--muted-fg)}
+.ws-st{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.ws-st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--success)}
+.ws-row.is-alert .ws-st{color:var(--warning)}
+.ws-row.is-alert .ws-st::before{background:var(--warning)}
+.ws-row.is-alert .wc-ic{background:rgb(154 100 18/.14);color:var(--warning)}
+.ws-row.is-down .t,.ws-row.is-down .wc-ic{opacity:.6}
+.ws-row.temp .wc-ic{background:rgb(196 60 60/.10);color:var(--destructive)}
+.ws-row.humid .wc-ic{background:var(--primary-tint);color:var(--primary)}
+.ws-row.power .wc-ic{background:rgb(154 100 18/.12);color:var(--warning)}
+/* shutter: a window whose slats come down as it closes */
+.sh{display:flex;align-items:center;gap:16px;min-width:0}
+.sh .t{flex:1;min-width:0;display:grid;gap:2px}
+.sh-vis{position:relative;flex:none;width:44px;height:52px;border:2px solid var(--input);border-top-width:4px;border-radius:4px;
+  background:var(--primary-tint);overflow:hidden}
+.sh-vis i{position:absolute;inset:0 0 auto;height:calc(var(--c,0) * 1%);transition:height .4s ease-out;
+  background:repeating-linear-gradient(to bottom,var(--muted-fg) 0 3px,var(--muted) 3px 6px)}
+.sh-vis.unk i{opacity:.4}
+.wc.sw .wc-ic{transition:background-color .15s,color .15s}
+.wc.sw.is-on .wc-ic{background:var(--primary);color:var(--primary-fg)}
 .btn.on{background:var(--primary-tint);border-color:var(--primary);color:var(--primary)}
 .wc-ic{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;flex:none;
   background:var(--muted);color:var(--muted-fg);transition:background-color .15s,color .15s}
@@ -227,7 +264,7 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .wc-tg[aria-busy=true] .tr{opacity:.6}
 .wc-btns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .wc-f{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 14px}
-.wc-f:empty{display:none}
+.wc-f:empty,.wc-f:not(:has(>:not(.hidden))){display:none}
 .wc.sk .skel{display:block;height:14px}
 .wsort{margin:0;padding:0;list-style:none;max-width:640px}
 .wsort li{display:flex;align-items:center;gap:12px;min-width:0;padding:8px 8px 8px 12px;border-top:1px solid var(--border);background:var(--card);cursor:grab}
@@ -251,6 +288,7 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .we-row .t{flex:1;min-width:0}
 .we-row .t p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .we-row .acts{display:flex;gap:2px;flex:none}
+.we-row .u-rm{flex:none;gap:8px;color:var(--muted-fg)}
 .btn.icon{width:36px;padding:0}
 .dlg-b{padding:4px 20px 0;display:grid;gap:16px;max-height:min(62vh,560px);overflow-y:auto}
 dialog.wide{width:min(92vw,560px)}
@@ -570,6 +608,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <symbol id="i-door" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16M2 21h20M8 7h8M8 11h8M8 15h8"/></symbol>
   <symbol id="i-door-c" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18"/><path d="M15 12h.01" stroke-width="2.5"/></symbol>
   <symbol id="i-door-o" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18"/><path d="M8 6.5 15 5v14.5L8 21Z" fill="currentColor" fill-opacity=".25"/><path d="M12.5 12.5h.01" stroke-width="2.5"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5S12.5 5.5 12 3c-.5 2.5-2 4.9-4 6.5S5 13 5 15a7 7 0 0 0 7 7Z"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5Z"/></symbol>
+  <symbol id="i-blinds" viewBox="0 0 24 24"><path d="M3 3h18M20 7H8M20 11H8M10 19h10M8 15h12M4 3v14"/><circle cx="4" cy="19" r="2"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
@@ -616,7 +658,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <div id="v-login" class="center hidden">
   <form id="login" class="card login" novalidate>
     <div class="brand"><svg class="i"><use href="#i-home"/></svg>Domus</div>
-    <div style="display:grid;gap:4px"><h1>Đăng nhập</h1><p class="muted">Dùng tài khoản quản trị của thiết bị.</p></div>
+    <div style="display:grid;gap:4px"><h1>Đăng nhập</h1><p class="muted">Dùng tài khoản được cấp cho bạn.</p></div>
     <div id="login-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t"></p></div>
     <div class="field"><label for="lu">Tên đăng nhập</label><input id="lu" name="user" autocomplete="username" autocapitalize="off" value="admin"></div>
     <div class="field"><label for="lp">Mật khẩu</label><input id="lp" name="pass" type="password" autocomplete="current-password"></div>
@@ -674,8 +716,8 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     </div>
     <div id="warn-pass" class="alert warn hidden" role="note">
       <svg class="i"><use href="#i-alert"/></svg>
-      <div class="t"><p><b>Chưa đặt mật khẩu quản trị.</b> Ai dùng chung mạng Wi‑Fi cũng mở được trang này và đổi cài đặt.</p></div>
-      <button class="btn" type="button" data-go="sys:admin_pass">Đặt mật khẩu</button>
+      <div class="t"><p><b>Chưa có tài khoản.</b> Ai dùng chung mạng Wi‑Fi cũng mở được trang này và đổi cài đặt.</p></div>
+      <button class="btn" type="button" data-go="sys:u-add">Tạo tài khoản</button>
     </div>
 
     <section class="card" aria-labelledby="h-dev">
@@ -779,27 +821,27 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== Widget ======== -->
   <section class="page hidden" id="p-widgets" aria-labelledby="h-we">
     <div class="page-h">
-      <div class="t"><h1 id="h-we">Widget</h1><p class="muted">Điều khiển và xem công tắc, rèm, cảm biến lấy từ Gateway Zigbee hoặc Tuya. Thứ tự ở đây là thứ tự trên màn hình thiết bị; thay đổi áp dụng ngay.</p></div>
+      <div class="t"><h1 id="h-we">Widget</h1><p class="muted admin-only">Điều khiển và xem công tắc, rèm, cảm biến lấy từ Gateway Zigbee hoặc Tuya, gom theo loại. Thứ tự trên màn hình thiết bị đổi ở Chỉnh sửa › Sắp xếp; thay đổi áp dụng ngay.</p><p class="muted user-only">Điều khiển và xem công tắc, rèm, cảm biến trong nhà.</p></div>
       <div class="actions">
-        <button id="we-edit" class="btn" type="button"><svg class="i"><use href="#i-edit"/></svg>Chỉnh sửa</button>
-        <button id="we-sort" class="btn hidden" type="button" aria-pressed="false"><svg class="i"><use href="#i-sort"/></svg>Sắp xếp</button>
-        <button id="we-import" class="btn hidden" type="button" title="Thêm widget Tuya từ devices.json của tinytuya"><svg class="i"><use href="#i-file"/></svg>Nhập devices.json</button>
-        <button id="we-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
-        <button id="we-done" class="btn primary hidden" type="button"><svg class="i"><use href="#i-check"/></svg>Xong</button>
+        <button id="we-edit" class="btn admin-only" type="button"><svg class="i"><use href="#i-edit"/></svg>Chỉnh sửa</button>
+        <button id="we-sort" class="btn admin-only hidden" type="button" aria-pressed="false"><svg class="i"><use href="#i-sort"/></svg>Sắp xếp</button>
+        <button id="we-import" class="btn admin-only hidden" type="button" title="Thêm widget Tuya từ devices.json của tinytuya"><svg class="i"><use href="#i-file"/></svg>Nhập devices.json</button>
+        <button id="we-add" class="btn primary admin-only" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
+        <button id="we-done" class="btn primary admin-only hidden" type="button"><svg class="i"><use href="#i-check"/></svg>Xong</button>
       </div>
       <input id="we-file" type="file" accept=".json,application/json" class="hidden">
     </div>
     <div id="we-err" class="alert bad hidden" role="alert"><svg class="i"><use href="#i-alert"/></svg><p class="t">Không tải được danh sách widget.</p>
       <button class="btn" type="button" id="we-retry">Thử lại</button></div>
     <p class="hint hidden" id="we-mode-h" aria-live="polite"></p>
-    <div id="we-list" class="wgrid" aria-label="Danh sách widget" aria-busy="true"></div>
+    <div id="we-list" class="wgroups" aria-label="Danh sách widget" aria-busy="true"></div>
     <ol id="we-sortl" class="card wsort hidden" aria-label="Thứ tự widget"></ol>
     <section id="we-blank" class="card hidden" aria-label="Chưa có widget"><div class="card-b"><div class="blank" role="status">
       <div class="ring"><svg class="i"><use href="#i-grid"/></svg></div>
       <div><h3>Chưa có widget</h3><p class="muted">Thêm công tắc, rèm hoặc cảm biến để điều khiển ở đây, trên màn hình thiết bị và ở trang Tổng quan.</p></div>
-      <button class="btn primary" type="button" id="we-blank-add"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
+      <button class="btn primary admin-only" type="button" id="we-blank-add"><svg class="i"><use href="#i-plus"/></svg>Thêm widget</button>
     </div></div></section>
-    <p class="hint" id="we-count"></p>
+    <p class="hint admin-only" id="we-count"></p>
   </section>
 
   <!-- ======== Tự động ======== -->
@@ -1229,17 +1271,25 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== Hệ thống ======== -->
   <section class="page hidden" id="p-sys" aria-labelledby="h-sys">
     <div class="page-h">
-      <div class="t"><h1 id="h-sys">Hệ thống</h1><p class="muted">Tài khoản quản trị, cập nhật firmware và chẩn đoán.</p></div>
+      <div class="t"><h1 id="h-sys">Hệ thống</h1><p class="muted">Người dùng, cập nhật firmware và chẩn đoán.</p></div>
     </div>
     <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="sys"><button type="button" role="tab" id="tab-sys-admin" data-t="admin" aria-selected="false" tabindex="-1">Tài khoản<span class="dot hidden" id="tdot-sys-admin"></span></button><button type="button" role="tab" id="tab-sys-tun" data-t="tun" aria-selected="false" tabindex="-1">Truy cập từ xa<span class="dot hidden" id="tdot-sys-tun"></span></button><button type="button" role="tab" id="tab-sys-hw" data-t="hw" aria-selected="false" tabindex="-1">Phần cứng<span class="dot hidden" id="tdot-sys-hw"></span></button><button type="button" role="tab" id="tab-sys-grid" data-t="grid" aria-selected="false" tabindex="-1">Màn hình 7"<span class="dot hidden" id="tdot-sys-grid"></span></button><button type="button" role="tab" id="tab-sys-fw" data-t="fw" aria-selected="false" tabindex="-1">Firmware<span class="dot hidden" id="tdot-sys-fw"></span></button><button type="button" role="tab" id="tab-sys-diag" data-t="diag" aria-selected="false" tabindex="-1">Chẩn đoán<span class="dot hidden" id="tdot-sys-diag"></span></button></div>
-    <section data-t="admin" class="card" id="g-admin" aria-labelledby="h-admin">
+    <section data-t="admin" class="card" id="g-users" aria-labelledby="h-users">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-lock"/></svg></div>
-        <div class="t"><h2 id="h-admin">Tài khoản quản trị</h2><p class="muted small">Tên đăng nhập và mật khẩu của trang này. Lưu xong thiết bị khởi động lại.</p></div><span class="val" data-sum="admin"></span></div>
-      <div class="card-b grid3">
-        <div class="field"><label for="admin_user">Tên đăng nhập</label><input id="admin_user" name="admin_user" autocomplete="username" autocapitalize="off" maxlength="32"></div>
-        <div class="field"><label for="admin_pass">Mật khẩu mới</label><input id="admin_pass" name="admin_pass" type="password" data-secret autocomplete="new-password" maxlength="32"><p class="hint" id="admin_pass-h">Tối thiểu 6 ký tự.</p></div>
-        <div class="field"><label for="admin_pass2">Nhập lại mật khẩu mới</label><input id="admin_pass2" type="password" autocomplete="new-password" maxlength="32"><p class="err hidden" id="admin_pass2-e">Hai mật khẩu chưa khớp.</p></div>
-      </div>
+        <div class="t"><h2 id="h-users">Người dùng</h2><p class="muted small">Quản trị: toàn quyền. Người dùng: chỉ xem và bấm widget. Tắt "Từ xa" thì người đó chỉ đăng nhập được trong mạng nhà. Thay đổi áp dụng ngay.</p></div>
+        <button id="u-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm người dùng</button></div>
+      <div id="u-list" class="we-list" aria-busy="true"><div class="we-row"><span class="skel">Đang tải danh sách người dùng</span></div></div>
+      <p class="card-f muted small" id="u-count"></p>
+    </section>
+
+    <section data-t="admin" class="card" id="g-uhist" aria-labelledby="h-uhist">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-file"/></svg></div>
+        <div class="t"><h2 id="h-uhist">Lịch sử thao tác widget</h2><p class="muted small" id="uh-sub">Ai bấm widget nào trên trang web, lưu cả khi khởi động lại.</p></div>
+        <div class="actions" style="flex-wrap:nowrap"><select id="uh-user" aria-label="Lọc theo người dùng" style="width:auto;min-width:160px"><option value="">Mọi người dùng</option></select>
+          <button id="uh-clear" class="btn" type="button">Xoá lịch sử</button></div></div>
+      <div id="uh-list" aria-live="polite"></div>
+      <div class="card-b hidden" id="uh-blank"><p class="muted">Chưa có thao tác nào.</p></div>
+      <div class="card-f hidden" id="uh-more-f"><button id="uh-more" class="btn" type="button">Xem thêm</button></div>
     </section>
 
     <section data-t="tun" class="card" id="g-tun" aria-labelledby="h-tun">
@@ -1247,7 +1297,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="t"><h2 id="h-tun">Truy cập từ xa</h2><p class="muted small">Mở trang này từ Internet qua Cloudflare Tunnel, không cần mở port trên router</p></div><span class="val" id="tun-val"></span></div>
       <div class="card-b stack">
         <div id="tun-nobuild" class="alert warn hidden" role="status"><svg class="i"><use href="#i-alert"/></svg><p class="t">Firmware đang chạy không có tunnel. Cần bản build có tunnel.</p></div>
-        <div id="tun-nopass" class="alert warn hidden" role="status"><svg class="i"><use href="#i-alert"/></svg><p class="t">Đặt mật khẩu quản trị ở trên trước. Không có mật khẩu thì ai vào tên miền cũng điều khiển được panel.</p></div>
+        <div id="tun-nopass" class="alert warn hidden" role="status"><svg class="i"><use href="#i-alert"/></svg><p class="t">Tạo người dùng quản trị ở tab Tài khoản trước. Không có tài khoản thì ai vào tên miền cũng điều khiển được panel.</p></div>
         <div class="field"><label for="tun-token">Token tunnel</label>
           <input id="tun-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="2000">
           <p class="hint" id="tun-token-h">Trên Cloudflare: <b>Networking › Tunnels › Create Tunnel</b>, chép lệnh cài đặt và dán vào đây (dán cả dòng <code>cloudflared … --token …</code> cũng được). Ở tab <b>Routes</b>, thêm tên miền với Service URL <code>http://localhost:80</code>.</p></div>
@@ -1470,6 +1520,20 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
     <div class="df"><button class="btn" type="button" id="wdlg-no">Huỷ</button><button class="btn primary" type="submit" id="wdlg-ok">Lưu widget</button></div>
   </form>
 </dialog>
+<dialog id="udlg" aria-labelledby="udlg-t">
+  <form id="uform" novalidate>
+    <div class="dh"><h2 id="udlg-t">Thêm người dùng</h2></div>
+    <div class="dlg-b">
+      <div class="field"><label for="u-name">Tên đăng nhập</label><input id="u-name" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+      <div class="field"><label for="u-role">Vai trò</label><select id="u-role">
+        <option value="user">Người dùng: chỉ xem và bấm widget</option><option value="admin">Quản trị: toàn quyền</option></select></div>
+      <div class="field"><label for="u-pass" id="u-pass-l">Mật khẩu</label><input id="u-pass" type="password" autocomplete="new-password" maxlength="64"><p class="hint" id="u-pass-h">Tối thiểu 6 ký tự.</p></div>
+      <div class="field"><label for="u-pass2">Nhập lại mật khẩu</label><input id="u-pass2" type="password" autocomplete="new-password" maxlength="64"></div>
+      <p class="err-t small hidden" id="u-err" role="alert"></p>
+    </div>
+    <div class="df"><button class="btn" type="button" id="udlg-no">Huỷ</button><button class="btn primary" type="submit" id="udlg-ok">Lưu</button></div>
+  </form>
+</dialog>
 <dialog id="idlg" class="wide" aria-labelledby="idlg-t" aria-describedby="idlg-d">
   <div class="dh"><h2 id="idlg-t">Chọn widget từ devices.json</h2><p class="muted" id="idlg-d"></p></div>
   <div class="dlg-b" id="idlg-list"></div>
@@ -1574,17 +1638,19 @@ function savedLogin() {
   catch (e) { return null; }
 }
 function saveLogin(u, t) { try { localStorage.setItem(SAVED_LOGIN, JSON.stringify(t ? { u, t } : { u })); } catch (e) {} }
+// -> {remember: new token, role}
 async function rememberLogin(token) {
   const r = await fetch('/api/login/remember', { method: 'POST', body: JSON.stringify({ token }) });
   if (!r.ok) { const e = new Error(await r.text()); e.status = r.status; throw e; }
-  return (await r.json()).remember;
+  return r.json();
 }
 // Swap the token for a fresh one at most daily while the page is in use, so it never runs out.
 async function refreshRemember() {
   const s = savedLogin();
   if (!s || !s.t || !session.required) return;
-  if (Date.now() / 1000 - parseInt(s.t.split('.')[2], 16) < 86400) return;
-  try { saveLogin(s.u, await rememberLogin(s.t)); } catch (e) { if (e.status === 401) saveLogin(s.u); }
+  const parts = s.t.split('.'); // r.[1.]rand.issued.sig
+  if (Date.now() / 1000 - parseInt(parts[parts.length - 2], 16) < 86400) return;
+  try { saveLogin(s.u, (await rememberLogin(s.t)).remember); } catch (e) { if (e.status === 401) saveLogin(s.u); }
 }
 function loginErr(msg) {
   $('login-err').querySelector('.t').textContent = msg || 'Không kết nối được thiết bị, thử lại.';
@@ -1604,9 +1670,9 @@ function loginView() {
   // Remembered browser: sign in without asking, the form stays visible meanwhile.
   lastAutoLogin = Date.now(); autoLogin = true;
   show('login-err', false); loginBusy(true, 'Đang đăng nhập lại…');
-  rememberLogin(saved.t).then((t) => {
-    saveLogin(saved.u, t);
-    session = { ...session, required: true, ok: true };
+  rememberLogin(saved.t).then((j) => {
+    saveLogin(saved.u, j.remember);
+    session = { ...session, required: true, ok: true, role: j.role, user: j.user };
     autoLogin = false; loginBusy(false); startApp();
   }, (e) => {
     autoLogin = false; loginBusy(false);
@@ -1623,7 +1689,7 @@ $('login').onsubmit = async (e) => {
     if (!r.ok) throw new Error(await r.text());
     const j = await r.json();
     if (remember) saveLogin(user, j.remember); else localStorage.removeItem(SAVED_LOGIN);
-    session = { ...session, required: true, ok: true, user };
+    session = { ...session, required: true, ok: true, user: j.user, role: j.role };
     loginBusy(false); startApp();
   } catch (x) {
     loginBusy(false); loginErr(x.message); $('lp').select();
@@ -1686,22 +1752,27 @@ $('inst-btn').onclick = openInstall;
 $('inst-x').onclick = () => { try { localStorage.setItem(INST_HIDE, '1'); } catch (e) {} show('inst', false); };
 
 async function startApp() {
-  remoteView(); // before the app shows: no flash of the LAN-only menu items through the tunnel
+  roleView(); // before the app shows: no flash of the admin menu items for the remote account
   view('v-app');
   show('logout', session.required); instView();
-  try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
-  poll(); loadWidgets(); loadRules(true); if (!session.remote) loadHw(); page = null; route(); refreshRemember();
+  if (isAdmin()) {
+    try { await loadConfig(); } catch (e) { if (e.message !== 'login') toast('Không tải được cài đặt, thử tải lại trang.', true); return; }
+  } else cfg = null; // the "user" role sees no settings (the server refuses them)
+  poll(); loadWidgets(); if (isAdmin()) { loadRules(true); loadHw(); }
+  page = null; route(); refreshRemember();
   clearInterval(timer); timer = setInterval(() => { if (!document.hidden && Date.now() >= retryAt) poll(); }, 2000);
 }
 
 // ---------- pages (#home, #cam…): each loads its slow data (snapshots, diagnostics) only when opened
 const ALL_PAGES = ['home', 'cam', 'widgets', 'auto', 'notify', 'print', 'conn', 'perf', 'sys'];
-// through the Cloudflare Tunnel only home control, rules and printing (the server refuses the rest)
-const REMOTE_PAGES = ['widgets', 'auto', 'print'];
+// the "user" role only sees and presses the widgets (web.rs user_allowed; the server refuses the
+// rest): one page, so no menu at all
+const USER_PAGES = ['widgets'];
 let PAGES = ALL_PAGES, page = null, screenAt = 0;
-function remoteView() {
-  const r = !!session.remote;
-  PAGES = r ? REMOTE_PAGES : ALL_PAGES;
+const isAdmin = () => session.role !== 'user';
+function roleView() {
+  PAGES = isAdmin() ? ALL_PAGES : USER_PAGES;
+  document.body.classList.toggle('role-user', !isAdmin());
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('hidden', !PAGES.includes(a.dataset.p)));
   ALL_PAGES.forEach((x) => { if (!PAGES.includes(x)) show('p-' + x, false); });
 }
@@ -1755,9 +1826,10 @@ function route() {
   if (p === 'print') loadPrinter();
   if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden && netOk()) { loadZgwSys(); loadHk(); } }, 5000); }
   if (p === 'sys' && !gd) loadGrid();
+  if (p === 'sys') { loadUsers(); loadUHist(); }
   if (p === 'sys') { loadPreview(); loadDiag(); diagTimer = setInterval(() => !document.hidden && netOk() && loadDiag(), 5000); }
 }
-window.addEventListener('hashchange', () => { if (cfg) route(); });
+window.addEventListener('hashchange', () => { if (cfg || !isAdmin()) route(); });
 // gateway health (RAM, CPU, temperature…), asked only while the Kết nối page is open
 const kb = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 const RESET = { 'power on': 'Cấp điện', 'software restart': 'Khởi động lại bằng lệnh', crash: 'Lỗi phần mềm (crash)',
@@ -2139,6 +2211,7 @@ async function poll() {
     return;
   }
   $('meta').textContent = `v${s.version}${s.ip ? ' · ' + s.ip : ''}`;
+  if (!isAdmin()) { renderWidgets(s); return; } // the "user" role gets only the widget state
   fillScreen(s);
   const cam = { 0: ['', 'Camera tắt'], 1: ['warn', 'Đang kết nối'], 2: ['ok', 'Đang xem'], 3: ['bad', 'Lỗi camera'] }[s.cam_state] || ['', 'Camera'];
   $('cam-badge').className = 'badge ' + cam[0]; $('cam-badge').textContent = cam[1];
@@ -2166,8 +2239,8 @@ async function poll() {
   $('f-reset').textContent = s.last_reset || ''; show('f-reset', !!s.last_reset);
   $('stuck-t').textContent = s.stuck || ''; show('stuck', !!s.stuck);
   fillRam(s);
-  // chart history (13 KB) only on the LAN: remotely the Nhiệt độ / Hệ thống pages are not shown
-  if (!session.remote && (!poll.lastHist || Date.now() - poll.lastHist > 60000)) { poll.lastHist = Date.now(); loadDiag(); }
+  // chart history (13 KB): admin only (the remote account has no Nhiệt độ / Hệ thống pages)
+  if (!poll.lastHist || Date.now() - poll.lastHist > 60000) { poll.lastHist = Date.now(); loadDiag(); }
 
   const bat = s.battery;
   show('bat-badge', !!bat); show('bat-opt', !!bat);
@@ -2296,79 +2369,170 @@ async function wcCmd(w, a, btn, okMsg) {
   btn.removeAttribute('aria-busy');
   const lv = wgLive.get(w.id); btn.disabled = !(lv && lv.up);
 }
-// one card: icon, name, source; the control or the value; tags
-function wCard(w, i) {
-  const c = el('article', 'card wc'), h = el('div', 'wc-h'), ic = el('span', 'wc-ic'), t = el('div', 't'), acts = el('div', 'acts');
-  const b = el('div', 'wc-b'), f = el('div', 'wc-f');
-  c.setAttribute('aria-label', w.name);
-  ic.append(icon(KICON[w.kind] || 'i-grid'));
-  const name = el('p', 'lbl', w.name), sub = el('p', 'muted small', wSrc(w));
-  name.title = w.name; sub.title = wDesc(w);
-  t.append(name, sub);
-  acts.append(ibtn('i-edit', `Sửa ${w.name}`, () => editWidget(i)), ibtn('i-trash', `Xoá ${w.name}`, () => delWidget(i)));
-  h.append(ic, t, acts);
-  const ref = { c, ic, w };
-  if (w.kind === 'switch') {
-    const sw = el('button', 'switch wc-tg'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', `Bật tắt ${w.name}`);
-    const st = el('span', 'st', 'Chưa có trạng thái'); sw.append(st, el('span', 'tr'));
-    sw.onclick = () => {
-      const on = sw.getAttribute('aria-checked') === 'true';
-      sw.setAttribute('aria-checked', String(!on)); st.textContent = on ? 'Đang tắt' : 'Đang bật'; c.classList.toggle('is-on', !on);
-      wcCmd(w, on ? 'off' : 'on', sw, `Đã ${on ? 'tắt' : 'bật'} ${w.name}`);
-    };
-    b.append(sw); Object.assign(ref, { sw, st, btns: [sw] });
-  } else if (w.kind === 'shutter') {
-    const st = el('p', 'wc-st', 'Chưa rõ vị trí'), row = el('div', 'wc-btns'), btns = [];
-    [['open', 'i-up', 'Mở'], ['stop', 'i-stop', 'Dừng'], ['close', 'i-down', 'Đóng']].forEach(([a, icn, l]) => {
-      const x = el('button', 'btn'); x.type = 'button'; x.append(icon(icn), l); x.setAttribute('aria-label', `${l} ${w.name}`);
-      x.onclick = () => wcCmd(w, a, x, `Đã gửi lệnh ${l.toLowerCase()} ${w.name}`);
-      row.append(x); btns.push(x);
-    });
-    b.append(st, row); Object.assign(ref, { st, btns });
-  } else {
-    const v = el('p', 'wc-val', '–'); v.setAttribute('aria-live', 'polite');
-    b.append(v); Object.assign(ref, { v, btns: [] });
+// what a sensor measures / watches, from its Apple Home type, field, unit or texts: [icon, label, css class]
+function sType(w) {
+  const tx = `${w.on_text || ''} ${w.off_text || ''}`.toLowerCase(), u = (w.unit || '').trim(), f = w.field || '';
+  if (w.kind === 'contact') {
+    if (w.hk === 'leak' || /nước/.test(tx)) return ['i-drop', 'Rò nước', 'humid'];
+    if (w.hk === 'smoke' || /khói|gas|\bco\b/.test(tx)) return ['i-flame', 'Khói, gas', ''];
+    if (w.hk === 'motion' || w.hk === 'occupancy' || /chuyển động|có người|rung/.test(tx)) return ['i-motion', 'Chuyển động', ''];
+    return ['i-door-c', 'Cửa', ''];
   }
+  if (w.hk === 'humid' || f === 'humidity' || (u === '%' && f !== 'battery')) return ['i-drop', 'Độ ẩm', 'humid'];
+  if (w.hk === 'temp' || f === 'temperature' || /°/.test(u)) return ['i-temp', 'Nhiệt độ', 'temp'];
+  if (['power', 'voltage', 'current', 'energy'].includes(f) || /^(k?W|kWh|V|A)$/.test(u)) return ['i-zap', FIELD[f] || 'Điện', 'power'];
+  if (f === 'battery') return ['i-gauge', 'Pin', ''];
+  return ['i-gauge', FIELD[f] || 'Cảm biến số', ''];
+}
+// small print under the name: the source for admins (the type for users) + the tags
+function wSub(w, i, label) {
+  if (!isAdmin()) return label;
+  return [wSrc(w), i < SLOTS && `ô ${i + 1}`, w.overlay && 'nổi trên video', w.notify && 'báo Telegram', w.hk === 'off' && 'ẩn khỏi Apple Home']
+    .filter(Boolean).join(' · ');
+}
+function wActs(w, i) {
+  const acts = el('div', 'acts');
+  acts.append(ibtn('i-edit', `Sửa ${w.name}`, () => editWidget(i)), ibtn('i-trash', `Xoá ${w.name}`, () => delWidget(i)));
+  return acts;
+}
+// a sensor: one row in the "Cảm biến" card
+function wRow(w, i) {
+  const [ic0, label, cls] = sType(w);
+  const c = el('div', 'ws-row' + (cls ? ' ' + cls : '')), ic = el('span', 'wc-ic'), t = el('div', 't'), v = el('div', 'ws-v');
+  c.setAttribute('role', 'listitem'); c.setAttribute('aria-label', w.name);
+  ic.append(icon(ic0));
+  const name = el('p', 'lbl', w.name), sub = el('p', 'muted small', wSub(w, i, label));
+  name.title = w.name; sub.title = isAdmin() ? wDesc(w) : label;
+  t.append(name, sub); v.setAttribute('aria-live', 'polite');
+  c.append(ic, t, v, wActs(w, i));
+  return { type: 'row', c, ic, w, v, icon0: ic0, btns: [] };
+}
+// a shutter: card with a window that closes as the slats come down, and the three buttons
+function wShutter(w, i) {
+  const c = el('article', 'card wc'), h = el('div', 'wc-h'), ic = el('span', 'wc-ic'), t = el('div', 't'), b = el('div', 'wc-b'), f = el('div', 'wc-f');
+  c.setAttribute('aria-label', w.name); ic.append(icon('i-blinds'));
+  const name = el('p', 'lbl', w.name); name.title = w.name;
+  t.append(name, el('p', 'muted small', isAdmin() ? wSrc(w) : KIND.shutter)); h.append(ic, t, wActs(w, i));
+  const sh = el('div', 'sh'), vis = el('div', 'sh-vis'), st = el('p', 'wc-st', 'Chưa rõ vị trí'), pos = el('p', 'muted small num'), stt = el('div', 't');
+  vis.append(el('i')); vis.setAttribute('aria-hidden', 'true'); stt.append(st, pos); sh.append(vis, stt);
+  const row = el('div', 'wc-btns'), btns = [];
+  [['open', 'i-up', 'Mở'], ['stop', 'i-stop', 'Dừng'], ['close', 'i-down', 'Đóng']].forEach(([a, icn, l]) => {
+    const x = el('button', 'btn'); x.type = 'button'; x.append(icon(icn), l); x.setAttribute('aria-label', `${l} ${w.name}`);
+    x.onclick = () => wcCmd(w, a, x, `Đã gửi lệnh ${l.toLowerCase()} ${w.name}`);
+    row.append(x); btns.push(x);
+  });
+  b.append(sh, row); wTags(f, w, i);
+  const ref = { type: 'shutter', c, ic, w, st, pos, vis, btns, down: wDown(f) };
+  c.append(h, b, f); return ref;
+}
+// a switch: compact tile, the icon lights up when on, the whole bar toggles
+function wSwitch(w, i) {
+  const c = el('article', 'card wc sw'), h = el('div', 'wc-h'), ic = el('span', 'wc-ic'), t = el('div', 't'), b = el('div', 'wc-b'), f = el('div', 'wc-f');
+  c.setAttribute('aria-label', w.name); ic.append(icon('i-power'));
+  const name = el('p', 'lbl', w.name); name.title = w.name;
+  t.append(name, el('p', 'muted small', isAdmin() ? wSrc(w) : (w.hk === 'outlet' ? 'Ổ cắm' : KIND.switch))); h.append(ic, t, wActs(w, i));
+  const sw = el('button', 'switch wc-tg'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', `Bật tắt ${w.name}`);
+  const st = el('span', 'st', 'Chưa có trạng thái'); sw.append(st, el('span', 'tr'));
+  sw.onclick = () => {
+    const on = sw.getAttribute('aria-checked') === 'true';
+    sw.setAttribute('aria-checked', String(!on)); st.textContent = on ? 'Đang tắt' : 'Đang bật'; c.classList.toggle('is-on', !on);
+    wcCmd(w, on ? 'off' : 'on', sw, `Đã ${on ? 'tắt' : 'bật'} ${w.name}`);
+  };
+  b.append(sw); wTags(f, w, i);
+  const ref = { type: 'switch', c, ic, w, sw, st, btns: [sw], down: wDown(f) };
+  c.append(h, b, f); return ref;
+}
+function wTags(f, w, i) {
+  if (!isAdmin()) return;
   if (i < SLOTS) f.append(badge(`Ô ${i + 1} trên màn hình`, 'info'));
   if (w.overlay) f.append(badge('Nổi trên video', ''));
   if (w.notify) f.append(badge('Báo Telegram', ''));
   if (w.hk === 'off') f.append(badge('Ẩn khỏi Apple Home', ''));
-  ref.down = badge('Mất kết nối', 'bad'); ref.down.classList.add('hidden'); f.append(ref.down);
-  c.append(h, b, f);
-  return ref;
+}
+function wDown(f) { const d = badge('Mất kết nối', 'bad'); d.classList.add('hidden'); f.append(d); return d; }
+// the page: sections by function, each keeps the device order inside
+let wSensSum = null;
+function wGroups() {
+  const idx = wl.map((w, i) => [w, i]), refs = [], secs = [];
+  const sec = (title, items, body) => {
+    if (!items.length) return null;
+    const s = el('section', 'wsec'), h = el('div', 'wsec-h'), id = 'wsec-' + secs.length;
+    const h2 = el('h2', '', title); h2.id = id; s.setAttribute('aria-labelledby', id);
+    h.append(h2, el('span', 'n num', String(items.length))); s.append(h, body); secs.push(s); return h;
+  };
+  const sens = idx.filter(([w]) => w.kind === 'sensor' || w.kind === 'contact');
+  // doors / leaks / motion first, then the numbers
+  sens.sort((a, b) => (a[0].kind === 'contact' ? 0 : 1) - (b[0].kind === 'contact' ? 0 : 1) || a[1] - b[1]);
+  const card = el('div', 'card wsens'); card.setAttribute('role', 'list');
+  sens.forEach(([w, i]) => { const r = wRow(w, i); refs.push(r); card.append(r.c); });
+  const hs = sec('Cảm biến', sens, card);
+  wSensSum = null;
+  if (hs) { wSensSum = badge('', 'ok'); wSensSum.setAttribute('aria-live', 'polite'); hs.append(wSensSum); }
+  const shut = idx.filter(([w]) => w.kind === 'shutter'), g1 = el('div', 'wgrid');
+  shut.forEach(([w, i]) => { const r = wShutter(w, i); refs.push(r); g1.append(r.c); });
+  sec('Rèm và cửa cuốn', shut, g1);
+  const sws = idx.filter(([w]) => w.kind === 'switch'), g2 = el('div', 'wgrid sw');
+  sws.forEach(([w, i]) => { const r = wSwitch(w, i); refs.push(r); g2.append(r.c); });
+  sec('Công tắc', sws, g2);
+  return [refs, secs];
+}
+// closed share of a shutter (0 open … 100 closed) from its text; null = not known
+function shClosed(text) {
+  if (/^Đã đóng|^Đang đóng/.test(text)) return 100;
+  if (/^Đã mở|^Đang mở/.test(text)) return 0;
+  const m = /(\d+)\s*%/.exec(text); return m ? 100 - Math.min(100, +m[1]) : null;
 }
 // write the live values into the cards (no rebuild: keeps focus and hover)
 function wcUpdate() {
+  let alerts = 0, downs = 0, rows = 0;
   wcCards.forEach((r) => {
     const lv = wgLive.get(r.w.id), up = !!(lv && lv.up), text = lv && lv.text && lv.text !== '–' ? lv.text : '';
-    const on = lv ? lv.on : null;
-    r.c.classList.toggle('is-down', !!lv && !up);
-    r.down.classList.toggle('hidden', !lv || up);
+    const on = lv ? lv.on : null, isDown = !!lv && !up;
+    r.c.classList.toggle('is-down', isDown);
+    if (r.down) r.down.classList.toggle('hidden', !isDown);
     r.btns.forEach((x) => { if (!x.hasAttribute('aria-busy')) x.disabled = !up; });
-    if (r.sw) {
+    if (r.type === 'switch') {
       if (r.sw.hasAttribute('aria-busy')) return;
       r.sw.setAttribute('aria-checked', String(on === true));
       r.st.textContent = on === true ? 'Đang bật' : on === false ? 'Đang tắt' : 'Chưa có trạng thái';
       r.c.classList.toggle('is-on', on === true);
-    } else if (r.w.kind === 'shutter') {
-      r.st.textContent = text || 'Chưa rõ vị trí';
-      r.c.classList.toggle('is-on', on === true);
+    } else if (r.type === 'shutter') {
+      const cl = isDown ? null : shClosed(text);
+      r.st.textContent = isDown ? 'Mất kết nối' : text || 'Chưa rõ vị trí';
+      // Tuya only knows the last command, Zigbee "Đã mở / Đã đóng / Mở 40%" says it already
+      r.pos.textContent = !isDown && text && r.w.src !== 'zgw' ? 'Theo lệnh gần nhất' : '';
+      r.vis.style.setProperty('--c', cl === null ? 50 : cl); r.vis.classList.toggle('unk', cl === null);
+      r.c.classList.toggle('is-on', cl !== null && cl < 100);
     } else {
-      r.v.textContent = text || 'Chưa có giá trị'; r.v.classList.toggle('none', !text);
-      if (r.w.kind === 'contact') {
-        r.c.classList.toggle('is-alert', on === true);
-        r.ic.firstChild.firstChild.setAttribute('href', on ? '#i-door-o' : '#i-door-c');
+      rows++;
+      const alert = r.w.kind === 'contact' && on === true && !isDown;
+      alerts += alert; downs += isDown;
+      r.c.classList.toggle('is-alert', alert);
+      if (isDown) r.v.replaceChildren(badge('Mất kết nối', 'bad'));
+      else if (!text) r.v.replaceChildren(el('span', 'none', 'Chưa có giá trị'));
+      else if (r.w.kind === 'contact') r.v.replaceChildren(el('span', 'ws-st', text));
+      else {
+        const m = /^(-?[\d.,]+)\s*(.*)$/.exec(text);
+        if (m) { r.v.replaceChildren(el('span', 'n', m[1])); if (m[2]) r.v.append(el('span', 'u', m[2])); }
+        else r.v.replaceChildren(el('span', 'n', text));
       }
+      if (r.w.kind === 'contact' && r.icon0 === 'i-door-c') r.ic.firstChild.firstChild.setAttribute('href', on ? '#i-door-o' : '#i-door-c');
     }
   });
+  if (wSensSum && rows) {
+    wSensSum.className = 'badge ' + (alerts ? 'warn' : downs ? 'bad' : 'ok');
+    wSensSum.textContent = alerts ? `${alerts} cảnh báo` : downs ? `${downs} mất kết nối` : 'Bình thường';
+  }
 }
 function wSkeleton() {
-  return [0, 1, 2].map(() => {
+  const g = el('div', 'wgrid');
+  g.append(...[0, 1, 2].map(() => {
     const c = el('div', 'card wc sk'), h = el('div', 'wc-h'), t = el('div', 't'), b = el('div', 'wc-b');
     t.append(Object.assign(el('span', 'skel'), { style: 'width:60%' }));
     h.append(el('span', 'wc-ic'), t); b.append(Object.assign(el('span', 'skel'), { style: 'height:56px;width:100%;border-radius:10px' }));
     c.setAttribute('aria-hidden', 'true'); c.append(h, b); return c;
-  });
+  }));
+  return [g];
 }
 function renderSort() {
   const box = $('we-sortl'), n = wl.length;
@@ -2445,7 +2609,7 @@ function renderEditor() {
   show('we-edit', !editing && n > 0); show('we-done', editing);
   show('we-sort', editing && n > 1); show('we-import', editing || (wlLoaded && !n));
   const sb = $('we-sort'); sb.setAttribute('aria-pressed', String(sorting)); sb.classList.toggle('on', sorting);
-  $('we-add').className = 'btn' + (editing ? '' : ' primary');
+  $('we-add').classList.toggle('primary', !editing);
   box.classList.toggle('editing', wMode === 'edit');
   const h = $('we-mode-h');
   h.textContent = sorting ? 'Kéo một dòng, hoặc dùng mũi tên, để đổi chỗ. Thứ tự tự lưu.'
@@ -2458,8 +2622,8 @@ function renderEditor() {
   else if (sorting) { renderSort(); wcSig = ''; }
   else {
     box.removeAttribute('aria-busy');
-    const sig = JSON.stringify(wl);
-    if (sig !== wcSig) { wcSig = sig; wcCards = wl.map(wCard); box.replaceChildren(...wcCards.map((r) => r.c)); }
+    const sig = JSON.stringify(wl) + isAdmin(); // the cards differ by role
+    if (sig !== wcSig) { wcSig = sig; const [refs, secs] = wGroups(); wcCards = refs; box.replaceChildren(...secs); }
     wcUpdate();
   }
   if (cfg) summaries();
@@ -3072,14 +3236,14 @@ function ntStatus(st) {
   $('nt-err-t').textContent = st.error || ''; show('nt-err', !!(st.error && nt && nt.on));
 }
 // ---------- remote access (Cloudflare Tunnel); state arrives with /api/status every 2 s
-const TUN_ST = { off: ['', 'Chưa bật'], no_pass: ['warn', 'Thiếu mật khẩu'], bad_token: ['bad', 'Token sai'],
+const TUN_ST = { off: ['', 'Chưa bật'], no_pass: ['warn', 'Chưa có tài khoản'], bad_token: ['bad', 'Token sai'],
   connecting: ['warn', 'Đang kết nối'], connected: ['ok', 'Đã kết nối'], error: ['bad', 'Lỗi'] };
 let tunLast = '';
 function fillTunnel(t) {
-  const sig = JSON.stringify(t) + (cfg && cfg.admin_pass);
+  const sig = JSON.stringify(t) + session.open;
   if (sig === tunLast) return;
   tunLast = sig;
-  const pass = !!cfg && cfg.admin_pass === '***', built = t.built !== false;
+  const pass = !session.open, built = t.built !== false;
   show('tun-nobuild', !built); show('tun-nopass', built && !pass);
   ['tun-token', 'tun-save'].forEach((id) => ($(id).disabled = !built || !pass));
   if (!built) { $('tun-val').replaceChildren(badge('Không có', '')); return; }
@@ -3117,6 +3281,129 @@ $('tun-off').onclick = async () => {
 };
 // Enter in the token box must not submit the settings form (that saves the config and reboots)
 $('tun-token').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('tun-save').click(); } });
+
+// ---------- accounts (web.rs /api/users): a table of users, each "admin" (everything, also
+// remotely) or "user" (sees and presses the widgets only)
+let users = [], uEdit = null;
+const ROLE = { admin: 'Quản trị', user: 'Người dùng' };
+async function loadUsers() {
+  try { const r = await api('/api/users'); if (!r.ok) throw new Error(await r.text()); users = await r.json(); }
+  catch (e) { if (e.message !== 'login') toast('Không tải được danh sách người dùng.', true); return; }
+  renderUsers();
+}
+function renderUsers() {
+  const box = $('u-list'), admins = users.filter((u) => u.role === 'admin').length;
+  box.removeAttribute('aria-busy');
+  box.replaceChildren(...(users.length ? users.map((u) => {
+    const r = el('div', 'we-row'), k = el('span', 'k'), t = el('div', 't'), acts = el('div', 'acts');
+    k.append(icon(u.role === 'admin' ? 'i-lock' : 'i-grid'));
+    t.append(el('p', 'lbl', u.name), el('p', 'muted small', ROLE[u.role] + (u.remote ? '' : ' · chỉ trong mạng nhà') + (u.me ? ' · bạn đang dùng' : '')));
+    // remote access switch: off = signs in on the LAN only
+    const sw = el('button', 'switch u-rm'); sw.type = 'button'; sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', String(u.remote)); sw.setAttribute('aria-label', `Cho ${u.name} truy cập từ xa`);
+    sw.title = u.remote ? 'Đăng nhập được từ xa' : 'Chỉ đăng nhập trong mạng nhà';
+    sw.append(el('span', 'tr'), el('span', 'small', 'Từ xa'));
+    sw.onclick = () => setUserRemote(u, !u.remote, sw);
+    const last = u.role === 'admin' && admins <= 1;
+    acts.append(ibtn('i-edit', `Sửa ${u.name}`, () => editUser(u)),
+      ibtn('i-trash', last ? 'Không xoá được quản trị cuối cùng' : `Xoá ${u.name}`, () => delUser(u), last));
+    r.append(k, t, sw, acts); return r;
+  }) : [Object.assign(el('div', 'we-row'), { textContent: 'Chưa có tài khoản: trang đang mở cho mọi người trong mạng nhà. Tạo người dùng quản trị đầu tiên.' })]));
+  $('u-count').textContent = users.length ? `${users.length} người dùng, ${admins} quản trị.` : '';
+  const sel = $('uh-user'), cur = sel.value;
+  sel.replaceChildren(new Option('Mọi người dùng', ''), ...users.map((u) => new Option(u.name, u.name)));
+  sel.value = users.some((u) => u.name === cur) ? cur : '';
+}
+function editUser(u) {
+  uEdit = u;
+  const first = !users.length;
+  $('udlg-t').textContent = u ? `Sửa ${u.name}` : first ? 'Tạo tài khoản quản trị' : 'Thêm người dùng';
+  $('u-name').value = u ? u.name : ''; $('u-pass').value = ''; $('u-pass2').value = '';
+  $('u-role').value = u ? u.role : first ? 'admin' : 'user';
+  // the first account and the last admin stay admin (the device refuses otherwise)
+  $('u-role').disabled = first || (u && u.role === 'admin' && users.filter((x) => x.role === 'admin').length <= 1);
+  $('u-pass-l').textContent = u ? 'Mật khẩu mới' : 'Mật khẩu';
+  $('u-pass-h').textContent = u ? 'Để trống nếu giữ nguyên. Đổi mật khẩu thì người này bị đăng xuất ở mọi trình duyệt.' : 'Tối thiểu 6 ký tự.';
+  show('u-err', false); $('udlg-ok').disabled = false;
+  $('udlg').showModal(); $('u-name').focus();
+}
+$('u-add').onclick = () => editUser(null);
+$('udlg-no').onclick = () => $('udlg').close();
+$('uform').onsubmit = async (e) => {
+  e.preventDefault();
+  const u = uEdit, name = $('u-name').value.trim(), pass = $('u-pass').value, role = $('u-role').value;
+  const err = !name ? 'Nhập tên đăng nhập.' : (!u || pass) && pass.length < 6 ? 'Mật khẩu tối thiểu 6 ký tự.'
+    : pass !== $('u-pass2').value ? 'Hai mật khẩu chưa khớp.' : '';
+  if (err) { $('u-err').textContent = err; show('u-err'); return; }
+  const first = !users.length, body = u ? { op: 'edit', id: u.id, name, role, pass } : { op: 'add', name, role, pass };
+  $('udlg-ok').disabled = true;
+  try {
+    const r = await postJSON('/api/users', body), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    users = JSON.parse(t); $('udlg').close();
+    // the first account, or a new password of my own: this browser signs in again with it
+    if (first || (u && u.me && pass)) {
+      const lr = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ user: name, pass, remember: !!(savedLogin() || {}).t }) });
+      if (lr.ok) {
+        const j = await lr.json();
+        if (savedLogin()) saveLogin(name, j.remember);
+        session = { ...session, required: true, ok: true, open: false, role: j.role, user: j.user };
+        show('logout', true);
+      }
+    }
+    if (u && u.me && role !== u.role) { location.reload(); return; }
+    toast(first ? 'Đã tạo tài khoản. Từ giờ phải đăng nhập.' : u ? `Đã lưu ${name}` : `Đã thêm ${name}`);
+    session.open = false; tunLast = ''; summaries(); renderUsers();
+  } catch (x) { if (x.message !== 'login') { $('u-err').textContent = x.message || 'Không lưu được, thử lại.'; show('u-err'); } }
+  $('udlg-ok').disabled = false;
+};
+async function setUserRemote(u, on, sw) {
+  sw.disabled = true;
+  try {
+    const r = await postJSON('/api/users', { op: 'edit', id: u.id, remote: on }), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    users = JSON.parse(t); renderUsers();
+    toast(on ? `${u.name} đăng nhập được từ xa` : `${u.name} chỉ đăng nhập được trong mạng nhà`);
+  } catch (e) { sw.disabled = false; if (e.message !== 'login') toast(e.message || 'Không lưu được, thử lại.', true); }
+}
+async function delUser(u) {
+  const desc = u.me ? 'Đây là tài khoản bạn đang dùng: trình duyệt này sẽ bị đăng xuất.' : `${u.name} bị đăng xuất ở mọi trình duyệt và không đăng nhập được nữa.`;
+  if (!(await confirmDlg(`Xoá ${u.name}?`, desc, 'Xoá'))) return;
+  try {
+    const r = await postJSON('/api/users', { op: 'del', id: u.id }), t = await r.text();
+    if (!r.ok) throw new Error(t);
+    if (u.me) { location.reload(); return; }
+    users = JSON.parse(t); renderUsers(); toast(`Đã xoá ${u.name}`);
+  } catch (e) { if (e.message !== 'login') toast(e.message || 'Không xoá được, thử lại.', true); }
+}
+
+// widget presses from the web page (history.rs, in flash): newest first, UH_STEP more per click
+const UH_STEP = 50;
+let uhN = UH_STEP;
+async function loadUHist() {
+  const u = $('uh-user').value;
+  let j;
+  try { const r = await api(`/api/history?n=${uhN}${u ? '&user=' + encodeURIComponent(u) : ''}`); if (!r.ok) throw new Error(await r.text()); j = await r.json(); }
+  catch (e) { if (e.message !== 'login') toast('Không tải được lịch sử.', true); return; }
+  const items = j.items || [];
+  show('uh-blank', !items.length);
+  $('uh-list').replaceChildren(...items.map((e) => {
+    const r = el('div', 'nt-ev ru-ev'), t = el('div', 't');
+    const when = e.t ? new Date(e.t * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Lúc panel chưa có giờ';
+    t.append(el('p', '', `${e.act} ${e.widget}`), el('p', 'muted small', (e.user || 'Không đăng nhập') + (e.remote ? ' · từ xa' : '')), el('p', 'muted small num', when));
+    r.append(t, badge(e.ok ? 'Đã gửi' : 'Lỗi', e.ok ? 'ok' : 'bad'));
+    return r;
+  }));
+  show('uh-more-f', items.length >= uhN && uhN < j.keep);
+  $('uh-sub').textContent = `Ai bấm widget nào trên trang web. Giữ khoảng ${j.keep} lần gần nhất, kể cả khi khởi động lại.`;
+}
+$('uh-user').onchange = () => { uhN = UH_STEP; loadUHist(); };
+$('uh-more').onclick = () => { uhN += UH_STEP; loadUHist(); };
+$('uh-clear').onclick = async () => {
+  if (!(await confirmDlg('Xoá lịch sử thao tác?', 'Mọi lần bấm widget đã ghi đều bị xoá, không lấy lại được.', 'Xoá'))) return;
+  try { const r = await api('/api/history/clear', { method: 'POST' }); if (!r.ok) throw new Error(await r.text()); toast('Đã xoá lịch sử'); uhN = UH_STEP; loadUHist(); }
+  catch (e) { if (e.message !== 'login') toast(e.message || 'Không xoá được, thử lại.', true); }
+};
 
 async function loadNotify(statusOnly) {
   let j;
@@ -3809,7 +4096,7 @@ function fillForm() {
       el.value = ''; el.placeholder = v === '***' ? 'Đã đặt, để trống nếu giữ nguyên' : 'Chưa đặt';
     } else el.value = v ?? '';
   });
-  $('admin_pass2').value = ''; validateAdmin(false); syncOn(); dirty();
+  syncOn(); dirty();
 }
 function readForm() {
   const o = {};
@@ -3842,25 +4129,12 @@ function summaries() {
   set('nvr', ...(cfg.nvr_host ? [chip(`${cfg.nvr_host}:${cfg.nvr_port}`), chip(`Kênh ${cfg.nvr_channel} · ${cfg.nvr_subtype ? 'phụ' : 'chính'}`)] : [badge('Chưa cài', 'warn')]));
   set('tuya', ...(cfg.tuya_on === 0 ? [badge('Đang tắt', '')] : cfg.tuya_ip ? [chip(cfg.tuya_ip)] : [badge('Chưa cài', '')]));
   set('zgw', ...(cfg.zgw_on === 0 ? [badge('Đang tắt', '')] : cfg.zgw_key ? [chip(cfg.zgw_host || 'zgw.local'), badge('Có khoá', 'ok')] : [badge('Chưa cài', '')]));
-  set('admin', chip(cfg.admin_user || 'admin'), cfg.admin_pass === '***' ? badge('Đã đặt mật khẩu', 'ok') : badge('Chưa có mật khẩu', 'warn'));
   set('fw');
-  show('warn-pass', cfg.admin_pass !== '***'); show('nav-sys-dot', cfg.admin_pass !== '***');
-  tabDot('sys', 'admin', cfg.admin_pass !== '***');
+  show('warn-pass', !!session.open); show('nav-sys-dot', !!session.open);
+  tabDot('sys', 'admin', !!session.open);
 }
-function validateAdmin(report) {
-  const p = $('admin_pass').value, p2 = $('admin_pass2').value;
-  const short = p && p.length < 6, mismatch = p && p2 !== p;
-  $('admin_pass').setAttribute('aria-invalid', report && short);
-  $('admin_pass-h').className = report && short ? 'err' : 'hint';
-  $('admin_pass2').setAttribute('aria-invalid', report && mismatch);
-  show('admin_pass2-e', report && mismatch);
-  return !short && !mismatch;
-}
-$('admin_pass').addEventListener('blur', () => $('admin_pass').value && validateAdmin(true));
-$('admin_pass2').addEventListener('input', () => $('admin_pass2').getAttribute('aria-invalid') === 'true' && validateAdmin(true));
 $('cfg-reset').onclick = fillForm;
 $('cfg-save').onclick = async () => {
-  if (!validateAdmin(true)) { goTo('sys', 'admin_pass'); return; }
   const btn = $('cfg-save'); btn.disabled = true; btn.textContent = 'Đang lưu…';
   try {
     const r = await postJSON('/api/config', readForm()), t = await r.text();

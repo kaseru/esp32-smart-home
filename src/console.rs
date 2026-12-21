@@ -7,6 +7,9 @@
 //!   tunnel             -> Cloudflare Tunnel state (build with --features tunnel)
 //!   tunnel <token>     -> save + connect (or the whole `cloudflared ... --token xxx` line); `tunnel off` forgets it;
 //!                         `tunnel pause` / `tunnel resume` stop / restart it, token kept (RAM only)
+//!   users              -> web accounts (users.rs)
+//!   users {"op":...}   -> add / edit / del, as POST /api/users; forgotten password:
+//!                         users {"op":"edit","id":"<id>","pass":"<new>"}
 //!   reboot
 
 use std::io::Write;
@@ -19,6 +22,24 @@ const CMD_LINE_MAX: usize = 1024;
 
 fn handle(line: &str) {
     let line = line.trim_start_matches(' ');
+    if let Some(arg) = line.strip_prefix("users") {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            println!("USERS {}", crate::users::list_json(""));
+            return;
+        }
+        let Ok(j) = serde_json::from_str::<serde_json::Value>(arg) else {
+            println!("ERR bad json");
+            return;
+        };
+        // NVS write on the main task: this thread's stack is in PSRAM
+        match crate::on_main(move || crate::users::apply(&j)) {
+            Some(Ok(())) => println!("OK {}", crate::users::list_json("")),
+            Some(Err(e)) => println!("ERR {e}"),
+            None => println!("ERR busy"),
+        }
+        return;
+    }
     if let Some(arg) = line.strip_prefix("cfg") {
         let arg = arg.trim_start_matches(' ');
         if !arg.is_empty() {
