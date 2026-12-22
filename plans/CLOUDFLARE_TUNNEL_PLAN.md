@@ -154,7 +154,7 @@ ngoài ý muốn, camera không tụt quá 1 fps so với trước. Ghi số và
 - Bin vượt slot OTA. Đã chọn (2026-12-20, v0.7.46): 2 slot OTA 6 MB (`ota_0` 0x20000, `ota_1` 0x620000, hết ở 0xC20000, không đè log
   flash ở 0xF00000; NVS giữ nguyên nên không mất cấu hình). Đổi bảng phân vùng phải nạp qua cáp một lần cho mỗi
   thiết bị (OTA không đổi được bảng). Cách khác: dùng chung mbedTLS thay rustls/ring (fork libcfd), bớt ~370 KB,
-  bin còn ~3,9 MB, vẫn sát ngưỡng.
+  bin còn ~3,9 MB, vẫn sát ngưỡng. Từ v0.7.97 (22/12/2026) bảng là 2 slot 7,44 MB; đã nạp cho domus.local, domus3 vẫn 6 MB.
 - Khóa đăng nhập dùng chung nên người lạ có thể cố tình nhập sai để khóa anh 5 phút; phiên đang đăng nhập vẫn dùng
   được.
 

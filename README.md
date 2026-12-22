@@ -316,7 +316,7 @@ CHIP=esp32p4 bash tools/flash_serial.sh        # nạp qua cổng USB của bo (
 - Bootloader P4 nằm ở 0x2000 (S3 ở 0x0). Log và console ra cổng USB-Serial/JTAG.
 - Mức xung CPU trên web giữ số của S3: "240" = 400 MHz, "160" = 200 MHz, tự động hạ xuống 100 MHz.
 
-Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 6 MB; trước v0.7.46 là 4 MB, đổi bảng phải nạp qua cáp) được ghi lúc nạp; esp-idf-sys không
+Bảng phân vùng tuỳ biến (`partitions.csv`, 2 slot OTA 7,44 MB; v0.7.46–v0.7.96 là 6 MB, trước đó 4 MB, đổi bảng phải nạp qua cáp) được ghi lúc nạp; esp-idf-sys không
 dùng `CONFIG_PARTITION_TABLE_CUSTOM`.
 
 Font sinh lại bằng `tools/genfont.py <font.ttf> <px> font_16 src/fonts/font_16.rs`

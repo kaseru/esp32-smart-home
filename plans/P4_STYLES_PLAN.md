@@ -119,7 +119,7 @@ giây lên góc trên bên phải.
 
 ## Rủi ro
 
-- Sau việc này khe firmware còn 0,68 MB. Khi gần đầy, có thể dời phông và icon sang vùng flash 2,9 MB đang bỏ trống
-  (0xC20000–0xF00000).
+- Dung lượng: đã xử lý ngày 22/12/2026. Hai khe firmware của domus.local nới từ 6.291.456 lên 7.798.784 byte (nạp bảng phân vùng qua cáp), bản
+  v0.7.97 còn trống 2.182.976 byte. Không còn vùng flash bỏ trống lớn nào để nới tiếp.
 - Nền sáng hắt sáng trong phòng tối; độ sáng tự động của màn chỉ giảm được một phần.
 - A1, B2, D1 nét rất mảnh, có thể khó đọc từ 2 m trên panel thật; khi đó tăng một bậc đậm.

@@ -4850,7 +4850,7 @@ function fillRam(s) {
   const pct = (a, b) => b ? ` (${Math.round(a / b * 100)}%)` : '';
   [['RAM nội trống', `${(s.heap_int / 1024).toFixed(0)} KB`], ['Thấp nhất từng xuống', `${(s.heap_int_min / 1024).toFixed(0)} KB`],
    ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`],
-   ...(f ? [['Chip flash', `${(f.chip / 1048576).toFixed(0)} MB, có 2 ngăn firmware ${(f.slot / 1048576).toFixed(0)} MB`],
+   ...(f ? [['Chip flash', `${(f.chip / 1048576).toFixed(0)} MB, có 2 ngăn firmware ${(f.slot / 1048576).toFixed(1)} MB`],
     ['Firmware đang chạy', f.app ? `${(f.app / 1048576).toFixed(1)} / ${(f.slot / 1048576).toFixed(1)} MB${pct(f.app, f.slot)}` : 'Không đọc được'],
     ['Bộ nhớ cài đặt (NVS)', `${(f.nvs_used / 1024).toFixed(1)} / ${(f.nvs / 1024).toFixed(1)} KB${pct(f.nvs_used, f.nvs)}`]] : []),
    ['Xung CPU', s.eff ? `${s.eff.cpu_mhz} MHz${s.eff.cpu_auto ? ', hạ về 80 MHz lúc rảnh' : ''}` : `${s.cpu_mhz} MHz`],
