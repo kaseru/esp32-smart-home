@@ -395,9 +395,6 @@ pub fn overlay_busy() -> bool {
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
     if grid_mode() {
-        if video {
-            crate::grid::overlay(c);
-        }
         return;
     }
     let stats = SHOW_STATS.load(Ordering::Relaxed);

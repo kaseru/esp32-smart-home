@@ -273,7 +273,6 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
             }
             scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
             if full {
-                ui::overlay(&mut s.canvas(), true);
                 s.flush_all();
             } else {
                 s.flush(x, y, w, h);

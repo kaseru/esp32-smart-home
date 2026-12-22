@@ -151,11 +151,11 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đang áp dụng, không ghi vào cấu hình. `/api/status` có `scr_rest` (đang nghỉ) và `wake_why` (`chạm`, `nút`,
   `thông báo`), hiện ở Hệ thống › Chẩn đoán.
 - **Màn 7" dạng lưới thẻ** (Hệ thống › Màn hình 7", `GET`/`POST /api/grid`, NVS `app`/`grid`, áp dụng ngay): màn rộng
-  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–F rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn, có hiệu ứng mở / thu ~0,35 giây),
-  công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
+  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A, E hoặc F, gộp các ô cạnh nhau thành ô lớn hơn nếu muốn (nút "Gộp ô", tách lại bằng "Tách ô"; trừ ô camera), rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn, có hiệu ứng mở / thu ~0,35 giây),
+  công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cảm biến tổng (mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ + độ ẩm), cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
   giờ và lịch (đồng hồ lật số, thanh giây, tờ lịch, kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
-  "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`…`grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
+  "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`, `grid_E`, `grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
   vẽ bố cục 1024×600 (`/api/screen/preview?board=p4_7`).
 - **Icon của widget** (`src/icons.rs`): thẻ trên màn 7" và bảng thiết bị của màn nhỏ có icon màu, tự chọn theo loại thiết bị
   của gateway, kiểu Apple Home, đơn vị, rồi tới tên ("đèn", "quạt", "nước", "cửa"…). Nhiệt kế đổi màu theo nhiệt độ (dưới 18
@@ -261,7 +261,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/lcd.rs`, `src/gfx.rs`, `src/font.rs`, `src/fonts/` | ST7789 / ILI9488 qua SPI (polling, có giới hạn thời gian chờ), vẽ hình/chữ, font 4bpp tiếng Việt (16, 22, 30 px; 48 và 72 px chỉ có số cho màn 7") |
 | `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
-| `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A–F (NVS `app`/`grid`), vẽ thẻ, chạm |
+| `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A, E, F, gộp ô (NVS `app`/`grid`), vẽ thẻ, chạm |
 | `src/detail.rs` | màn 7": trang toàn màn mở từ thẻ: lịch tháng (âm lịch, ngày lễ) và thời tiết hôm nay + 7 ngày tới; tự đóng sau 2 phút |
 | `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
 | `src/weather.rs` | thời tiết ngoài trời từ Open-Meteo cho thẻ thời tiết |

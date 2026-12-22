@@ -194,7 +194,7 @@ const REMOTE_HEADER: &str = "X-Domus-Remote";
 
 /// NVS strings carried by /api/backup and /api/restore next to "cfg". Not the board's own: "hw",
 /// "touch_cal", and "hk" (Apple Home pairings live in the HAP namespace, a new board pairs again).
-const BACKUP_KEYS: &[&str] = &["tunnel", "users", "sess_key", "widgets", "rules", "notify", "printer", "grid", "grid_A", "grid_B", "grid_C", "grid_D", "grid_E", "grid_F"];
+const BACKUP_KEYS: &[&str] = &["tunnel", "users", "sess_key", "widgets", "rules", "notify", "printer", "grid", "grid_A", "grid_E", "grid_F"];
 /// Config keys a restore leaves alone: this board's Wi-Fi and hardware / power tuning.
 const LOCAL_CFG: &[&str] = &[
     "wifi_ssid", "wifi_pass", "wifi_ps", "wifi_txp", "wifi_roam", "admin_user", "admin_pass", "bl_level", "bl_auto", "bl_low", "bl_secs", "bl_cam", "bl_near", "cam_sens", "view_fps",

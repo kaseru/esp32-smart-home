@@ -64,7 +64,7 @@ Người dùng chọn một trong vài **mẫu bố cục** trên trang web. B�
 
 ## Không làm
 
-- Không kéo thả tự do hay tự đặt kích thước thẻ. Chỉ chọn mẫu rồi gán thẻ vào ô.
+- Không kéo thả tự do. Chỉ chọn mẫu rồi gán thẻ vào ô. (Từ v0.7.92 gộp được các ô cạnh nhau thành một ô lớn.)
 - Không làm nhiều trang lưới vuốt qua lại. Một màn duy nhất. Nút nhiều hơn số ô thì dùng thẻ "Nhóm nút" (giai
   đoạn 2).
 - Không xem nhiều camera trực tiếp cùng lúc (chỉ có 1 bộ giải mã). Camera khác chỉ hiện ảnh chụp (giai đoạn 6).
@@ -74,7 +74,7 @@ Người dùng chọn một trong vài **mẫu bố cục** trên trang web. B�
 
 ## Mẫu bố cục
 
-Bốn mẫu đầu tiên. Cỡ thẻ ghi theo số cột × số hàng.
+Bốn mẫu đầu tiên. Từ v0.7.92 bỏ mẫu B, C, D, còn A và hai mẫu thêm sau (E, F). Cỡ thẻ ghi theo số cột × số hàng.
 
 ```
 A. Camera + cột phải + hàng nút       B. Camera + 2 cột phải
