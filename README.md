@@ -146,7 +146,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
   giờ và lịch (kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
-  "Chưa gán". Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
+  "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`…`grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
   vẽ bố cục 1024×600 (`/api/screen/preview?board=p4_7`).
 - **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
   thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số

@@ -1406,6 +1406,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <p class="hint">Bo hiện tại chưa có màn 7", bố cục chỉ hiện ở phần Xem trước. Lắp bo màn 7" là dùng được ngay.</p>
         <section class="stack" aria-labelledby="gd-l-t">
           <h3 id="gd-l-t">Mẫu bố cục</h3>
+          <p class="hint">Mỗi mẫu nhớ riêng các thẻ đã đặt, chọn lại là hiện như cũ. Bấm "Lưu bố cục" để màn dùng mẫu đang chọn.</p>
           <div class="gd-tpls" role="radiogroup" aria-labelledby="gd-l-t" id="gd-tpls"></div>
         </section>
         <div class="gd-two">
@@ -2043,7 +2044,8 @@ $('pv-live').onclick = () => {
   };
 }
 // ---------- 7" tile grid (grid.rs): edited here, saved in one go
-let gd = null, gdL = null, gdI = -1;
+// gdK: tiles of every template (kept on the device or edited here), gdDirty: templates edited since the last save
+let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', B: 'Camera, hai cột phải, 3 ô lớn', C: 'Không camera, ô vuông', D: 'Camera toàn màn, nút nổi',
   E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
 const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió.',
@@ -2061,11 +2063,12 @@ function gdDesc(t) {
 async function loadGrid() {
   try { const r = await api('/api/grid'); if (!r.ok) throw new Error(await r.text()); gd = await r.json(); }
   catch (e) { if (e.message !== 'login') { gdErr('Không đọc được bố cục, thử tải lại trang.'); $('gd-ed').replaceChildren(); } return; }
-  gdL = structuredClone(gd.layout);
+  gdTake();
   $('gd-lat').value = gdL.lat ?? ''; $('gd-lon').value = gdL.lon ?? '';
   $('gd-state').replaceChildren(...(gd.saved ? [] : [chip('Mặc định')]));
   renderGrid(); gdWx();
 }
+function gdTake() { gdL = structuredClone(gd.layout); gdK = { ...structuredClone(gd.kept || {}), [gdL.tpl]: gdL.tiles }; gdDirty.clear(); }
 function renderGrid() {
   $('gd-tpls').replaceChildren(...Object.entries(gd.tpls).map(([t, sl]) => {
     const b = el('button', 'gd-tpl'), mini = el('span', 'gd-mini');
@@ -2105,8 +2108,9 @@ function gdChanged() { $('gd-state').replaceChildren(chip('Chưa lưu')); }
 function gdTpl(t) {
   if (t === gdL.tpl) return;
   const old = gdL.tiles;
-  const n = gd.tpls[t].map((s, i) => { const k = old[i]?.t && gdKind(old[i].t); return k && gdFits(k, s) ? old[i] : {}; });
-  if (t !== 'C' && !n.some((x) => x.t === 'cam') && !n[0].t) n[0] = { t: 'cam' };
+  // tiles placed on that template before come back; the first time, take over the ones that fit
+  const n = gdK[t] || gd.tpls[t].map((s, i) => { const k = old[i]?.t && gdKind(old[i].t); return k && gdFits(k, s) ? old[i] : {}; });
+  if (!gdK[t] && t !== 'C' && !n.some((x) => x.t === 'cam') && !n[0].t) n[0] = { t: 'cam' };
   gdL.tpl = t; gdL.tiles = n; renderGrid(); gdChanged();
 }
 function gdEdit(i) {
@@ -2165,7 +2169,7 @@ $('gform').onsubmit = (e) => {
     }
     if (k.t === 'cam') gdL.tiles.forEach((x, j) => { if (x.t === 'cam' && j !== gdI) gdL.tiles[j] = {}; }); // one camera tile
   }
-  gdL.tiles[gdI] = t; $('gdlg').close(); renderGrid(); gdChanged();
+  gdL.tiles[gdI] = t; gdK[gdL.tpl] = gdL.tiles; gdDirty.add(gdL.tpl); $('gdlg').close(); renderGrid(); gdChanged();
 };
 // "21.0285, 105.8542" copied from Google Maps fills both fields
 $('gd-lat').oninput = () => {
@@ -2189,10 +2193,11 @@ $('gd-save').onclick = async () => {
   if (!lat !== !lon) return gdErr('Nhập cả vĩ độ và kinh độ, hoặc để trống cả hai.');
   if (lat && (isNaN(+lat) || isNaN(+lon))) return gdErr('Toạ độ là số, ví dụ 21.0285 và 105.8542.');
   gdErr(''); btn.disabled = true; btn.textContent = 'Đang lưu…';
+  const kept = Object.fromEntries([...gdDirty].filter((t) => t !== gdL.tpl).map((t) => [t, gdK[t]]));
   try {
-    const r = await postJSON('/api/grid', { tpl: gdL.tpl, tiles: gdL.tiles, ...(lat && { lat: +lat, lon: +lon }) });
+    const r = await postJSON('/api/grid', { tpl: gdL.tpl, tiles: gdL.tiles, kept, ...(lat && { lat: +lat, lon: +lon }) });
     if (!r.ok) throw new Error(await r.text());
-    gd = await r.json(); gdL = structuredClone(gd.layout);
+    gd = await r.json(); gdTake();
     $('gd-state').textContent = ''; renderGrid(); gdWx(); toast('Đã lưu bố cục'); gdPreview();
   } catch (e) { if (e.message !== 'login') gdErr(e.message || 'Không lưu được, thử lại.'); }
   finally { btn.disabled = false; btn.textContent = 'Lưu bố cục'; }

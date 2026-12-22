@@ -34,7 +34,8 @@ src, dst = (json.load(open(p)) for p in sys.argv[1:3])
 keys = dict(src["keys"])
 # the 7" layout belongs to the target; take the source's only when the target has none
 if "grid" in dst["keys"]:
-    keys.pop("grid", None)
+    for k in [k for k in keys if k == "grid" or k.startswith("grid_")]:
+        del keys[k]
 json.dump({"app": "domus", "keys": keys}, open(sys.argv[3], "w"))
 print("   nguồn", src["version"], src["chip"], "->", sorted(keys))
 EOF

@@ -4,11 +4,13 @@
 //! shutter, button group, sensor, contact, indoor), outdoor weather, clock with the lunar date,
 //! system, automations, extra camera. Tiles point at widgets by their fixed id, like the rules.
 //!
-//! Stored as one JSON string in NVS ("app"/"grid"), applied live. Nothing saved yet = template A
+//! Stored as one JSON string in NVS ("app"/"grid"), applied live. The tiles of the templates not in
+//! use are kept too ("grid_A".."grid_F"), so going back to a template brings its tiles back. Nothing saved yet = template A
 //! filled with the widgets there are. The code does not depend on the chip: the S3 build draws it
 //! off-screen for the preview on the web page (board "p4_7").
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -32,6 +34,8 @@ const CH: i32 = 120;
 const GAP: i32 = 4;
 const R: i32 = 14;
 const NVS_KEY: &str = "grid";
+/// Tiles of each template when it was last used, in the order of `TPLS`.
+pub const KEPT_KEYS: [&str; 6] = ["grid_A", "grid_B", "grid_C", "grid_D", "grid_E", "grid_F"];
 /// Buttons inside a tile, a little lighter than the tile.
 const PANEL2: u16 = rgb(48, 56, 70);
 /// Open door / motion: darker amber so white text stays readable.
@@ -201,6 +205,8 @@ pub struct Layout {
 }
 
 static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
+/// Template -> its tiles, for the templates used before (`KEPT_KEYS`). The one in force is in `LAYOUT`.
+static KEPT: Mutex<BTreeMap<&'static str, Vec<Tile>>> = Mutex::new(BTreeMap::new());
 /// Bumped on every change of the layout (full redraw).
 static GEN: AtomicU32 = AtomicU32::new(0);
 /// The camera tile covers the whole screen.
@@ -262,7 +268,7 @@ pub fn uses_weather() -> bool {
 }
 
 pub fn load() {
-    let l = config::load_str(NVS_KEY).and_then(|s| match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|j| parse(&j)) {
+    let l = config::load_str(NVS_KEY).and_then(|s| match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|j| parse_stored(&j)) {
         Ok(l) => Some(l),
         Err(e) => {
             log::error!("stored grid layout invalid: {e}");
@@ -271,11 +277,29 @@ pub fn load() {
     });
     log::info!("grid layout: {}", l.as_ref().map_or("default".to_string(), |l| l.tpl.clone()));
     *LAYOUT.lock().unwrap() = l;
+    let mut kept = KEPT.lock().unwrap();
+    for (tpl, key) in TPLS.into_iter().zip(KEPT_KEYS) {
+        let Some(s) = config::load_str(key) else { continue };
+        match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|t| parse_stored(&json!({ "tpl": tpl, "tiles": t }))) {
+            Ok(l) => drop(kept.insert(tpl, l.tiles)),
+            Err(e) => log::error!("stored tiles of template {tpl} invalid: {e}"),
+        }
+    }
     GEN.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Check a layout sent by the web page. Widgets deleted later just show "Chưa gán".
-pub fn parse(j: &Value) -> Result<Layout, String> {
+/// Check a layout sent by the web page.
+fn parse(j: &Value) -> Result<Layout, String> {
+    check(j, true)
+}
+
+/// Same for tiles placed earlier: a widget deleted since then must not cost the whole layout, its
+/// tile just shows "Chưa gán".
+fn parse_stored(j: &Value) -> Result<Layout, String> {
+    check(j, false)
+}
+
+fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
     let mut l: Layout = serde_json::from_value(j.clone()).map_err(|e| format!("Bố cục không hợp lệ: {e}"))?;
     if !TPLS.contains(&l.tpl.as_str()) {
         return Err("Mẫu bố cục không hợp lệ".into());
@@ -302,7 +326,7 @@ pub fn parse(j: &Value) -> Result<Layout, String> {
                     format!("Ô {}: chọn {} đến {} widget", i + 1, k.n.0, k.n.1)
                 });
             }
-            for id in &t.w {
+            for id in t.w.iter().filter(|_| widgets_exist) {
                 match list.iter().find(|w| &w.id == id) {
                     Some(w) if kind_name(w.kind) == k.pick => {}
                     Some(_) => return Err(format!("Ô {}: widget không đúng loại cho thẻ {}", i + 1, k.name)),
@@ -330,8 +354,46 @@ pub fn parse(j: &Value) -> Result<Layout, String> {
     Ok(l)
 }
 
+/// POST /api/grid: the layout to use now, plus "kept" {template: tiles} = tiles edited on the web
+/// page for other templates.
+pub fn save(j: &Value) -> Result<(), String> {
+    let l = parse(j)?;
+    let mut keep: Vec<(&'static str, Vec<Tile>)> = Vec::new();
+    for (tpl, tiles) in j.get("kept").and_then(Value::as_object).into_iter().flatten() {
+        let tpl = TPLS.into_iter().find(|t| t == tpl).ok_or("Mẫu bố cục không hợp lệ")?;
+        let k = parse_stored(&json!({ "tpl": tpl, "tiles": tiles })).map_err(|e| format!("Mẫu {tpl}: {e}"))?;
+        keep.push((tpl, k.tiles));
+    }
+    // the template being left keeps its tiles
+    let old = get();
+    if let Some(tpl) = TPLS.into_iter().find(|t| *t == old.tpl) {
+        if tpl != l.tpl && !keep.iter().any(|(t, _)| *t == tpl) {
+            keep.push((tpl, old.tiles));
+        }
+    }
+    for (tpl, tiles) in keep {
+        keep_tiles(tpl, tiles)?;
+    }
+    set(l)
+}
+
+/// Store the tiles of a template not in use (only when they changed, to spare the flash).
+fn keep_tiles(tpl: &'static str, tiles: Vec<Tile>) -> Result<(), String> {
+    let mut kept = KEPT.lock().unwrap();
+    if kept.get(tpl) == Some(&tiles) {
+        return Ok(());
+    }
+    let key = TPLS.iter().position(|t| *t == tpl).map(|i| KEPT_KEYS[i]).ok_or("Mẫu bố cục không hợp lệ")?;
+    let s = serde_json::to_string(&tiles).map_err(|e| e.to_string())?;
+    if !config::save_str(key, &s) {
+        return Err("Lỗi lưu NVS".into());
+    }
+    kept.insert(tpl, tiles);
+    Ok(())
+}
+
 /// Save a checked layout and apply it now.
-pub fn set(l: Layout) -> Result<(), String> {
+fn set(l: Layout) -> Result<(), String> {
     let s = serde_json::to_string(&l).map_err(|e| e.to_string())?;
     if !config::save_str(NVS_KEY, &s) {
         return Err("Lỗi lưu NVS".into());
@@ -345,13 +407,14 @@ pub fn set(l: Layout) -> Result<(), String> {
     Ok(())
 }
 
-/// GET /api/grid: layout in force, templates, tile kinds, weather.
+/// GET /api/grid: layout in force, tiles kept for the other templates, templates, tile kinds, weather.
 pub fn status_json() -> Value {
     let tpls: serde_json::Map<String, Value> =
         TPLS.iter().map(|t| (t.to_string(), Value::from(slots(t).iter().map(|s| json!([s.c, s.r, s.w, s.h])).collect::<Vec<_>>()))).collect();
     let kinds: Vec<Value> = KINDS.iter().map(|k| json!({ "t": k.t, "name": k.name, "min": [k.min.0, k.min.1], "pick": k.pick, "n": [k.n.0, k.n.1] })).collect();
     json!({
         "layout": get(),
+        "kept": *KEPT.lock().unwrap(),
         "saved": LAYOUT.lock().unwrap().is_some(),
         "tpls": tpls,
         "kinds": kinds,
