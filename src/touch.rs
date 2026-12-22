@@ -209,6 +209,8 @@ impl Gt911 {
             // what else is on this bus (a camera module on the MIPI-CSI connector answers here too)
             let found: Vec<String> = (0x08..0x78u16).filter(|a| probe(*a)).map(|a| format!("0x{a:02X}")).collect();
             log::warn!("touch: I2C bus: {}", found.join(" "));
+            #[cfg(esp32p4)]
+            crate::presence::start(bus);
             let mut addr = [0x5Du16, 0x14].into_iter().find(|a| probe(*a));
             if addr.is_none() {
                 // INT low while RST rises = address 0x5D

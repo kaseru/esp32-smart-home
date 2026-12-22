@@ -24,6 +24,8 @@ mod lunar;
 mod net;
 mod notify;
 mod nvr;
+mod motion;
+mod presence;
 mod printer;
 mod rtsp;
 mod rules;

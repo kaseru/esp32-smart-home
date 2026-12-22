@@ -1,6 +1,6 @@
 [package]
 name = "domus"
-version = "0.7.86"
+version = "0.7.87"
 edition = "2021"
 rust-version = "1.82"
 description = "Domus: màn hình nhà thông minh trên ESP32-S3 / ESP32-P4 (camera đầu thu Dahua, Tuya, Zigbee, tự động, Telegram, Apple Home, in qua LAN)"
@@ -75,6 +75,10 @@ bindings_module = "hk"
 # idf_component.yml limits both to target esp32p4, so the S3 build gets nothing from it.
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["components/p4_hosted"]
+
+# On-board camera of the P4 7" board (src/presence.rs); empty on the S3.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/eye_shim"]
 
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/json_generator", version = "^2.1.0" }

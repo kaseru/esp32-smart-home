@@ -57,6 +57,12 @@ pub struct Config {
     pub bl_low: u8,
     /// Seconds without a touch before going to `bl_low`, 5..240.
     pub bl_secs: u8,
+    /// P4 board with a camera: 1 = motion raises the dimmed screen to `bl_near` (presence.rs).
+    pub bl_cam: u8,
+    /// Backlight % while someone is near but not touching, `bl_low`..`bl_level`.
+    pub bl_near: u8,
+    /// Motion sensitivity 0 low / 1 medium / 2 high.
+    pub cam_sens: u8,
     /// Wi-Fi power save: 0 off, 1 min modem, 2 max modem.
     pub wifi_ps: u8,
     /// Max frames per second drawn on screen (0 = every decoded frame).
@@ -124,6 +130,9 @@ impl Default for Config {
             bl_auto: 0,
             bl_low: 25,
             bl_secs: 30,
+            bl_cam: 0,
+            bl_near: 50,
+            cam_sens: 1,
             wifi_ps: 1,
             view_fps: 12,
             heat_auto: 1,
@@ -155,7 +164,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 46] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 49] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -186,6 +195,9 @@ impl Config {
             ("bl_auto", U8(&mut self.bl_auto)),
             ("bl_low", U8(&mut self.bl_low)),
             ("bl_secs", U8(&mut self.bl_secs)),
+            ("bl_cam", U8(&mut self.bl_cam)),
+            ("bl_near", U8(&mut self.bl_near)),
+            ("cam_sens", U8(&mut self.cam_sens)),
             ("wifi_ps", U8(&mut self.wifi_ps)),
             ("view_fps", U8(&mut self.view_fps)),
             ("heat_auto", U8(&mut self.heat_auto)),

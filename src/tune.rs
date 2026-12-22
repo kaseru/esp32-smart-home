@@ -8,7 +8,9 @@
 //!
 //! Automatic brightness (`bl_auto`): the backlight glides down to `bl_low` after `bl_secs` seconds
 //! without a touch and back up to `bl_level` on the next one. The screen stays live and readable, so
-//! that touch also does its job (unlike a touch that ends a screen rest).
+//! that touch also does its job (unlike a touch that ends a screen rest). With `bl_cam` (P4 board with a
+//! camera) motion in front of the panel lifts it to `bl_near` in between, and postpones / ends a screen
+//! rest; a night rest still only ends by touch.
 //!
 //! Screen rest (`idle_min`, off by default): after that many minutes without a touch or a button
 //! press the backlight drops to `idle_bl` (0 = off) and the camera only decodes key frames
@@ -26,7 +28,7 @@ use std::sync::Mutex;
 use esp_idf_svc::sys::*;
 
 use crate::config::Config;
-use crate::{cam, lcd, net};
+use crate::{cam, lcd, net, presence};
 
 // ---- heat levels (chip temperature, °C). Lower them temporarily to test the governor on a desk.
 /// Level 1 / 2 / 3 is entered at these temperatures...
@@ -65,8 +67,12 @@ static BL_LOW: AtomicU8 = AtomicU8::new(25);
 static BL_SECS: AtomicU8 = AtomicU8::new(30);
 /// At the low level now.
 static DIM: AtomicBool = AtomicBool::new(false);
+/// Someone moves in front of the camera: `BL_NEAR` instead of `BL_LOW`.
+static NEAR: AtomicBool = AtomicBool::new(false);
+static BL_NEAR: AtomicU8 = AtomicU8::new(50);
 /// Length of the backlight's glide up / down, ms.
 const FADE_UP_MS: u32 = 200;
+const FADE_NEAR_MS: u32 = 600;
 const FADE_DOWN_MS: u32 = 1200;
 
 /// Screen rest: minutes without use before resting (0 = never), backlight % while resting.
@@ -190,7 +196,8 @@ fn effective(g: &Gov) -> Eff {
         e.eco = true;
     }
     if DIM.load(Ordering::Relaxed) {
-        e.bl = e.bl.min(BL_LOW.load(Ordering::Relaxed));
+        let low = BL_LOW.load(Ordering::Relaxed);
+        e.bl = e.bl.min(if NEAR.load(Ordering::Relaxed) { BL_NEAR.load(Ordering::Relaxed).max(low) } else { low });
     }
     if ASLEEP.load(Ordering::Relaxed) {
         e.bl = if NIGHT.load(Ordering::Relaxed) { 0 } else { e.bl.min(IDLE_BL.load(Ordering::Relaxed)) };
@@ -216,6 +223,12 @@ pub fn asleep() -> bool {
 /// Automatic brightness is at its low level.
 pub fn dimmed() -> bool {
     DIM.load(Ordering::Relaxed)
+}
+
+/// Resting fully dark for the night: nothing but a touch wakes it.
+#[cfg_attr(not(esp32p4), allow(dead_code))]
+pub fn night_rest() -> bool {
+    asleep() && NIGHT.load(Ordering::Relaxed)
 }
 
 /// (resting now, why it last woke up) for the web page.
@@ -289,6 +302,14 @@ pub fn idle_tick() {
         let g = GOV.lock().unwrap();
         apply_eff(&effective(&g), None);
     }
+    // someone in front of the camera (presence.rs)
+    let seen = presence::seen_ago();
+    let near = seen.is_some_and(|ms| ms < BL_SECS.load(Ordering::Relaxed) as u32 * 1000);
+    set_flag(&NEAR, near);
+    if near && asleep() && !NIGHT.load(Ordering::Relaxed) && set_asleep(false) {
+        *WAKE_WHY.lock().unwrap() = "có người";
+        log::info!("screen: awake (có người)");
+    }
     if !asleep() && !web_busy() {
         let idle = cam::now_ms().wrapping_sub(LAST_USE.load(Ordering::Relaxed));
         let min = IDLE_MIN.load(Ordering::Relaxed) as u32;
@@ -300,7 +321,7 @@ pub fn idle_tick() {
             if set_asleep(true) {
                 log::info!("screen: night rest");
             }
-        } else if min != 0 && idle >= min * 60_000 && set_asleep(true) {
+        } else if min != 0 && idle.min(seen.unwrap_or(u32::MAX)) >= min * 60_000 && set_asleep(true) {
             log::info!("screen: resting after {min} min without use");
         }
     }
@@ -371,9 +392,17 @@ fn apply_eff(e: &Eff, prev: Option<&Eff>) {
     VIEW_FPS.store(e.view_fps, Ordering::Relaxed);
     ECO.store(e.eco, Ordering::Relaxed);
     if prev.map_or(true, |p| p.bl != e.bl) {
+        presence::hold();
         match prev {
             // the panel goes to sleep right after: no glide to black
-            Some(p) if e.bl > 0 => lcd::backlight_fade(e.bl, if e.bl > p.bl { FADE_UP_MS } else { FADE_DOWN_MS }),
+            Some(p) if e.bl > 0 => {
+                let ms = match e.bl > p.bl {
+                    false => FADE_DOWN_MS,
+                    true if DIM.load(Ordering::Relaxed) => FADE_NEAR_MS,
+                    true => FADE_UP_MS,
+                };
+                lcd::backlight_fade(e.bl, ms)
+            },
             _ => lcd::backlight(e.bl),
         }
     }
@@ -399,6 +428,8 @@ pub fn apply(c: &Config, wifi_up: bool) {
     BL_AUTO.store(c.bl_auto != 0, Ordering::Relaxed);
     BL_LOW.store(c.bl_low.clamp(5, 100), Ordering::Relaxed);
     BL_SECS.store(c.bl_secs.clamp(5, 240), Ordering::Relaxed);
+    BL_NEAR.store(c.bl_near.clamp(5, 100), Ordering::Relaxed);
+    presence::apply(c.bl_auto != 0 && c.bl_cam != 0, c.cam_sens);
     DIM.store(false, Ordering::Relaxed);
     LAST_USE.store(cam::now_ms(), Ordering::Relaxed); // new settings: count from now
     if c.idle_min == 0 {

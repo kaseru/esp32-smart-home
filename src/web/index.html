@@ -157,7 +157,7 @@ textarea:focus-visible{outline:2px solid var(--ring);outline-offset:0;border-col
 .split{display:grid;grid-template-columns:1fr 1fr}
 .split>section{padding:20px;display:grid;gap:16px;align-content:start}
 .split>section+section{border-left:1px solid var(--border)}
-.split .narrow{max-width:420px}.split .num-in{max-width:160px}
+.split .narrow{max-width:420px}.split #eye-box:not(.hidden){display:grid;gap:16px}.split .num-in{max-width:160px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0;padding:12px;border-radius:8px;background:var(--muted);
   font-size:12px;line-height:16px}
 .kv dt{color:var(--muted-fg)}.kv dd{margin:0;font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -1303,6 +1303,25 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           <div class="field narrow" data-auto>
             <label for="bls">Giảm sáng sau khi ngừng chạm</label>
             <select id="bls"><option value="10">10 giây</option><option value="20">20 giây</option><option value="30">30 giây</option><option value="60">1 phút</option><option value="120">2 phút</option><option value="240">4 phút</option></select>
+          </div>
+          <div class="hidden" id="eye-box">
+            <div class="field">
+              <button type="button" class="switch" role="switch" id="ey" aria-checked="false" aria-describedby="ey-h"><span class="tr"></span><span>Sáng hơn khi có người tới gần</span></button>
+              <p class="hint" id="ey-h">Dùng camera nhỏ trên màn để nhận ra chuyển động. Không lưu, không gửi hình đi đâu.</p>
+            </div>
+            <div class="field narrow" data-eye>
+              <label for="bn">Khi có người <span class="muted num" id="bn-v"></span></label>
+              <input id="bn" type="range" min="5" max="100" step="5">
+            </div>
+            <div class="field narrow" data-eye>
+              <span class="lbl" id="es-l">Độ nhạy</span>
+              <div class="seg" role="radiogroup" aria-labelledby="es-l" id="es">
+                <button type="button" role="radio" data-v="0">Thấp</button>
+                <button type="button" role="radio" data-v="1">Vừa</button>
+                <button type="button" role="radio" data-v="2">Cao</button>
+              </div>
+              <p class="hint" id="ey-now" aria-live="polite"></p>
+            </div>
           </div>
         </section>
         <section aria-labelledby="h-b2">
@@ -4263,10 +4282,21 @@ const vmHint = (v) => {
     : 'Chỉ giải mã khung chính: hình đổi theo nhịp khung chính của đầu thu, CPU nhẹ hơn nhiều.';
 };
 const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSeg = seg('rot');
+const eySeg = seg('es');
+let eyeOn = 0, hasEye = false;
+// the camera part only makes sense in automatic mode, on a board that has the camera
+function showEye() {
+  $('ey').setAttribute('aria-checked', String(!!eyeOn));
+  $('eye-box').classList.toggle('hidden', !hasEye || !blSeg.get());
+  document.querySelectorAll('[data-eye]').forEach((x) => x.classList.toggle('hidden', !eyeOn));
+}
+$('ey').onclick = () => { eyeOn = eyeOn ? 0 : 1; showEye(); };
+$('bn').oninput = () => ($('bn-v').textContent = $('bn').value + '%');
 const blSeg = seg('bm', (v) => {
   $('bm-hint').textContent = v ? 'Bình thường màn để mức thấp, hình và đồng hồ vẫn chạy. Chạm vào thì sáng lên ngay và lần chạm đó vẫn bấm được.' : 'Luôn giữ một mức sáng.';
   $('bl-l').textContent = v ? 'Khi đang dùng' : 'Độ sáng';
   document.querySelectorAll('[data-auto]').forEach((x) => x.classList.toggle('hidden', !v));
+  $('eye-box').classList.toggle('hidden', !hasEye || !v);
 });
 function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
@@ -4275,6 +4305,7 @@ function fillTune() {
   const secs = String(cfg.bl_secs ?? 30);
   if (![...$('bls').options].some((o) => o.value === secs)) $('bls').add(new Option(secs + ' giây', secs));
   $('bls').value = secs;
+  eyeOn = cfg.bl_cam ?? 0; $('bn').value = cfg.bl_near ?? 50; $('bn-v').textContent = $('bn').value + '%'; eySeg.set(cfg.cam_sens ?? 1); showEye();
   $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
   $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6;
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
@@ -4495,6 +4526,14 @@ function fillEff(s) {
   const hot = !!e && lv > 0;
   $('bl-now').className = 'badge ' + (s.scr_dim || s.scr_rest ? '' : 'ok') + (e ? '' : ' hidden');
   $('bl-now').textContent = !e ? '' : s.scr_rest ? 'Màn đang nghỉ' : `Đang sáng ${e.bl_level}%`;
+  const y = s.eye;
+  if (hasEye !== !!y) { hasEye = !!y; showEye(); }
+  $('ey-now').textContent = !y || !y.on ? 'Bấm Áp dụng để bật camera.'
+    : y.held ? 'Máy vừa gặp lỗi nên camera tạm tắt. Tắt công tắc, bấm Áp dụng, rồi bật lại để thử lại.'
+    : !y.live ? 'Camera đang tạm nghỉ hoặc chưa gửi hình.'
+    : y.seen_s == null ? 'Chưa thấy chuyển động nào.'
+    : y.seen_s < 5 ? 'Đang có chuyển động.'
+    : `Chuyển động gần nhất: ${y.seen_s < 60 ? y.seen_s + ' giây' : y.seen_s < 3600 ? Math.floor(y.seen_s / 60) + ' phút' : Math.floor(y.seen_s / 3600) + ' giờ'} trước.`;
   note('bl-eff', hot && !s.scr_dim && !s.scr_rest && e.bl_level < s.bl_level && `Đang giảm nhiệt: độ sáng tạm còn ${e.bl_level}%.`);
   note('vf-eff', hot && e.view_fps !== s.view_fps && `Đang giảm nhiệt: tạm vẽ tối đa ${e.view_fps} khung/giây.`);
   note('cpu-eff', hot && e.cpu_mhz < (s.cpu_mhz === 160 ? 160 : 240) && `Đang giảm nhiệt: xung CPU tạm tối đa ${e.cpu_mhz} MHz.`);
@@ -4507,7 +4546,8 @@ $('blo').oninput = () => ($('blo-v').textContent = $('blo').value + '%');
 $('ib').oninput = () => ($('ib-v').textContent = $('ib').value + '%');
 function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
-  return { bl_level: +$('bl').value, bl_auto: blSeg.get(), bl_low: Math.min(+$('blo').value, +$('bl').value), bl_secs: +$('bls').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
+  return { bl_level: +$('bl').value, bl_auto: blSeg.get(), bl_low: Math.min(+$('blo').value, +$('bl').value), bl_secs: +$('bls').value,
+    bl_cam: eyeOn, bl_near: Math.max(Math.min(+$('blo').value, +$('bl').value), Math.min(+$('bn').value, +$('bl').value)), cam_sens: eySeg.get(), wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     idle_min: Math.max(0, Math.min(120, +$('im').value || 0)), idle_bl: +$('ib').value,
     night_from: Math.max(0, Math.min(23, +$('nf').value || 0)), night_to: Math.max(0, Math.min(23, +$('nt').value || 0)),
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };

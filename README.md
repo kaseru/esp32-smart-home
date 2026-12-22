@@ -138,6 +138,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Độ sáng màn hình** (trang Hệ thống › Độ sáng, áp dụng ngay): *Cố định* giữ một mức `bl_level`; *Tự động*
   (`bl_auto`, mặc định tắt) hạ dần xuống `bl_low` % sau `bl_secs` giây không chạm, chạm vào thì sáng lại trong 0,2 giây
   và lần chạm đó vẫn bấm được. `GET /api/status` có `scr_dim`.
+  Bo 7" có camera nhỏ: bật *Sáng hơn khi có người tới gần* (`bl_cam`, mặc định tắt) thì thấy chuyển động màn lên
+  `bl_near` %, hết chuyển động `bl_secs` giây thì tối lại; độ nhạy `cam_sens` 0–2. Chỉ so độ sáng trung bình của 40×22
+  ô, không lưu, không gửi hình. Camera bắt đầu 30 giây sau khi khởi động và tự nghỉ nếu lần chạy trước bị treo.
+  Trạng thái ở `eye` trong `/api/status`.
 - **Màn nghỉ khi không dùng** (trang Hệ thống › Độ sáng, `idle_min` / `idle_bl`, mặc định tắt, áp dụng
   ngay): không chạm, không bấm nút trong `idle_min` phút thì đèn nền xuống `idle_bl` % (0 = tắt hẳn, hoặc 5–30%),
   camera chỉ giải mã khung chính và không vẽ, vòng lặp chính ngừng vẽ màn trạng thái. Chạm / bấm nút / toast trên màn
@@ -267,6 +271,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/console.rs` | console UART |
 | `src/sysmon.rs` | CPU / RAM / nhiệt độ |
 | `src/battery.rs` | đo pin (ADC GPIO8) + trạng thái sạc |
+| `src/presence.rs`, `src/motion.rs`, `components/eye_shim` | bo 7": camera nhỏ trên bo nhận ra chuyển động để màn sáng hơn |
 | `src/tune.rs` | độ sáng, màn nghỉ khi không dùng, tiết kiệm điện Wi-Fi, giới hạn fps hiển thị |
 | `src/nvr.rs` | đọc/ghi cấu hình luồng phụ trên đầu thu, danh sách kênh, ảnh chụp |
 | `src/widgets.rs` | danh sách widget Tuya / gateway Zigbee (lưu NVS `app`/`widgets`, tự tạo từ cấu hình cửa cuốn cũ) |
