@@ -13,7 +13,8 @@ use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::*;
 use serde_json::json;
 
-use crate::{battery, cam, config, homekit, net, notify, nvr, printer, rules, sysmon, tune, tuya, widgets, zgw};
+use crate::{battery, cam, config, homekit, net, notify, nvr, printer, rules, sysmon, sysui, tune, tuya, widgets, zgw};
+use crate::syspaint::Phase;
 
 /// Set by OTA / config handlers; the main loop shows a message and reboots.
 pub static REBOOT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -456,12 +457,20 @@ fn notify_body(j: &serde_json::Value) -> Result<notify::Settings, String> {
 fn ota(mut req: Req<'_, '_>) -> HResult {
     let total = req.content_len().unwrap_or(0) as usize;
     let mut ota = EspOta::new()?;
+    // shown before the erase inside initiate_update, which takes ~10 s
+    sysui::ota_bytes(0, total);
+    OTA_PROGRESS.store(0, Ordering::Relaxed);
+    sysui::ota_phase(Phase::Prepare);
     let mut upd = match ota.initiate_update() {
         Ok(u) => u,
-        Err(e) => return send(req, 500, "text/plain", format!("ota begin failed: {e}").as_bytes()),
+        Err(e) => {
+            OTA_PROGRESS.store(-1, Ordering::Relaxed);
+            sysui::ota_phase(Phase::Failed);
+            return send(req, 500, "text/plain", format!("ota begin failed: {e}").as_bytes());
+        }
     };
     log::info!("OTA {total} bytes");
-    OTA_PROGRESS.store(0, Ordering::Relaxed);
+    sysui::ota_phase(Phase::Write);
     let mut buf = vec![0u8; 4096];
     let mut remaining = total;
     let mut err: Option<String> = None;
@@ -490,10 +499,14 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
             break;
         }
         remaining -= n;
+        sysui::ota_bytes(total - remaining, total);
         OTA_PROGRESS.store((100 * (total - remaining) / total.max(1)) as i32, Ordering::Relaxed);
     }
     let res = match err {
-        None if total > 0 => upd.complete().map_err(|e| e.to_string()),
+        None if total > 0 => {
+            sysui::ota_phase(Phase::Check);
+            upd.complete().map_err(|e| e.to_string())
+        }
         None => {
             let _ = upd.abort();
             Err("empty body".into())
@@ -503,12 +516,14 @@ fn ota(mut req: Req<'_, '_>) -> HResult {
             Err(e)
         }
     };
+    sysui::ota_phase(if res.is_ok() { Phase::Done } else { Phase::Failed });
     OTA_PROGRESS.store(-1, Ordering::Relaxed);
     match res {
         Ok(()) => {
-            send(req, 200, "text/plain", b"OTA OK, rebooting\n")?;
+            // restart even when the client is gone: the new firmware is in place
+            let sent = send(req, 200, "text/plain", b"OTA OK, rebooting\n");
             request_reboot();
-            Ok(())
+            sent
         }
         Err(e) => {
             log::error!("OTA failed: {e}");

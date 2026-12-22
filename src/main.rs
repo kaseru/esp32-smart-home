@@ -28,6 +28,8 @@ mod rtsp;
 mod rules;
 mod session;
 mod sysmon;
+mod syspaint;
+mod sysui;
 mod touch;
 mod tune;
 mod tunnel;
@@ -227,7 +229,7 @@ fn main() -> anyhow::Result<()> {
     board::load();
     power_latch();
     lcd::init()?;
-    ui::splash("Xin chào!", Some("Đang khởi động…"));
+    sysui::boot_start();
     lcd::backlight(80);
 
     let peripherals = Peripherals::take()?;
@@ -239,11 +241,14 @@ fn main() -> anyhow::Result<()> {
     homekit::load();
     tune::apply(&config::get(), false);
 
+    sysui::boot_step(30, "Đang bật Wi-Fi…");
     let bq = buttons::start();
     let tq = touch::start();
     console::start();
     let _net = net::start(peripherals.modem, sysloop)?;
+    sysui::boot_step(65, "Đang mở trang web…");
     let _web = web::start()?;
+    sysui::boot_step(80, "Đang kết nối thiết bị…");
     homekit::start();
     cam::start();
     tuya::start();
@@ -266,7 +271,9 @@ fn main() -> anyhow::Result<()> {
     let mut btn_wake = [false; BTN_COUNT];
     let mut rested = false;
     let mut marked_valid = false;
-    ui::draw_bar(&down);
+    sysui::boot_done();
+    // the boot / update screen is up; everything is redrawn when it goes away
+    let mut covered = true;
     let mut bar_sig = ui::bar_sig();
     let mut was_video = false;
     let mut last = Instant::now() - Duration::from_secs(1);
@@ -299,6 +306,10 @@ fn main() -> anyhow::Result<()> {
                 _ => {}
             }
             log::info!("button {:?} event {:?}", ev.id, ev.ev);
+            dirty = true;
+            if sysui::owns_screen() {
+                continue; // boot / update screen: there are no buttons to press
+            }
             match (ev.id, ev.ev) {
                 (Btn::Left, BtnEv::Click) => ui::press(0),
                 (Btn::Mid, BtnEv::Click) => ui::press(1),
@@ -307,7 +318,6 @@ fn main() -> anyhow::Result<()> {
                 (Btn::Right, BtnEv::Long) => ui::hold_right(),
                 _ => {}
             }
-            dirty = true;
         }
         while let Some(ev) = tq.as_ref().and_then(|q| q.try_recv().ok()) {
             log::info!("touch {ev:?}");
@@ -319,7 +329,8 @@ fn main() -> anyhow::Result<()> {
                 }
                 touch_wake = tune::wake("chạm");
             }
-            if touch_wake {
+            if touch_wake || sysui::owns_screen() {
+                touch_slot = None;
                 dirty = true;
                 continue;
             }
@@ -341,8 +352,7 @@ fn main() -> anyhow::Result<()> {
             marked_valid = true;
         }
         if web::REBOOT_PENDING.load(std::sync::atomic::Ordering::Relaxed) {
-            ui::splash("Khởi động lại…", None);
-            std::thread::sleep(Duration::from_millis(800));
+            sysui::before_restart();
             unsafe { esp_restart() };
         }
         tune::idle_tick();
@@ -355,9 +365,21 @@ fn main() -> anyhow::Result<()> {
             rested = false;
             dirty = true;
             last = Instant::now() - Duration::from_secs(1);
+            sysui::invalidate();
+        }
+        if sysui::owns_screen() {
+            sysui::tick();
+            covered = true;
+            continue;
+        }
+        if covered {
+            covered = false;
+            dirty = true;
+            last = Instant::now() - Duration::from_secs(1);
+            grid::invalidate();
         }
         // redraw the bar on button changes and when widgets / their reported values change
-        let video = cam::state() == cam::CamState::Playing && web::ota_progress() < 0;
+        let video = cam::state() == cam::CamState::Playing;
         if dirty || bar_sig != ui::bar_sig() || video != was_video {
             bar_sig = ui::bar_sig();
             was_video = video;

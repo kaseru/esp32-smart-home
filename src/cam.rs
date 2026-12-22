@@ -19,7 +19,7 @@ use esp_idf_svc::sys::h264::*;
 use crate::board::MAX_W;
 use crate::config::{self, Config};
 use crate::{http, rtsp};
-use crate::{lcd, net, tune, ui, web};
+use crate::{lcd, net, tune, ui};
 
 /// Multipart reassembly buffer (PSRAM).
 const RX_CAP: usize = 512 * 1024;
@@ -241,8 +241,8 @@ fn yuv_px(y: u8, u: u8, v: u8) -> u16 {
 /// Scale an I420 picture to cover the whole screen (keeping aspect, cropping the overflow on one
 /// axis, centred) and push it.
 fn show_i420(buf: &[u8], sw: i32, sh: i32) {
-    if web::ota_progress() >= 0 || crate::touch::calibrating() {
-        return; // OTA / touch calibration screen owns the display
+    if crate::sysui::owns_screen() || crate::touch::calibrating() {
+        return; // boot / OTA / touch calibration screen owns the display
     }
     if crate::tune::asleep() {
         return; // screen resting: key frames are decoded (picture at once on wake) but not drawn
@@ -252,6 +252,9 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         // 7" tile grid: the picture goes into the camera tile (or the whole screen when zoomed)
         let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return };
         lcd::with(|s| {
+            if crate::sysui::owns_screen() {
+                return; // came up while this waited for the screen
+            }
             scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
             if (w, h) == (lw, lh) {
                 ui::overlay(&mut s.canvas(), true);
@@ -263,6 +266,9 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         return;
     }
     lcd::with(|s| {
+        if crate::sysui::owns_screen() {
+            return;
+        }
         scale_i420(buf, sw, sh, s.fb(), lw, lw, lh);
         ui::overlay(&mut s.canvas(), true);
         s.flush_all();

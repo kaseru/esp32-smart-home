@@ -57,9 +57,13 @@ mod font_30;
 mod font_48;
 #[path = "fonts/font_72.rs"]
 mod font_72;
+// only the letters of "Domus": the name on the 7" boot screen (tools/genfont.py ... text:Domus)
+#[path = "fonts/font_logo.rs"]
+mod font_logo;
 
 pub use font_16::FONT_16;
 pub use font_22::FONT_22;
 pub use font_30::FONT_30;
 pub use font_48::FONT_48;
 pub use font_72::FONT_72;
+pub use font_logo::FONT_LOGO;

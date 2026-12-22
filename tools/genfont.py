@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Render a TTF into a 4bpp anti-aliased bitmap font Rust source (ASCII + Vietnamese).
 
-usage: genfont.py <font.ttf> <pixel_size> <name> <out.rs> [digits]
+usage: genfont.py <font.ttf> <pixel_size> <name> <out.rs> [digits | text:<chars>]
   e.g. genfont.py BeVietnamPro-SemiBold.ttf 16 font_16 src/fonts/font_16.rs
   "digits" = only numbers, time / temperature signs and '?' (big fonts of the 7" tiles)
+  "text:Domus" = only the letters of that text (the name on the boot screen)
 """
 import sys
 from PIL import Image, ImageDraw, ImageFont
@@ -15,7 +16,8 @@ DIGITS = sorted(set("0123456789 :,.-+%°?–CW"))
 
 def main():
     ttf, size, name, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-    chars = DIGITS if sys.argv[5:] == ["digits"] else CHARS
+    mode = sys.argv[5] if len(sys.argv) > 5 else ""
+    chars = DIGITS if mode == "digits" else sorted(set(mode[5:])) if mode.startswith("text:") else CHARS
     font = ImageFont.truetype(ttf, size)
     ascent, descent = font.getmetrics()
     line_h = ascent + descent

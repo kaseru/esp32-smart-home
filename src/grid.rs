@@ -1134,6 +1134,11 @@ fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
 /// Layout generation and content key of every tile on the real screen.
 static SHOWN: Mutex<(u32, Vec<u64>)> = Mutex::new((u32::MAX, Vec::new()));
 
+/// Another screen covered the grid: the next `draw` paints all of it.
+pub fn invalidate() {
+    SHOWN.lock().unwrap().0 = u32::MAX;
+}
+
 /// Main loop (every 500 ms and after a touch): redraw the tiles whose content changed. The
 /// camera tile is left to the camera task while the video plays.
 pub fn draw() {

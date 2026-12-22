@@ -12,7 +12,7 @@ use crate::cam::{self, CamState};
 use crate::font::{Font, FONT_16, FONT_22, FONT_30};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
-use crate::{battery, config, lcd, net, sysmon, web};
+use crate::{battery, config, lcd, net, sysmon, sysui};
 
 struct Toast {
     msg: String,
@@ -690,7 +690,7 @@ fn draw_video_buttons(c: &mut Canvas) {
 }
 
 fn video_on() -> bool {
-    cam::state() == CamState::Playing && web::ota_progress() < 0
+    cam::state() == CamState::Playing && !sysui::owns_screen()
 }
 
 pub fn draw_bar(down: &[bool; BTN_COUNT]) {
@@ -821,7 +821,7 @@ fn draw_board(c: &mut Canvas) {
 /// The status screen shows the widget board (camera hidden, nothing else to say).
 fn board_mode() -> bool {
     let cfg = config::get();
-    cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && web::ota_progress() < 0
+    cfg.show_cam == 0 && net::sta_state() == net::StaState::Connected && !net::ap_active() && !sysui::owns_screen()
 }
 
 /// Top area (0..view_h) when there is no video: widget board when the camera is hidden,
@@ -847,7 +847,7 @@ pub fn draw_info() {
     });
 }
 
-/// Status text (Wi-Fi, camera, setup AP, update progress) in the top area.
+/// Status text (Wi-Fi, camera, setup AP) in the top area.
 fn paint_info(c: &mut Canvas) {
     let k = m();
     let cfg = config::get();
@@ -878,13 +878,7 @@ fn paint_info(c: &mut Canvas) {
             line(c, &mut y, &format!("Mật khẩu {}", net::AP_PASS), WHITE, 22);
             line(c, &mut y, &format!("Mở {}", net::ap_url()), WHITE, 22);
         }
-        let ota = web::ota_progress();
-        if ota >= 0 {
-            line(c, &mut y, &format!("Đang cập nhật {ota}%"), AMBER, 22);
-            c.fill(12, y, tw, k.s(6), PANEL);
-            c.fill(12, y, tw * ota / 100, k.s(6), ACCENT);
-            y += k.s(12);
-        } else if !net::ap_active() {
+        if !net::ap_active() {
             let col = match cam::state() {
                 CamState::Error => RED,
                 CamState::Connecting => AMBER,
@@ -921,23 +915,6 @@ fn paint_info(c: &mut Canvas) {
         }
         draw_stat_line(c, sx, vy, &parts);
     }
-}
-
-pub fn splash(title: &str, sub: Option<&str>) {
-    let k = m();
-    let (cx, y) = (k.w / 2, |v: i32| v * k.h / 240);
-    lcd::with(|s| {
-        let mut c = s.canvas();
-        c.fill(0, 0, k.w, k.h, BG);
-        match sub {
-            Some(sub) => {
-                c.text_center(k.fl, cx, y(96), title, WHITE);
-                c.text_center(k.f, cx, y(128), sub, MUTED);
-            }
-            None => c.text_center(k.fl, cx, y(106), title, WHITE),
-        }
-        s.flush_all();
-    });
 }
 
 // ---------------------------------------------------------------- touch
