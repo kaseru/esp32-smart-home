@@ -51,6 +51,12 @@ pub struct Config {
     // ---- power / heat tuning (applied live, see tune.rs)
     /// Backlight %, 5..100.
     pub bl_level: u8,
+    /// 1 = automatic: `bl_level` while in use, `bl_low` after `bl_secs` seconds without a touch.
+    pub bl_auto: u8,
+    /// Backlight % when nobody touches the screen (automatic), 5..100.
+    pub bl_low: u8,
+    /// Seconds without a touch before going to `bl_low`, 5..240.
+    pub bl_secs: u8,
     /// Wi-Fi power save: 0 off, 1 min modem, 2 max modem.
     pub wifi_ps: u8,
     /// Max frames per second drawn on screen (0 = every decoded frame).
@@ -115,6 +121,9 @@ impl Default for Config {
             zgw_on: 1,
             tuya_on: 1,
             bl_level: 60,
+            bl_auto: 0,
+            bl_low: 25,
+            bl_secs: 30,
             wifi_ps: 1,
             view_fps: 12,
             heat_auto: 1,
@@ -146,7 +155,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 43] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 46] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -174,6 +183,9 @@ impl Config {
             ("zgw_on", U8(&mut self.zgw_on)),
             ("tuya_on", U8(&mut self.tuya_on)),
             ("bl_level", U8(&mut self.bl_level)),
+            ("bl_auto", U8(&mut self.bl_auto)),
+            ("bl_low", U8(&mut self.bl_low)),
+            ("bl_secs", U8(&mut self.bl_secs)),
             ("wifi_ps", U8(&mut self.wifi_ps)),
             ("view_fps", U8(&mut self.view_fps)),
             ("heat_auto", U8(&mut self.heat_auto)),
@@ -299,17 +311,31 @@ fn open(nvs: &EspDefaultNvsPartition, rw: bool) -> anyhow::Result<EspNvs<NvsDefa
     Ok(EspNvs::new(nvs.clone(), "app", rw)?)
 }
 
+/// Second copy of "cfg", written after it. A panic in the middle of a save has cost a panel its whole
+/// configuration (2026-12-22), Wi-Fi included, so it could not even be reached any more.
+const COPY_KEY: &str = "cfg2";
+
 pub fn load(nvs: EspDefaultNvsPartition) {
     let mut cfg = Config::default();
-    if let Ok(h) = open(&nvs, false) {
-        if let Ok(Some(len)) = h.str_len("cfg") {
-            let mut buf = vec![0u8; len + 1];
-            if let Ok(Some(s)) = h.get_str("cfg", &mut buf) {
-                if let Ok(j) = serde_json::from_str::<Value>(s) {
-                    cfg.apply_json(&j);
-                }
+    let _ = NVS.set(nvs);
+    let read = |key: &str| {
+        let s = load_str(key)?;
+        serde_json::from_str::<Value>(&s).ok().filter(|j| j.is_object()).map(|j| (s, j))
+    };
+    let (main, copy) = (read("cfg"), read(COPY_KEY));
+    match (&main, &copy) {
+        (Some((s, j)), _) => {
+            cfg.apply_json(j);
+            if copy.as_ref().map(|c| &c.0) != Some(s) {
+                save_str(COPY_KEY, s);
             }
         }
+        (None, Some((s, j))) => {
+            log::error!("the stored configuration is gone, using its copy");
+            cfg.apply_json(j);
+            save_str("cfg", s);
+        }
+        _ => {}
     }
     log::info!(
         "loaded (wifi '{}', nvr '{}' ch{})",
@@ -318,19 +344,11 @@ pub fn load(nvs: EspDefaultNvsPartition) {
         cfg.nvr_channel
     );
     *CFG.lock().unwrap() = Some(cfg);
-    let _ = NVS.set(nvs);
 }
 
 pub fn save() -> bool {
-    let Some(nvs) = NVS.get() else { return false };
     let s = get().to_json(false).to_string();
-    match open(nvs, true).and_then(|h| Ok(h.set_str("cfg", &s)?)) {
-        Ok(()) => true,
-        Err(e) => {
-            log::error!("save failed: {e}");
-            false
-        }
-    }
+    save_str("cfg", &s) && save_str(COPY_KEY, &s)
 }
 
 /// Extra string stored next to the config in the "app" namespace (e.g. the widget list).
@@ -344,6 +362,25 @@ pub fn load_str(key: &str) -> Option<String> {
 pub fn save_str(key: &str, value: &str) -> bool {
     let Some(nvs) = NVS.get() else { return false };
     match open(nvs, true).and_then(|h| Ok(h.set_str(key, value)?)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("save {key} failed: {e}");
+            false
+        }
+    }
+}
+
+/// Small binary value in the same namespace. NVS writes need a stack in internal RAM.
+pub fn load_blob(key: &str) -> Option<Vec<u8>> {
+    let h = open(NVS.get()?, false).ok()?;
+    let mut buf = vec![0u8; h.blob_len(key).ok()??];
+    h.get_blob(key, &mut buf).ok()??;
+    Some(buf)
+}
+
+pub fn save_blob(key: &str, value: &[u8]) -> bool {
+    let Some(nvs) = NVS.get() else { return false };
+    match open(nvs, true).and_then(|h| Ok(h.set_blob(key, value)?)) {
         Ok(()) => true,
         Err(e) => {
             log::error!("save {key} failed: {e}");

@@ -68,7 +68,7 @@ Người dùng chọn một trong vài **mẫu bố cục** trên trang web. B�
 - Không làm nhiều trang lưới vuốt qua lại. Một màn duy nhất. Nút nhiều hơn số ô thì dùng thẻ "Nhóm nút" (giai
   đoạn 2).
 - Không xem nhiều camera trực tiếp cùng lúc (chỉ có 1 bộ giải mã). Camera khác chỉ hiện ảnh chụp (giai đoạn 6).
-- Không dự báo nhiều ngày, không bản đồ mưa. Thời tiết chỉ có: hiện tại, cao/thấp hôm nay, khả năng mưa vài giờ tới.
+- Không bản đồ mưa. (Từ v0.7.79, chạm thẻ thời tiết mở dự báo hôm nay + 7 ngày tới, chạm thẻ giờ mở lịch tháng: `src/detail.rs`.)
 - Không đổi lưới cho màn 1.54" và 3.5".
 - Không làm giao diện ban đêm hay chủ đề màu. Dùng một bộ màu tối, hợp màn treo tường.
 

@@ -1196,6 +1196,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
       <div class="split">
         <section aria-labelledby="h-t1">
           <h3 id="h-t1">Màn hình và giải mã</h3>
+          <p class="hint">Độ sáng, giảm sáng và tắt màn ban đêm nằm ở <a href="#sys/bright">Hệ thống, mục Độ sáng</a>.</p>
           <div class="field narrow">
             <span class="lbl" id="rot-l">Xoay màn hình</span>
             <div class="seg" role="radiogroup" aria-labelledby="rot-l" id="rot">
@@ -1204,30 +1205,6 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
               <button type="button" role="radio" data-v="2">180°</button>
               <button type="button" role="radio" data-v="3" data-sq>270°</button>
             </div>
-          </div>
-          <div class="field narrow">
-            <label for="bl">Độ sáng màn hình <span class="muted num" id="bl-v"></span></label>
-            <input id="bl" type="range" min="5" max="100" step="5">
-            <p class="hint eff hidden" id="bl-eff"></p>
-          </div>
-          <div class="field">
-            <label for="im">Giảm sáng sau (phút không dùng)</label>
-            <input id="im" class="num-in" type="number" min="0" max="120" inputmode="numeric">
-            <p class="hint">Không chạm, không bấm nút trong ngần ấy phút thì màn giảm sáng và ngừng vẽ camera. Chạm hoặc bấm nút để sáng lại, lần chạm đó không bấm vào widget. 0 là luôn sáng.</p>
-          </div>
-          <div class="field narrow">
-            <label for="ib">Mức sáng khi nghỉ <span class="muted num" id="ib-v"></span></label>
-            <input id="ib" type="range" min="0" max="30" step="5">
-            <p class="hint">0% là tắt hẳn đèn nền.</p>
-          </div>
-          <div class="field">
-            <label for="nf">Tắt màn ban đêm (giờ bắt đầu, giờ kết thúc)</label>
-            <div style="display:flex;align-items:center;gap:8px">
-              <input id="nf" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Từ giờ">
-              <span class="muted">đến</span>
-              <input id="nt" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Đến giờ">
-            </div>
-            <p class="hint">Trong khung giờ này, không dùng 2 phút thì màn tắt hẳn để nghỉ, tránh lưu vết hình. Chạm, bấm nút hoặc có thông báo thì sáng lại, hết giờ thì tự sáng. Đặt hai số bằng nhau để tắt tính năng.</p>
           </div>
           <div class="field narrow">
             <span class="lbl" id="vm-l">Chế độ xem</span>
@@ -1289,15 +1266,69 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <!-- ======== Hệ thống ======== -->
   <section class="page hidden" id="p-sys" aria-labelledby="h-sys">
     <div class="page-h">
-      <div class="t"><h1 id="h-sys">Hệ thống</h1><p class="muted">Người dùng, cập nhật firmware và chẩn đoán.</p></div>
+      <div class="t"><h1 id="h-sys">Hệ thống</h1><p class="muted">Người dùng, độ sáng màn hình, cập nhật firmware và chẩn đoán.</p></div>
     </div>
-    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="sys"><button type="button" role="tab" id="tab-sys-admin" data-t="admin" aria-selected="false" tabindex="-1">Tài khoản<span class="dot hidden" id="tdot-sys-admin"></span></button><button type="button" role="tab" id="tab-sys-tun" data-t="tun" aria-selected="false" tabindex="-1">Truy cập từ xa<span class="dot hidden" id="tdot-sys-tun"></span></button><button type="button" role="tab" id="tab-sys-hw" data-t="hw" aria-selected="false" tabindex="-1">Phần cứng<span class="dot hidden" id="tdot-sys-hw"></span></button><button type="button" role="tab" id="tab-sys-grid" data-t="grid" aria-selected="false" tabindex="-1">Màn hình 7"<span class="dot hidden" id="tdot-sys-grid"></span></button><button type="button" role="tab" id="tab-sys-fw" data-t="fw" aria-selected="false" tabindex="-1">Firmware<span class="dot hidden" id="tdot-sys-fw"></span></button><button type="button" role="tab" id="tab-sys-diag" data-t="diag" aria-selected="false" tabindex="-1">Chẩn đoán<span class="dot hidden" id="tdot-sys-diag"></span></button></div>
+    <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="sys"><button type="button" role="tab" id="tab-sys-admin" data-t="admin" aria-selected="false" tabindex="-1">Tài khoản<span class="dot hidden" id="tdot-sys-admin"></span></button><button type="button" role="tab" id="tab-sys-bright" data-t="bright" aria-selected="false" tabindex="-1">Độ sáng<span class="dot hidden" id="tdot-sys-bright"></span></button><button type="button" role="tab" id="tab-sys-tun" data-t="tun" aria-selected="false" tabindex="-1">Truy cập từ xa<span class="dot hidden" id="tdot-sys-tun"></span></button><button type="button" role="tab" id="tab-sys-hw" data-t="hw" aria-selected="false" tabindex="-1">Phần cứng<span class="dot hidden" id="tdot-sys-hw"></span></button><button type="button" role="tab" id="tab-sys-grid" data-t="grid" aria-selected="false" tabindex="-1">Màn hình 7"<span class="dot hidden" id="tdot-sys-grid"></span></button><button type="button" role="tab" id="tab-sys-fw" data-t="fw" aria-selected="false" tabindex="-1">Firmware<span class="dot hidden" id="tdot-sys-fw"></span></button><button type="button" role="tab" id="tab-sys-diag" data-t="diag" aria-selected="false" tabindex="-1">Chẩn đoán<span class="dot hidden" id="tdot-sys-diag"></span></button></div>
     <section data-t="admin" class="card" id="g-users" aria-labelledby="h-users">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-lock"/></svg></div>
         <div class="t"><h2 id="h-users">Người dùng</h2><p class="muted small">Quản trị: toàn quyền. Người dùng: chỉ xem và bấm widget. Tắt "Từ xa" thì người đó chỉ đăng nhập được trong mạng nhà. Thay đổi áp dụng ngay.</p></div>
         <button id="u-add" class="btn primary" type="button"><svg class="i"><use href="#i-plus"/></svg>Thêm người dùng</button></div>
       <div id="u-list" class="we-list" aria-busy="true"><div class="we-row"><span class="skel">Đang tải danh sách người dùng</span></div></div>
       <p class="card-f muted small" id="u-count"></p>
+    </section>
+
+    <section data-t="bright" class="card" aria-labelledby="h-bright">
+      <div class="card-h"><div class="ico"><svg class="i"><use href="#i-sun"/></svg></div>
+        <div class="t"><h2 id="h-bright">Độ sáng màn hình</h2><p class="muted small">Để màn tối khi không ai dùng thì đỡ nóng và bền hơn. Áp dụng ngay, không khởi động lại.</p></div><span class="badge hidden" id="bl-now" aria-live="polite"></span></div>
+      <div class="split">
+        <section aria-labelledby="h-b1">
+          <h3 id="h-b1">Khi màn đang bật</h3>
+          <div class="field narrow">
+            <span class="lbl" id="bm-l">Chế độ</span>
+            <div class="seg" role="radiogroup" aria-labelledby="bm-l" id="bm">
+              <button type="button" role="radio" data-v="0">Cố định</button>
+              <button type="button" role="radio" data-v="1">Tự động</button>
+            </div>
+            <p class="hint" id="bm-hint"></p>
+          </div>
+          <div class="field narrow">
+            <label for="bl"><span id="bl-l">Độ sáng</span> <span class="muted num" id="bl-v"></span></label>
+            <input id="bl" type="range" min="5" max="100" step="5">
+            <p class="hint eff hidden" id="bl-eff"></p>
+          </div>
+          <div class="field narrow" data-auto>
+            <label for="blo">Khi không ai chạm <span class="muted num" id="blo-v"></span></label>
+            <input id="blo" type="range" min="5" max="100" step="5">
+          </div>
+          <div class="field narrow" data-auto>
+            <label for="bls">Giảm sáng sau khi ngừng chạm</label>
+            <select id="bls"><option value="10">10 giây</option><option value="20">20 giây</option><option value="30">30 giây</option><option value="60">1 phút</option><option value="120">2 phút</option><option value="240">4 phút</option></select>
+          </div>
+        </section>
+        <section aria-labelledby="h-b2">
+          <h3 id="h-b2">Nghỉ khi lâu không dùng</h3>
+          <div class="field">
+            <label for="im">Cho màn nghỉ sau (phút không dùng)</label>
+            <input id="im" class="num-in" type="number" min="0" max="120" inputmode="numeric">
+            <p class="hint">Màn nghỉ thì ngừng vẽ camera và đồng hồ. Chạm hoặc bấm nút để sáng lại, lần chạm đó không bấm vào widget. 0 là không nghỉ.</p>
+          </div>
+          <div class="field narrow">
+            <label for="ib">Mức sáng khi nghỉ <span class="muted num" id="ib-v"></span></label>
+            <input id="ib" type="range" min="0" max="30" step="5">
+            <p class="hint">0% là tắt hẳn đèn nền.</p>
+          </div>
+          <div class="field">
+            <label for="nf">Tắt màn ban đêm (giờ bắt đầu, giờ kết thúc)</label>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input id="nf" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Từ giờ">
+              <span class="muted">đến</span>
+              <input id="nt" class="num-in" style="max-width:88px" type="number" min="0" max="23" inputmode="numeric" aria-label="Đến giờ">
+            </div>
+            <p class="hint">Trong khung giờ này, không dùng 2 phút thì màn tắt hẳn để nghỉ, tránh lưu vết hình. Chạm, bấm nút hoặc có thông báo thì sáng lại, hết giờ thì tự sáng. Đặt hai số bằng nhau để tắt tính năng.</p>
+          </div>
+        </section>
+      </div>
+      <div class="card-f actions"><button id="bright-apply" class="btn primary" type="button">Áp dụng</button></div>
     </section>
 
     <section data-t="admin" class="card" id="g-uhist" aria-labelledby="h-uhist">
@@ -2048,8 +2079,8 @@ $('pv-live').onclick = () => {
 let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', B: 'Camera, hai cột phải, 3 ô lớn', C: 'Không camera, ô vuông', D: 'Camera toàn màn, nút nổi',
   E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
-const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió.',
-  clk: 'Giờ, thứ, ngày và ngày âm lịch.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
+const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
+  clk: 'Giờ có giây, thứ, ngày và ngày âm lịch. Chạm để mở lịch tháng, ngày lễ và sự kiện.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
   cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ảnh chụp của kênh khác cần bo P4; trước đó ô hiện số kênh.' };
 const gdKind = (t) => gd.kinds.find((k) => k.t === t);
 const gdFits = (k, s) => s[2] >= k.min[0] && s[3] >= k.min[1];
@@ -4232,9 +4263,18 @@ const vmHint = (v) => {
     : 'Chỉ giải mã khung chính: hình đổi theo nhịp khung chính của đầu thu, CPU nhẹ hơn nhiều.';
 };
 const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSeg = seg('rot');
+const blSeg = seg('bm', (v) => {
+  $('bm-hint').textContent = v ? 'Bình thường màn để mức thấp, hình và đồng hồ vẫn chạy. Chạm vào thì sáng lên ngay và lần chạm đó vẫn bấm được.' : 'Luôn giữ một mức sáng.';
+  $('bl-l').textContent = v ? 'Khi đang dùng' : 'Độ sáng';
+  document.querySelectorAll('[data-auto]').forEach((x) => x.classList.toggle('hidden', !v));
+});
 function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
-  $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%';
+  $('bl').value = cfg.bl_level; $('bl-v').textContent = cfg.bl_level + '%'; blSeg.set(cfg.bl_auto ?? 0);
+  $('blo').value = cfg.bl_low ?? 25; $('blo-v').textContent = $('blo').value + '%';
+  const secs = String(cfg.bl_secs ?? 30);
+  if (![...$('bls').options].some((o) => o.value === secs)) $('bls').add(new Option(secs + ' giây', secs));
+  $('bls').value = secs;
   $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
   $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6;
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
@@ -4453,7 +4493,9 @@ function fillEff(s) {
   bd.textContent = lv ? `Đang giảm nhiệt mức ${lv}` : 'Nhiệt độ bình thường';
   const note = (id, t) => { $(id).textContent = t || ''; show(id, !!t); };
   const hot = !!e && lv > 0;
-  note('bl-eff', hot && e.bl_level < s.bl_level && `Đang giảm nhiệt: độ sáng tạm còn ${e.bl_level}%.`);
+  $('bl-now').className = 'badge ' + (s.scr_dim || s.scr_rest ? '' : 'ok') + (e ? '' : ' hidden');
+  $('bl-now').textContent = !e ? '' : s.scr_rest ? 'Màn đang nghỉ' : `Đang sáng ${e.bl_level}%`;
+  note('bl-eff', hot && !s.scr_dim && !s.scr_rest && e.bl_level < s.bl_level && `Đang giảm nhiệt: độ sáng tạm còn ${e.bl_level}%.`);
   note('vf-eff', hot && e.view_fps !== s.view_fps && `Đang giảm nhiệt: tạm vẽ tối đa ${e.view_fps} khung/giây.`);
   note('cpu-eff', hot && e.cpu_mhz < (s.cpu_mhz === 160 ? 160 : 240) && `Đang giảm nhiệt: xung CPU tạm tối đa ${e.cpu_mhz} MHz.`);
   note('txp-eff', hot && e.wifi_txp < s.wifi_txp && `Đang giảm nhiệt: công suất phát tạm còn ${e.wifi_txp} dBm.`);
@@ -4461,10 +4503,11 @@ function fillEff(s) {
   if (s.key_int !== keyInt) { keyInt = s.key_int || 0; vmHint(vmSeg.get()); }
 }
 $('bl').oninput = () => ($('bl-v').textContent = $('bl').value + '%');
+$('blo').oninput = () => ($('blo-v').textContent = $('blo').value + '%');
 $('ib').oninput = () => ($('ib-v').textContent = $('ib').value + '%');
 function tuneObj() {
   const [w, h] = $('sr').value.split('x').map(Number);
-  return { bl_level: +$('bl').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
+  return { bl_level: +$('bl').value, bl_auto: blSeg.get(), bl_low: Math.min(+$('blo').value, +$('bl').value), bl_secs: +$('bls').value, wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     idle_min: Math.max(0, Math.min(120, +$('im').value || 0)), idle_bl: +$('ib').value,
     night_from: Math.max(0, Math.min(23, +$('nf').value || 0)), night_to: Math.max(0, Math.min(23, +$('nt').value || 0)),
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
@@ -4474,12 +4517,12 @@ async function saveTune() {
   if (!r.ok) throw new Error(await r.text());
   Object.assign(cfg, o); fillTune();
 }
-$('tune-apply').onclick = async () => {
-  const b = $('tune-apply'); b.disabled = true; b.textContent = 'Đang áp dụng…';
-  try { await saveTune(); toast('Đã áp dụng cài đặt tối ưu'); }
+[['tune-apply', 'Đã áp dụng cài đặt tối ưu'], ['bright-apply', 'Đã áp dụng độ sáng']].forEach(([id, ok]) => ($(id).onclick = async () => {
+  const b = $(id); b.disabled = true; b.textContent = 'Đang áp dụng…';
+  try { await saveTune(); toast(ok); }
   catch (e) { if (e.message !== 'login') toast(e.message || 'Không áp dụng được, thử lại.', true); }
   b.disabled = false; b.textContent = 'Áp dụng';
-};
+}));
 function nvrShow(text, isErr) {
   show('nvr-err', !!isErr); show('nvr-kv', !isErr);
   if (isErr) { $('nvr-err').querySelector('.t').textContent = text; return; }

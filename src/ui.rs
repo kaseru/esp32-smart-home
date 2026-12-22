@@ -990,7 +990,7 @@ pub fn tap(x: i32, y: i32) {
 /// Horizontal swipe: next (`dir` > 0) or previous page of buttons.
 pub fn swipe(dir: i32) {
     if grid_mode() {
-        return;
+        return crate::detail::swipe(dir);
     }
     let list = widgets::get();
     let pages = pages(&list);

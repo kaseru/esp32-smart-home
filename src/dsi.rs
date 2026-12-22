@@ -89,9 +89,16 @@ const INIT: &[(u8, &[u8], u32)] = &[
 /// The running panel. Raw esp_lcd handles: only touched under lcd's SCREEN mutex.
 pub struct Dsi {
     io: *mut c_void,
-    /// The DPI framebuffer (PSRAM, RGB565 little-endian, W x H), read by DMA all the time; it is
-    /// also lcd's drawing buffer.
-    fb: *mut u16,
+    /// The two DPI framebuffers (PSRAM, RGB565 little-endian, W x H). `front` is read by DMA all the
+    /// time and is also lcd's drawing buffer; whole-screen pictures (video, zoom animation) are drawn
+    /// into the other one and swapped in between two frames, so they never tear.
+    fbs: [*mut u16; 2],
+    front: usize,
+    #[cfg(esp32p4)]
+    panel: esp_lcd_panel_handle_t,
+    /// `fw::FRAMES` right after the last swap: until it moves on, the DMA may still read the old buffer.
+    #[cfg(esp32p4)]
+    swap_at: Option<u32>,
 }
 
 #[cfg(esp32p4)]
@@ -324,7 +331,7 @@ pub fn init() -> Result<Dsi, EspError> {
         gpio_set_level(PIN_RST, 1);
         ms(120);
 
-        let mut d = Dsi { io: io.cast(), fb: core::ptr::null_mut() };
+        let mut d = Dsi { io: io.cast(), fbs: [core::ptr::null_mut(); 2], front: 0, panel: core::ptr::null_mut(), swap_at: None };
         // pixel order RGB, 16-bit pixels (the DPI side sets the real format; this keeps the chip consistent)
         d.cmd(0x36, &[0x00]);
         d.cmd(0x3A, &[0x55]);
@@ -342,7 +349,7 @@ pub fn init() -> Result<Dsi, EspError> {
         pc.dpi_clk_src = soc_periph_mipi_dsi_dpi_clk_src_t_MIPI_DSI_DPI_CLK_SRC_DEFAULT;
         pc.dpi_clock_freq_mhz = PCLK_MHZ as f32;
         pc.pixel_format = lcd_color_rgb_pixel_format_t_LCD_COLOR_PIXEL_FORMAT_RGB565;
-        pc.num_fbs = 1;
+        pc.num_fbs = 2;
         // Low-power entry in the blanking stays ON: with disable_lp the JD9165 shows a skewed,
         // torn picture (tried v0.7.65 against an occasional whole-screen blink).
         pc.video_timing = esp_lcd_video_timing_t {
@@ -357,11 +364,13 @@ pub fn init() -> Result<Dsi, EspError> {
         };
         let mut panel: esp_lcd_panel_handle_t = core::ptr::null_mut();
         esp!(esp_lcd_new_panel_dpi(bus, &pc, &mut panel))?;
-        let mut fb: *mut c_void = core::ptr::null_mut();
-        esp!(esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &mut fb))?;
+        let (mut fb, mut fb2): (*mut c_void, *mut c_void) = (core::ptr::null_mut(), core::ptr::null_mut());
+        esp!(esp_lcd_dpi_panel_get_frame_buffer(panel, 2, &mut fb, &mut fb2))?;
         // black before the video stream starts, so no PSRAM garbage shows
-        core::ptr::write_bytes(fb as *mut u8, 0, (W * H * 2) as usize);
-        esp_cache_msync(fb, (W * H * 2) as usize, MSYNC_C2M_UNALIGNED);
+        for b in [fb, fb2] {
+            core::ptr::write_bytes(b as *mut u8, 0, (W * H * 2) as usize);
+            esp_cache_msync(b, (W * H * 2) as usize, MSYNC_C2M_UNALIGNED);
+        }
         esp!(esp_lcd_panel_init(panel))?; // starts the DPI stream
         // host error flags left over from the init commands: read (clears), report once, then watch
         let st1 = core::ptr::read_volatile(0x500A_00c0 as *const u32);
@@ -374,7 +383,8 @@ pub fn init() -> Result<Dsi, EspError> {
         if esp_lcd_dpi_panel_register_event_callbacks(panel, &cb, core::ptr::null_mut()) != ESP_OK {
             log::error!("dsi: no frame watch");
         }
-        d.fb = fb.cast();
+        d.fbs = [fb.cast(), fb2.cast()];
+        d.panel = panel;
         d.cmd(0x29, &[]); // display on
         ms(20);
         IO.store(io.cast(), core::sync::atomic::Ordering::Relaxed);
@@ -401,24 +411,183 @@ impl Dsi {
         }
     }
 
-    /// The DPI framebuffer itself (W x H, native-endian RGB565, PSRAM): lcd draws straight into
-    /// it, so no second 1.2 MB buffer and no copy per frame. Null when the panel did not start.
+    /// The framebuffer on the glass (W x H, native-endian RGB565, PSRAM): lcd draws straight into
+    /// it, no copy per frame. Null when the panel did not start.
     pub fn fb_ptr(&self) -> *mut u16 {
-        self.fb
+        self.fbs[self.front]
+    }
+
+    /// The hidden framebuffer, once the DMA has let go of it (at most one frame after a swap).
+    pub fn back_ptr(&mut self) -> *mut u16 {
+        #[cfg(esp32p4)]
+        if let Some(at) = self.swap_at.take() {
+            for _ in 0..50 {
+                if fw::FRAMES.load(core::sync::atomic::Ordering::Relaxed) != at {
+                    break;
+                }
+                ms(1);
+            }
+        }
+        self.fbs[1 - self.front]
+    }
+
+    /// Show the hidden framebuffer from the next frame on; the old one becomes the hidden one.
+    pub fn swap(&mut self) {
+        self.front = 1 - self.front;
+        #[cfg(esp32p4)]
+        unsafe {
+            // a pointer inside a framebuffer: esp_lcd writes the cache back and switches to it
+            let r = esp_lcd_panel_draw_bitmap(self.panel, 0, 0, W, H, self.fbs[self.front].cast());
+            if r != ESP_OK {
+                log::error!("dsi: framebuffer swap failed ({r})");
+            }
+            // read after the switch: the next frame end is sure to take the new buffer
+            self.swap_at = Some(fw::FRAMES.load(core::sync::atomic::Ordering::Relaxed));
+        }
     }
 
     /// Write rectangle (x, y, w, h) (already clipped) back from the cache, so the DMA sees it.
     pub fn sync(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        if self.fb.is_null() || w <= 0 || h <= 0 {
+        if self.fb_ptr().is_null() || w <= 0 || h <= 0 {
             return;
         }
         #[cfg(esp32p4)]
         unsafe {
-            let start = self.fb.add(y as usize * W as usize + x as usize);
+            let start = self.fb_ptr().add(y as usize * W as usize + x as usize);
             let len = ((h as usize - 1) * W as usize + w as usize) * 2;
             esp_cache_msync(start.cast(), len, MSYNC_C2M_UNALIGNED);
         }
         #[cfg(not(esp32p4))]
         let _ = (x, y);
+    }
+}
+
+// ---------------------------------------------------------------- strips
+
+/// Writes whole rows into a framebuffer without the CPU touching PSRAM: a strip is composed in internal
+/// RAM while the DMA copies the one before it. Measured for the zoom animation: writing the rows with the
+/// CPU took 43 ms per picture (v0.7.80 test build).
+/// Holds 32 KB of internal RAM, so it only lives as long as an animation.
+pub struct Strips {
+    buf: [*mut u16; 2],
+    #[cfg(esp32p4)]
+    mcp: *mut c_void,
+    /// Copies finished (counted by the DMA interrupt).
+    #[cfg(esp32p4)]
+    done: Box<core::sync::atomic::AtomicU32>,
+}
+
+// The buffers and the DMA channel belong to one `Strips`.
+unsafe impl Send for Strips {}
+
+/// Rows per strip: both strips (32 KB) stay inside the CPU's 64 KB data cache.
+#[cfg(esp32p4)]
+const STRIP_ROWS: usize = 8;
+
+#[cfg(esp32p4)]
+mod mcp {
+    use super::*;
+    /// esp_hw_support/include/esp_async_memcpy.h (not in esp-idf-sys' bindings)
+    #[repr(C)]
+    pub struct Config {
+        pub backlog: u32,
+        pub sram_trans_align: usize,
+        pub dma_burst_size: usize,
+        pub flags: u32,
+    }
+    pub type Done = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
+    extern "C" {
+        pub fn esp_async_memcpy_install_gdma_axi(c: *const Config, mcp: *mut *mut c_void) -> esp_err_t;
+        pub fn esp_async_memcpy_uninstall(mcp: *mut c_void) -> esp_err_t;
+        pub fn esp_async_memcpy(mcp: *mut c_void, dst: *mut c_void, src: *mut c_void, n: usize, cb: Option<Done>, arg: *mut c_void) -> esp_err_t;
+    }
+    #[link_section = ".iram1.dsi_on_copied"]
+    #[inline(never)]
+    pub unsafe extern "C" fn on_copied(_: *mut c_void, _: *mut c_void, done: *mut c_void) -> bool {
+        (*(done as *const core::sync::atomic::AtomicU32)).fetch_add(1, core::sync::atomic::Ordering::Release);
+        false
+    }
+}
+
+impl Strips {
+    #[cfg(not(esp32p4))]
+    pub fn new() -> Option<Strips> {
+        None
+    }
+
+    #[cfg(esp32p4)]
+    pub fn new() -> Option<Strips> {
+        let mut s = Strips { buf: [core::ptr::null_mut(); 2], mcp: core::ptr::null_mut(), done: Default::default() };
+        for b in s.buf.iter_mut() {
+            *b = unsafe { heap_caps_aligned_alloc(64, STRIP_ROWS * W as usize * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) }.cast();
+            if b.is_null() {
+                return None; // Drop frees what there is
+            }
+        }
+        let c = mcp::Config { backlog: 2, sram_trans_align: 0, dma_burst_size: 64, flags: 0 };
+        let r = unsafe { mcp::esp_async_memcpy_install_gdma_axi(&c, &mut s.mcp) };
+        if r != ESP_OK {
+            log::warn!("dsi: no DMA for the animation ({r})");
+            return None;
+        }
+        Some(s)
+    }
+
+    /// Fill rows `y0..y1` of `fb` (rows of `w` pixels): `paint(first row, strip)` draws whole rows.
+    #[cfg(not(esp32p4))]
+    pub fn write(&mut self, _: &mut [u16], _: usize, _: usize, _: usize, _: impl FnMut(usize, &mut [u16])) {
+        let _ = self.buf;
+    }
+
+    /// Fill rows `y0..y1` of `fb` (rows of `w` pixels): `paint(first row, strip)` draws whole rows.
+    #[cfg(esp32p4)]
+    pub fn write(&mut self, fb: &mut [u16], w: usize, y0: usize, y1: usize, mut paint: impl FnMut(usize, &mut [u16])) {
+        use core::sync::atomic::Ordering::Acquire;
+        assert!(w <= W as usize && y1 * w <= fb.len());
+        let done: &core::sync::atomic::AtomicU32 = &self.done;
+        let start = done.load(Acquire);
+        let mut sent = 0u32;
+        // a strip takes ~0.2 ms; the limit only keeps a dead DMA from hanging the panel
+        let wait = |n: u32| {
+            let t0 = unsafe { esp_timer_get_time() };
+            while (done.load(Acquire).wrapping_sub(start) as i32) < n as i32 {
+                if unsafe { esp_timer_get_time() } - t0 > 50_000 {
+                    log::error!("dsi: strip copy did not finish");
+                    return;
+                }
+                core::hint::spin_loop();
+            }
+        };
+        let mut y = y0;
+        while y < y1 {
+            let n = STRIP_ROWS.min(y1 - y) * w;
+            // the strip sent two rounds ago must be out before its buffer is drawn on again
+            wait(sent.saturating_sub(1));
+            let src = self.buf[sent as usize % 2];
+            // SAFETY: n <= STRIP_ROWS * W pixels were allocated, and the DMA is done with them
+            paint(y, unsafe { core::slice::from_raw_parts_mut(src, n) });
+            let dst = fb[y * w..][..n].as_mut_ptr();
+            if unsafe { mcp::esp_async_memcpy(self.mcp, dst.cast(), src.cast(), n * 2, Some(mcp::on_copied), done as *const _ as *mut c_void) } == ESP_OK {
+                sent += 1;
+            }
+            y += STRIP_ROWS;
+        }
+        wait(sent);
+        // forget what the cache still holds of these rows (clean: `swap` wrote everything back)
+        unsafe { esp_cache_msync(fb[y0 * w..].as_mut_ptr().cast(), (y1 - y0) * w * 2, 1 << 3 /* memory to cache */) };
+    }
+}
+
+impl Drop for Strips {
+    fn drop(&mut self) {
+        unsafe {
+            #[cfg(esp32p4)]
+            if !self.mcp.is_null() {
+                mcp::esp_async_memcpy_uninstall(self.mcp);
+            }
+            for b in self.buf {
+                heap_caps_free(b.cast());
+            }
+        }
     }
 }

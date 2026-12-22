@@ -25,10 +25,36 @@ impl Lunar {
     pub fn year_name(&self) -> String {
         format!("{} {}", CAN[(self.year + 6).rem_euclid(10) as usize], CHI[(self.year + 8).rem_euclid(12) as usize])
     }
+
+    /// Can chi name of the lunar month ("Canh Tý"); a leap month has the name of the month before.
+    pub fn month_name(&self) -> String {
+        let m = self.month as i32;
+        format!("{} {}", CAN[(self.year * 12 + m + 3).rem_euclid(10) as usize], CHI[(m + 1).rem_euclid(12) as usize])
+    }
+
+    /// The day after this one, whose Julian day number is `jdn`. The full computation runs only
+    /// where a month can end, so going through a month of days is cheap.
+    pub fn next(self, jdn: i64) -> Lunar {
+        if self.day < 29 {
+            return Lunar { day: self.day + 1, ..self };
+        }
+        let (y, m, d, _) = from_jd(jdn);
+        from_solar(d, m, y)
+    }
+}
+
+/// Can chi name of the day with Julian day number `jdn`.
+pub fn day_name(jdn: i64) -> String {
+    format!("{} {}", CAN[(jdn + 9).rem_euclid(10) as usize], CHI[(jdn + 1).rem_euclid(12) as usize])
+}
+
+/// Gregorian (year, month, day, weekday 0 = Monday) of a Julian day number.
+pub fn from_jd(jdn: i64) -> (i32, u32, u32, u8) {
+    civil((jdn - 2_440_588) * 86_400)
 }
 
 /// Julian day number of a Gregorian date.
-fn jd(d: i64, m: i64, y: i64) -> i64 {
+pub fn jd(d: i64, m: i64, y: i64) -> i64 {
     let a = (14 - m) / 12;
     let y = y + 4800 - a;
     let m = m + 12 * a - 3;

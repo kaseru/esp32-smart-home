@@ -12,6 +12,7 @@ mod cam;
 mod config;
 mod dsi;
 mod console;
+mod detail;
 mod font;
 mod gfx;
 mod grid;
@@ -391,7 +392,7 @@ fn main() -> anyhow::Result<()> {
         }
         // the 7" grid keeps its tiles live beside the video and shows a tap at once
         let grid = ui::grid_mode();
-        if (!video || grid) && (last.elapsed() > Duration::from_millis(500) || (grid && dirty)) {
+        if (!video || grid) && (last.elapsed() > Duration::from_millis(500) || (grid && (dirty || grid::zoom_pending() || grid::second_tick()))) {
             ui::draw_info();
             last = Instant::now();
         }

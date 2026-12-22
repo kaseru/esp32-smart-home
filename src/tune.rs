@@ -6,6 +6,10 @@
 //! gives them back when it has cooled down. The user's settings are the ceiling: the governor
 //! never raises anything above them and never writes to the saved configuration.
 //!
+//! Automatic brightness (`bl_auto`): the backlight glides down to `bl_low` after `bl_secs` seconds
+//! without a touch and back up to `bl_level` on the next one. The screen stays live and readable, so
+//! that touch also does its job (unlike a touch that ends a screen rest).
+//!
 //! Screen rest (`idle_min`, off by default): after that many minutes without a touch or a button
 //! press the backlight drops to `idle_bl` (0 = off) and the camera only decodes key frames
 //! without drawing them. Like the governor it is only an upper limit on what is in force.
@@ -54,6 +58,16 @@ pub fn show_bat() -> bool {
 }
 static ECO: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(0);
+
+/// Automatic brightness: on, % when nobody touches the screen, after this many seconds.
+static BL_AUTO: AtomicBool = AtomicBool::new(false);
+static BL_LOW: AtomicU8 = AtomicU8::new(25);
+static BL_SECS: AtomicU8 = AtomicU8::new(30);
+/// At the low level now.
+static DIM: AtomicBool = AtomicBool::new(false);
+/// Length of the backlight's glide up / down, ms.
+const FADE_UP_MS: u32 = 200;
+const FADE_DOWN_MS: u32 = 1200;
 
 /// Screen rest: minutes without use before resting (0 = never), backlight % while resting.
 static IDLE_MIN: AtomicU8 = AtomicU8::new(0);
@@ -175,6 +189,9 @@ fn effective(g: &Gov) -> Eff {
         e.bl = e.bl.min(15);
         e.eco = true;
     }
+    if DIM.load(Ordering::Relaxed) {
+        e.bl = e.bl.min(BL_LOW.load(Ordering::Relaxed));
+    }
     if ASLEEP.load(Ordering::Relaxed) {
         e.bl = if NIGHT.load(Ordering::Relaxed) { 0 } else { e.bl.min(IDLE_BL.load(Ordering::Relaxed)) };
         e.eco = true;
@@ -196,6 +213,11 @@ pub fn asleep() -> bool {
     ASLEEP.load(Ordering::Relaxed)
 }
 
+/// Automatic brightness is at its low level.
+pub fn dimmed() -> bool {
+    DIM.load(Ordering::Relaxed)
+}
+
 /// (resting now, why it last woke up) for the web page.
 pub fn rest_state() -> (bool, &'static str) {
     (asleep(), *WAKE_WHY.lock().unwrap())
@@ -203,9 +225,14 @@ pub fn rest_state() -> (bool, &'static str) {
 
 /// Rest / wake the screen; false when it already was in that state.
 fn set_asleep(v: bool) -> bool {
+    set_flag(&ASLEEP, v)
+}
+
+/// Change a flag `effective` looks at and put the result in force; false = no change.
+fn set_flag(flag: &AtomicBool, v: bool) -> bool {
     let g = GOV.lock().unwrap();
     let before = effective(&g);
-    if ASLEEP.swap(v, Ordering::Relaxed) == v {
+    if flag.swap(v, Ordering::Relaxed) == v {
         return false;
     }
     let after = effective(&g);
@@ -218,6 +245,7 @@ fn set_asleep(v: bool) -> bool {
 /// that touch / press (it only wakes the screen).
 pub fn wake(why: &'static str) -> bool {
     LAST_USE.store(cam::now_ms(), Ordering::Relaxed);
+    set_flag(&DIM, false);
     if !set_asleep(false) {
         return false;
     }
@@ -264,6 +292,9 @@ pub fn idle_tick() {
     if !asleep() && !web_busy() {
         let idle = cam::now_ms().wrapping_sub(LAST_USE.load(Ordering::Relaxed));
         let min = IDLE_MIN.load(Ordering::Relaxed) as u32;
+        if BL_AUTO.load(Ordering::Relaxed) && !dimmed() && idle >= BL_SECS.load(Ordering::Relaxed) as u32 * 1000 {
+            set_flag(&DIM, true);
+        }
         if night && idle >= NIGHT_AWAKE_MS {
             NIGHT.store(true, Ordering::Relaxed);
             if set_asleep(true) {
@@ -340,7 +371,11 @@ fn apply_eff(e: &Eff, prev: Option<&Eff>) {
     VIEW_FPS.store(e.view_fps, Ordering::Relaxed);
     ECO.store(e.eco, Ordering::Relaxed);
     if prev.map_or(true, |p| p.bl != e.bl) {
-        lcd::backlight(e.bl);
+        match prev {
+            // the panel goes to sleep right after: no glide to black
+            Some(p) if e.bl > 0 => lcd::backlight_fade(e.bl, if e.bl > p.bl { FADE_UP_MS } else { FADE_DOWN_MS }),
+            _ => lcd::backlight(e.bl),
+        }
     }
     if prev.map_or(true, |p| (p.cpu_max, p.cpu_auto) != (e.cpu_max, e.cpu_auto)) {
         apply_cpu(e.cpu_max, e.cpu_auto);
@@ -361,6 +396,10 @@ pub fn apply(c: &Config, wifi_up: bool) {
     IDLE_BL.store(idle_bl_step(c.idle_bl), Ordering::Relaxed);
     NIGHT_FROM.store(c.night_from.min(23), Ordering::Relaxed);
     NIGHT_TO.store(c.night_to.min(23), Ordering::Relaxed);
+    BL_AUTO.store(c.bl_auto != 0, Ordering::Relaxed);
+    BL_LOW.store(c.bl_low.clamp(5, 100), Ordering::Relaxed);
+    BL_SECS.store(c.bl_secs.clamp(5, 240), Ordering::Relaxed);
+    DIM.store(false, Ordering::Relaxed);
     LAST_USE.store(cam::now_ms(), Ordering::Relaxed); // new settings: count from now
     if c.idle_min == 0 {
         ASLEEP.store(false, Ordering::Relaxed);
@@ -396,9 +435,12 @@ pub fn apply(c: &Config, wifi_up: bool) {
         cam::restart();
     }
     log::info!(
-        "tune: cpu {} MHz (0 = auto), backlight {}%, wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%, night {}-{}h",
+        "tune: cpu {} MHz (0 = auto), backlight {}% (auto {}: {}% after {} s), wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%, night {}-{}h",
         c.cpu_mhz,
         c.bl_level,
+        c.bl_auto != 0,
+        c.bl_low,
+        c.bl_secs,
         c.wifi_ps,
         txp_step(c.wifi_txp),
         c.view_fps,

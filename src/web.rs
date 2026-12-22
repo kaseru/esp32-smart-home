@@ -83,7 +83,7 @@ fn live_msg(changed: &[String]) -> String {
 }
 
 /// Keys accepted by /api/tune.
-const TUNE_KEYS: [&str; 19] = ["idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
+const TUNE_KEYS: [&str; 22] = ["bl_auto", "bl_low", "bl_secs", "idle_min", "idle_bl", "night_from", "night_to", "lcd_rot", "show_bat", "heat_auto", "wifi_roam", "bl_level", "wifi_ps", "wifi_txp", "view_fps", "view_mode", "cpu_mhz", "show_cam", "sub_w", "sub_h", "sub_fps", "sub_kbps"];
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 type HResult = anyhow::Result<()>;
@@ -197,7 +197,7 @@ const REMOTE_HEADER: &str = "X-Domus-Remote";
 const BACKUP_KEYS: &[&str] = &["tunnel", "users", "sess_key", "widgets", "rules", "notify", "printer", "grid", "grid_A", "grid_B", "grid_C", "grid_D", "grid_E", "grid_F"];
 /// Config keys a restore leaves alone: this board's Wi-Fi and hardware / power tuning.
 const LOCAL_CFG: &[&str] = &[
-    "wifi_ssid", "wifi_pass", "wifi_ps", "wifi_txp", "wifi_roam", "admin_user", "admin_pass", "bl_level", "view_fps",
+    "wifi_ssid", "wifi_pass", "wifi_ps", "wifi_txp", "wifi_roam", "admin_user", "admin_pass", "bl_level", "bl_auto", "bl_low", "bl_secs", "view_fps",
     "heat_auto", "view_mode", "cpu_mhz", "show_bat", "lcd_rot",
 ];
 
@@ -293,6 +293,8 @@ fn status_json() -> String {
         "heap_psram_total": m.psram_total,
         "flash": sysmon::flash_json(),
         "bl_level": c.bl_level,
+        // automatic brightness: at the low level right now?
+        "scr_dim": tune::dimmed(),
         "wifi_ps": c.wifi_ps,
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
         "view_fps": c.view_fps,

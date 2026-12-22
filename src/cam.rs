@@ -258,14 +258,21 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     }
     let (lw, lh) = (crate::board::w(), crate::board::h());
     if ui::grid_mode() {
+        if crate::grid::animating() {
+            return offer(buf, sw, sh); // the zoom animation draws it
+        }
         // 7" tile grid: the picture goes into the camera tile (or the whole screen when zoomed)
         let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return };
         lcd::with(|s| {
-            if crate::sysui::owns_screen() {
+            if crate::sysui::owns_screen() || crate::detail::is_open() || crate::grid::animating() {
                 return; // came up while this waited for the screen
             }
+            let full = (w, h) == (lw, lh);
+            if full {
+                s.begin_back(); // takes ~50 ms: drawn in view, every picture would tear
+            }
             scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
-            if (w, h) == (lw, lh) {
+            if full {
                 ui::overlay(&mut s.canvas(), true);
                 s.flush_all();
             } else {
@@ -282,6 +289,43 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
         ui::overlay(&mut s.canvas(), true);
         s.flush_all();
     });
+}
+
+/// A picture at its own size, framebuffer pixels.
+pub struct Native {
+    pub px: Vec<u16>,
+    pub w: i32,
+    pub h: i32,
+}
+/// The picture the zoom animation (grid.rs) moves.
+static NATIVE: Mutex<Option<Native>> = Mutex::new(None);
+static NATIVE_CV: std::sync::Condvar = std::sync::Condvar::new();
+
+fn offer(buf: &[u8], w: i32, h: i32) {
+    let mut px = vec![0u16; (w * h).max(0) as usize]; // PSRAM
+    scale_i420(buf, w, h, &mut px, w, w, h);
+    let mut g = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(Native { px, w, h });
+    NATIVE_CV.notify_all();
+    // Nothing is decoded until the animation is over: it needs both cores, and a drawing thread above
+    // the decoder on core 1 got stuck behind it for up to 1 s (v0.7.83 test build). The pictures that
+    // arrive meanwhile wait in the socket and are caught up in ~0.1 s.
+    let _ = NATIVE_CV.wait_timeout_while(g, Duration::from_millis(800), |_| crate::grid::animating());
+}
+
+/// The animation is over: decoding goes on.
+pub fn native_done() {
+    *NATIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    NATIVE_CV.notify_all();
+}
+
+/// The picture offered since the last call, waiting up to `ms` for one.
+pub fn native(ms: u64) -> Option<Native> {
+    let g = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut g, _) = NATIVE_CV
+        .wait_timeout_while(g, Duration::from_millis(ms), |p| p.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    g.take()
 }
 
 // A full frame takes ~230 ms on the ILI9488's SPI bus. Drawn from the cam task, that left the stream
@@ -804,6 +848,7 @@ impl Decoder {
                     hand_over(unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) }, w, h);
                     let cap = tune::view_fps();
                     let due = cap == 0
+                        || crate::grid::animating()
                         || self.frames == 0
                         || self.last_show.map_or(true, |t| t.elapsed() >= Duration::from_micros((1_000_000 / cap as u64).saturating_sub(5_000)));
                     if due && draws_async() {

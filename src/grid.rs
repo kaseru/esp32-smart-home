@@ -12,7 +12,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use crate::font::{Font, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
-use crate::{cam, config, lcd, lunar, net, rules, sysmon, weather};
+use crate::{cam, config, detail, lcd, lunar, net, rules, sysmon, weather};
 
 /// Screen size the grid is made for.
 pub const SW: i32 = 1024;
@@ -37,7 +37,7 @@ const NVS_KEY: &str = "grid";
 /// Tiles of each template when it was last used, in the order of `TPLS`.
 pub const KEPT_KEYS: [&str; 6] = ["grid_A", "grid_B", "grid_C", "grid_D", "grid_E", "grid_F"];
 /// Buttons inside a tile, a little lighter than the tile.
-const PANEL2: u16 = rgb(48, 56, 70);
+pub const PANEL2: u16 = rgb(48, 56, 70);
 /// Open door / motion: darker amber so white text stays readable.
 const ALERT: u16 = rgb(196, 112, 0);
 /// A tapped tile stays highlighted this long, or until its device reports back.
@@ -211,6 +211,13 @@ static KEPT: Mutex<BTreeMap<&'static str, Vec<Tile>>> = Mutex::new(BTreeMap::new
 static GEN: AtomicU32 = AtomicU32::new(0);
 /// The camera tile covers the whole screen.
 static ZOOM: AtomicBool = AtomicBool::new(false);
+/// Zoom asked for by a tap, run by the next `draw`: 0 = none, 1 = open, 2 = close.
+static ZOOM_REQ: AtomicU8 = AtomicU8::new(0);
+/// The zoom animation runs: it alone draws, the camera task only hands it pictures (cam::native).
+static ANIM: AtomicBool = AtomicBool::new(false);
+/// The grid as it was when the camera opened, shown around the picture while it opens / closes.
+/// Empty = closed, or opened without an animation.
+static BEHIND: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 /// Tapped tile (slot, part, when) for the highlight.
 static PRESS: Mutex<Option<(usize, usize, Instant)>> = Mutex::new(None);
 
@@ -431,17 +438,204 @@ pub fn zoomed() -> bool {
 }
 
 /// Where the live video goes (x, y, w, h): the whole screen when zoomed, else the camera tile;
-/// None = the layout has no camera tile.
+/// None = the layout has no camera tile, or a full-screen page (detail.rs) covers it.
 pub fn cam_rect(zoom: bool) -> Option<(i32, i32, i32, i32)> {
+    if detail::is_open() {
+        return None;
+    }
     let l = get();
     let cam = l.tiles.iter().zip(slots(&l.tpl)).find(|(t, _)| t.t == "cam").map(|(_, s)| s.cells())?;
     Some(if zoom { (0, 0, SW, SH) } else { cam })
 }
 
+type Rect = (i32, i32, i32, i32);
+const FULL: Rect = (0, 0, SW, SH);
+/// Length of the zoom animation.
+const OPEN_MS: f32 = 360.0;
+const CLOSE_MS: f32 = 300.0;
+
+/// The zoom animation is drawing.
+pub fn animating() -> bool {
+    ANIM.load(Ordering::Acquire)
+}
+
+/// A tap asked to open / close the camera: `draw` must run now.
+pub fn zoom_pending() -> bool {
+    ZOOM_REQ.load(Ordering::Relaxed) != 0
+}
+
+/// Soft start, long soft landing.
+fn ease(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0).powf(1.4)).powi(3)
+}
+
+/// `a` at p = 0, `b` at p = 1. The edges are interpolated, so each one only ever moves one way.
+fn between(a: Rect, b: Rect, p: f32) -> Rect {
+    let mix = |u: i32, v: i32| u + ((v - u) as f32 * p).round() as i32;
+    let (x0, y0) = (mix(a.0, b.0), mix(a.1, b.1));
+    (x0, y0, mix(a.0 + a.2, b.0 + b.2) - x0, mix(a.1 + a.3, b.1 + b.3) - y0)
+}
+
+/// One step of the zoom: the picture at `r`, the grid `behind` around it, into the hidden framebuffer.
+#[derive(Clone, Copy)]
+struct Step<'a> {
+    behind: &'a [u16],
+    pic: &'a cam::Native,
+    r: Rect,
+}
+
+/// Draw rows `y0..y1` of a step.
+fn paint_rows(st: &mut crate::dsi::Strips, fb: &mut [u16], s: Step, y0: usize, y1: usize) {
+    const W: usize = SW as usize;
+    let r = s.r;
+    let cover = crate::gfx::Cover::new(s.pic.w, s.pic.h, r.2, r.3);
+    let (x0, x1) = (r.0 as usize, (r.0 + r.2) as usize);
+    st.write(fb, W, y0, y1, |first, strip| {
+        let mut last = usize::MAX; // source row on the strip row above
+        for k in 0..strip.len() / W {
+            let y = first + k;
+            let (done, rest) = strip.split_at_mut(k * W);
+            let (row, back) = (&mut rest[..W], &s.behind[y * W..][..W]);
+            if (y as i32) < r.1 || y as i32 >= r.1 + r.3 {
+                row.copy_from_slice(back);
+                continue;
+            }
+            let sy = cover.src_row(y - r.1 as usize);
+            if sy == last {
+                row.copy_from_slice(&done[(k - 1) * W..]);
+                continue;
+            }
+            last = sy;
+            row[..x0].copy_from_slice(&back[..x0]);
+            cover.row(&s.pic.px, sy, &mut row[x0..x1]);
+            row[x1..].copy_from_slice(&back[x1..]);
+        }
+    });
+}
+
+/// Draws half of every step on the other core: one core alone takes ~30 ms per step, two panel frames.
+struct Helper {
+    jobs: std::sync::mpsc::SyncSender<Half>,
+    done: std::sync::mpsc::Receiver<()>,
+}
+
+/// A half step handed to the helper. Raw pointers because the thread outlives any borrow; `paint_step`
+/// waits for `done` before it returns, so they stay valid while the helper uses them.
+struct Half {
+    fb: *mut u16,
+    behind: (*const u16, usize),
+    pic: *const cam::Native,
+    r: Rect,
+    y: (usize, usize),
+}
+unsafe impl Send for Half {}
+
+impl Helper {
+    fn start() -> Option<Helper> {
+        let mut st = crate::dsi::Strips::new()?;
+        let (jobs, rx) = std::sync::mpsc::sync_channel::<Half>(1);
+        let (tx, done) = std::sync::mpsc::sync_channel(1);
+        // the decoder pauses meanwhile (cam.rs `offer`), so core 1 is free; ends when `jobs` is dropped
+        crate::spawn_psram(c"zoom", 6 * 1024, ANIM_PRIO, Some(1), move || {
+            while let Ok(h) = rx.recv() {
+                // SAFETY: see `Half`; this half's rows are not touched by the main thread
+                unsafe {
+                    let fb = core::slice::from_raw_parts_mut(h.fb, (SW * SH) as usize);
+                    let s = Step { behind: core::slice::from_raw_parts(h.behind.0, h.behind.1), pic: &*h.pic, r: h.r };
+                    paint_rows(&mut st, fb, s, h.y.0, h.y.1);
+                }
+                let _ = tx.send(());
+            }
+        });
+        Some(Helper { jobs, done })
+    }
+}
+
+/// Priority of both drawing threads while the animation runs.
+const ANIM_PRIO: u8 = 6;
+
+/// Draw one step. Only the rows of `old` (where this buffer has the picture of two steps ago) and of
+/// the new place are written.
+fn paint_step(st: &mut crate::dsi::Strips, help: &Helper, fb: &mut [u16], s: Step, old: Rect) {
+    let (y0, y1) = (old.1.min(s.r.1) as usize, (old.1 + old.3).max(s.r.1 + s.r.3) as usize);
+    let mid = (y0 + y1) / 2;
+    let half = Half { fb: fb.as_mut_ptr(), behind: (s.behind.as_ptr(), s.behind.len()), pic: s.pic, r: s.r, y: (y0, mid) };
+    let sent = help.jobs.send(half).is_ok();
+    paint_rows(st, fb, s, mid, y1);
+    if sent {
+        let _ = help.done.recv();
+    } else {
+        paint_rows(st, fb, s, y0, mid);
+    }
+}
+
+/// Grow the camera tile to the whole screen, or shrink it back. The picture stands still meanwhile. Runs on
+/// the main thread; every step is drawn out of sight and swapped in with the panel's frame.
+fn animate(open: bool) {
+    let tile = cam_rect(false).filter(|r| *r != FULL);
+    let mut behind = BEHIND.lock().unwrap();
+    let ready = open || behind.len() == (SW * SH) as usize;
+    let ready = ready && cam::state() == cam::CamState::Playing;
+    // no memory for the strips: the picture just jumps
+    let strips = if ready { crate::dsi::Strips::new().zip(Helper::start()) } else { None };
+    if let (Some(tile), Some((mut strips, help))) = (tile, strips) {
+        let prio = unsafe { esp_idf_svc::sys::uxTaskPriorityGet(core::ptr::null_mut()) };
+        unsafe { esp_idf_svc::sys::vTaskPrioritySet(core::ptr::null_mut(), ANIM_PRIO as u32) };
+        ANIM.store(true, Ordering::Release);
+        // one picture at full detail; key frames only (eco) = none soon: enlarge what is on view
+        let first = cam::native(200);
+        let pic = lcd::with(|s| {
+            if open {
+                *behind = s.fb().to_vec();
+            }
+            first.unwrap_or_else(|| {
+                let (x, y, w, h) = if open { tile } else { FULL };
+                let fb = s.fb();
+                let px = (y..y + h).flat_map(|r| fb[(r * SW + x) as usize..][..w as usize].iter().copied()).collect();
+                cam::Native { px, w, h }
+            })
+        });
+        let (from, to, len) = if open { (tile, FULL, OPEN_MS) } else { (FULL, tile, CLOSE_MS) };
+        // where the picture lies in the hidden buffer and in the one on view. The hidden one is unknown
+        // at first: counted as covered, so the whole surroundings are copied once.
+        let mut lies = [FULL, from];
+        let t0 = Instant::now();
+        let mut steps = 0;
+        loop {
+            if crate::sysui::owns_screen() {
+                break; // a firmware update started
+            }
+            let done = lcd::with(|s| {
+                s.begin_back(); // paces the loop
+                let t = t0.elapsed().as_secs_f32() * 1000.0 / len;
+                let r = between(from, to, ease(t));
+                paint_step(&mut strips, &help, s.fb(), Step { behind: &behind, pic: &pic, r }, lies[0]);
+                s.flush_all();
+                lies = [lies[1], r];
+                t >= 1.0
+            });
+            steps += 1;
+            if done {
+                break;
+            }
+        }
+        unsafe { esp_idf_svc::sys::vTaskPrioritySet(core::ptr::null_mut(), prio) };
+        log::info!("grid: camera {}: {steps} steps in {} ms", if open { "opened" } else { "closed" }, t0.elapsed().as_millis());
+    } else if !open {
+        SHOWN.lock().unwrap().0 = u32::MAX; // no picture of the grid to go back to: draw it all
+    }
+    if !open {
+        *behind = Vec::new();
+    }
+    ZOOM.store(open, Ordering::Relaxed);
+    ANIM.store(false, Ordering::Release);
+    cam::native_done();
+}
+
 // ---------------------------------------------------------------- text helpers
 
 /// `t` cut with "…" to fit `max` px in font `f`.
-fn fit(f: &Font, t: &str, max: i32) -> String {
+pub fn fit(f: &Font, t: &str, max: i32) -> String {
     if f.text_width(t) <= max {
         return t.to_string();
     }
@@ -458,7 +652,7 @@ fn fit(f: &Font, t: &str, max: i32) -> String {
 
 /// Up to `lines` lines of `t` within `max` px, cut at spaces; the last one ends with "…" when
 /// there is more.
-fn wrap(f: &Font, t: &str, max: i32, lines: usize) -> Vec<String> {
+pub fn wrap(f: &Font, t: &str, max: i32, lines: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
     let words: Vec<&str> = t.split_whitespace().collect();
@@ -800,7 +994,7 @@ fn paint_indoor(c: &mut Canvas, r: (i32, i32, i32, i32), ids: &[String], list: &
 }
 
 /// Weather icon about `s` px wide centred on (cx, cy); `bg` = colour behind it (for the moon).
-fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
+pub fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
     const SUN: u16 = rgb(255, 196, 40);
     const MOON: u16 = rgb(226, 232, 240);
     const CLOUD: u16 = rgb(200, 208, 220);
@@ -865,12 +1059,12 @@ fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u1
 }
 
 /// "16:00" of a local time.
-fn hhmm(local: i64) -> String {
+pub fn hhmm(local: i64) -> String {
     let m = local.rem_euclid(86_400) / 60;
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
-fn deg(v: f32) -> String {
+pub fn deg(v: f32) -> String {
     format!("{}°", v.round() as i32)
 }
 
@@ -894,8 +1088,8 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
         }
         return;
     };
-    let stale = !weather::error().is_empty();
-    let updated = format!("cập nhật {}", hhmm(w.at));
+    let stale = w.old || !weather::error().is_empty();
+    let updated = format!("cập nhật {}", weather::taken(&w));
     let big = tw >= 360 && th >= 220;
     if th < 150 {
         // one row (2x1, 3x1): icon, temperature and sky on top, high / low under
@@ -943,7 +1137,30 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     }
 }
 
-const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
+pub const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
+
+/// Text with every digit in a cell as wide as the widest one, so a running clock does not shift.
+/// Returns the width.
+pub fn clock_text(c: &mut Canvas, f: &Font, x: i32, y: i32, t: &str, col: u16) -> i32 {
+    let cell = f.text_width("4");
+    let mut cx = x;
+    for ch in t.chars() {
+        let mut b = [0u8; 4];
+        let s: &str = ch.encode_utf8(&mut b);
+        let w = f.text_width(s);
+        let adv = if ch.is_ascii_digit() { cell } else { w };
+        c.text(f, cx + (adv - w) / 2, y, s, col);
+        cx += adv;
+    }
+    cx - x
+}
+
+/// "09:41" in `f` with smaller seconds after it, on the same baseline. Returns the width.
+fn clock_time(c: &mut Canvas, f: &Font, x: i32, y: i32, now: i64) -> i32 {
+    let w = clock_text(c, f, x, y, &hhmm(now), WHITE);
+    let sy = top_for_baseline(&FONT_30, y + f.ascent as i32);
+    w + clock_text(c, &FONT_30, x + w, sy, &format!(":{:02}", now.rem_euclid(60)), MUTED)
+}
 
 fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let (x, y, tw, th) = r;
@@ -955,13 +1172,11 @@ fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     };
     let (yy, mm, dd, wd) = lunar::civil(now);
     let lu = lunar::from_solar(dd, mm, yy);
-    let time = hhmm(now);
     let mark = match lu.day {
         1 => Some("Mùng 1"),
         15 => Some("Rằm"),
         _ => None,
     };
-    let wide = tw >= 360;
     let lunar_short = format!("{}/{}{} âm lịch", lu.day, lu.month, if lu.leap { " nhuận" } else { "" });
     let lunar_long = format!(
         "{} tháng {}{} {}",
@@ -972,30 +1187,43 @@ fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     );
     let lunar_col = if mark.is_some() { AMBER } else { MUTED };
     let date = format!("{}, {}/{}/{}", WEEKDAY[wd as usize], dd, mm, yy);
-    if !wide {
+    // empty space above the digits of a line, a share of the ascent
+    let blank = |f: &Font| f.ascent as i32 * 18 / 100;
+    if tw < 360 {
         // 2 columns: time, then weekday + date, then the lunar date
-        let tf: &Font = if th >= 220 { &FONT_72 } else { &FONT_48 };
-        let ty = y + 4 - tf.ascent as i32 * 18 / 100;
-        c.text(tf, x + 12, ty, &time, WHITE);
+        if th >= 220 {
+            // the seconds do not fit beside the big digits: under them
+            c.text(&FONT_72, x + 12, y + 4 - blank(&FONT_72), &hhmm(now), WHITE);
+            clock_text(c, &FONT_48, x + 12, y + 80 - blank(&FONT_48), &format!("{:02}", now.rem_euclid(60)), MUTED);
+        } else {
+            clock_time(c, &FONT_48, x + 12, y + 4 - blank(&FONT_48), now);
+        }
         let l1 = y + th - 8 - 2 * FONT_16.line_height as i32;
         c.text(&FONT_16, x + 12, l1, &fit(&FONT_16, &date, tw - 24), WHITE);
         let lt = if let Some(m) = mark { format!("{m}, {lunar_short}") } else { lunar_short };
         c.text(&FONT_16, x + 12, l1 + FONT_16.line_height as i32, &fit(&FONT_16, &lt, tw - 24), lunar_col);
         return;
     }
-    // 3 columns and more: big time on the left, the date lines on the right
-    let tf: &Font = if th >= 100 { &FONT_72 } else { &FONT_48 };
-    let tww = c.text(tf, x + 12, y + (th - tf.ascent as i32 * 82 / 100) / 2 - tf.ascent as i32 * 18 / 100, &time, WHITE);
+    if th >= 220 {
+        // 3 columns, 2 rows: big time, the date lines under it
+        clock_time(c, &FONT_72, x + 12, y + 14 - blank(&FONT_72), now);
+        let l1 = y + th - 14 - 2 * FONT_22.line_height as i32;
+        c.text(&FONT_22, x + 12, l1 - 4, &fit(&FONT_22, &date, tw - 24), WHITE);
+        c.text(&FONT_22, x + 12, l1 + FONT_22.line_height as i32, &fit(&FONT_22, &lunar_long, tw - 24), lunar_col);
+        return;
+    }
+    // 3 columns, 1 row: time on the left, the date lines on the right
+    let tf = &FONT_48;
+    let tww = clock_time(c, tf, x + 12, y + (th - tf.ascent as i32 * 82 / 100) / 2 - blank(tf), now);
     let rx = x + 12 + tww + 16;
     let rw = x + tw - 12 - rx;
+    let lunar_line = if FONT_16.text_width(&lunar_long) <= rw { lunar_long } else { lunar_short };
     let lines: [(&Font, String, u16); 3] =
-        [(&FONT_22, WEEKDAY[wd as usize].to_string(), WHITE), (&FONT_16, format!("{dd}/{mm}/{yy}"), WHITE), (&FONT_16, lunar_long, lunar_col)];
+        [(&FONT_22, WEEKDAY[wd as usize].to_string(), WHITE), (&FONT_16, format!("{dd}/{mm}/{yy}"), WHITE), (&FONT_16, lunar_line, lunar_col)];
     let total: i32 = lines.iter().map(|(f, _, _)| f.line_height as i32).sum();
     let mut ly = y + (th - total) / 2;
     for (f, t, col) in lines.iter() {
-        for l in wrap(f, t, rw, 1) {
-            c.text(f, rx, ly, &l, *col);
-        }
+        c.text(f, rx, ly, &fit(f, t, rw), *col);
         ly += f.line_height as i32;
     }
 }
@@ -1144,6 +1372,9 @@ pub fn paint(c: &mut Canvas, frame: Option<&[u16]>, zoom: bool) {
     let l = get();
     let list = widgets::get();
     let (w, h) = (c.w, c.h);
+    if detail::is_open() {
+        return detail::paint(c);
+    }
     if zoom {
         paint_cam(c, (0, 0, w, h), frame);
         return;
@@ -1184,8 +1415,9 @@ fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
         }
     }
     match t.t.as_str() {
-        "clk" => rules::local_now().map(|t| t / 60).hash(&mut h),
-        "wx" => (weather::gen(), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
+        "clk" => rules::local_now().hash(&mut h),
+        // an old reading is replaced by the forecast of the hour
+        "wx" => (weather::gen(), rules::local_now().map(|t| t / 3600), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
         "sys" => (cam::now_ms() / 5000).hash(&mut h),
         "rule" => rules::get().iter().for_each(|r| (&r.name, r.on).hash(&mut h)),
         "cam" => (cam::state() as u8, cam::message(), net::ap_active()).hash(&mut h),
@@ -1200,16 +1432,37 @@ static SHOWN: Mutex<(u32, Vec<u64>)> = Mutex::new((u32::MAX, Vec::new()));
 /// Another screen covered the grid: the next `draw` paints all of it.
 pub fn invalidate() {
     SHOWN.lock().unwrap().0 = u32::MAX;
+    detail::invalidate();
+}
+
+/// True once per new second while a clock is on the screen: the main loop draws right then, so
+/// the seconds run evenly instead of at the 500 ms beat.
+pub fn second_tick() -> bool {
+    static SEC: AtomicU32 = AtomicU32::new(0);
+    let Some(now) = rules::local_now() else { return false };
+    if SEC.swap(now as u32, Ordering::Relaxed) == now as u32 {
+        return false;
+    }
+    detail::is_open() || (!zoomed() && get().tiles.iter().any(|t| t.t == "clk"))
 }
 
 /// Main loop (every 500 ms and after a touch): redraw the tiles whose content changed. The
 /// camera tile is left to the camera task while the video plays.
 pub fn draw() {
+    if detail::draw() {
+        return; // a full-screen page covers the grid
+    }
+    match ZOOM_REQ.swap(0, Ordering::Relaxed) {
+        1 if !zoomed() => animate(true),
+        2 if zoomed() => animate(false),
+        _ => {}
+    }
     let video = cam::state() == cam::CamState::Playing;
     if zoomed() {
         if video {
             return; // the camera task owns the whole screen
         }
+        *BEHIND.lock().unwrap() = Vec::new();
         ZOOM.store(false, Ordering::Relaxed);
         SHOWN.lock().unwrap().0 = u32::MAX;
     }
@@ -1240,9 +1493,17 @@ pub fn draw() {
             }
             shown.1[i] = key;
             let sl = slots(&l.tpl)[i];
-            paint_slot(&mut scr.canvas(), &l, i, &list, None, d && i > 0);
+            let (x, y, w, h) = sl.cells();
+            if !full && l.tiles[i].t == "clk" {
+                // every second: composed off-screen, as the 7" panel shows the framebuffer
+                // itself and would flash the empty card
+                let mut px = vec![BG; (w * h) as usize];
+                paint_clock(&mut Canvas { px: &mut px, w, h }, (GAP, GAP, w - 2 * GAP, h - 2 * GAP), false);
+                scr.canvas().blit(x, y, w, h, &px);
+            } else {
+                paint_slot(&mut scr.canvas(), &l, i, &list, None, d && i > 0);
+            }
             if !full {
-                let (x, y, w, h) = sl.cells();
                 scr.flush(x, y, w, h);
             }
         }
@@ -1254,7 +1515,7 @@ pub fn draw() {
 
 // ---------------------------------------------------------------- touch
 
-fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
+pub fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
     x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
 }
 
@@ -1271,6 +1532,15 @@ fn run(list: &[Widget], id: &str, a: Act) {
 
 /// Tap at (x, y) on the grid (touch panel or the web preview).
 pub fn tap(x: i32, y: i32) {
+    if detail::tap(x, y) {
+        return;
+    }
+    // a tap on the real 7" panel is animated by the main loop; elsewhere (preview) it is just set
+    let real = crate::board::hw().panel() == crate::board::Panel::Dsi;
+    if real && zoomed() {
+        ZOOM_REQ.store(2, Ordering::Relaxed);
+        return;
+    }
     if ZOOM.swap(false, Ordering::Relaxed) {
         SHOWN.lock().unwrap().0 = u32::MAX; // back to the grid: draw it all
         return;
@@ -1285,7 +1555,11 @@ pub fn tap(x: i32, y: i32) {
     match t.t.as_str() {
         "cam" => {
             if cam::state() == cam::CamState::Playing {
-                ZOOM.store(true, Ordering::Relaxed);
+                if real {
+                    ZOOM_REQ.store(1, Ordering::Relaxed);
+                } else {
+                    ZOOM.store(true, Ordering::Relaxed);
+                }
             }
         }
         "sw" => {
@@ -1332,6 +1606,8 @@ pub fn tap(x: i32, y: i32) {
             }
             cam::restart();
         }
+        "clk" => detail::open(detail::Page::Calendar),
+        "wx" => detail::open(detail::Page::Weather),
         _ => {}
     }
 }

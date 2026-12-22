@@ -54,6 +54,8 @@ pub struct Screen {
     headless: bool,
     /// The DSI panel (Panel::Dsi, when it started).
     dsi: Option<crate::dsi::Dsi>,
+    /// `fb` is the DSI panel's hidden framebuffer right now (between `begin_back` and `flush_all`).
+    on_back: bool,
     /// Bytes of one DMA strip.
     strip_bytes: usize,
     dev: spi_device_handle_t,
@@ -241,6 +243,8 @@ const ILI9488_INIT: &[(u8, &[u8])] = &[
 ];
 
 static BL_ON: AtomicBool = AtomicBool::new(false);
+/// The LEDC fade service runs (hardware fades of the backlight).
+static BL_FADE: AtomicBool = AtomicBool::new(false);
 
 pub fn backlight(percent: u8) {
     if !BL_ON.load(Ordering::Relaxed) {
@@ -248,9 +252,37 @@ pub fn backlight(percent: u8) {
     }
     let p = percent.min(100) as u32;
     unsafe {
+        if BL_FADE.load(Ordering::Relaxed) {
+            ledc_fade_stop(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0);
+        }
         ledc_set_duty(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0, 1023 * p / 100);
         ledc_update_duty(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0);
     }
+}
+
+/// Glide to `percent` within `ms` milliseconds (done by the LEDC hardware, returns at once).
+pub fn backlight_fade(percent: u8, ms: u32) {
+    if !BL_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    if BL_FADE.load(Ordering::Relaxed) {
+        let duty = 1023 * percent.min(100) as u32 / 100;
+        let ok = unsafe {
+            // a fade still running would make the next one wait for its end
+            ledc_fade_stop(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0);
+            ledc_set_fade_time_and_start(
+                ledc_mode_t_LEDC_LOW_SPEED_MODE,
+                ledc_channel_t_LEDC_CHANNEL_0,
+                duty,
+                ms,
+                ledc_fade_mode_t_LEDC_FADE_NO_WAIT,
+            )
+        };
+        if ok == ESP_OK {
+            return;
+        }
+    }
+    backlight(percent);
 }
 
 /// Backlight PWM on `pin` (-1 = none: `backlight` does nothing).
@@ -277,6 +309,7 @@ fn backlight_init(pin: i32) -> Result<(), EspError> {
             ..Default::default()
         };
         esp!(ledc_channel_config(&ch))?;
+        BL_FADE.store(ledc_fade_func_install(0) == ESP_OK, Ordering::Relaxed);
     }
     BL_ON.store(true, Ordering::Relaxed);
     Ok(())
@@ -304,6 +337,7 @@ pub fn init() -> Result<(), EspError> {
             dc: -1,
             headless: true,
             dsi,
+            on_back: false,
             strip_bytes: 0,
             dev: ptr::null_mut(),
             dma: [ptr::null_mut(); NBUF],
@@ -371,6 +405,7 @@ pub fn init() -> Result<(), EspError> {
             dc: hw.lcd_dc,
             headless: false,
             dsi: None,
+            on_back: false,
             strip_bytes,
             dev,
             dma,
@@ -548,6 +583,19 @@ impl Screen {
         }
     }
 
+    /// Draw the next whole picture out of sight: `fb` / `canvas` are the hidden framebuffer until
+    /// `flush_all` swaps it in between two frames of the panel. Every pixel must be drawn (it holds
+    /// the picture before the one on view). Waits for the panel, so a loop runs at its frame rate at
+    /// most. Does nothing on SPI panels, which have their own memory.
+    pub fn begin_back(&mut self) {
+        let n = (self.w * self.h) as usize;
+        if let Some(p) = self.dsi.as_mut().map(|d| d.back_ptr()).filter(|p| !p.is_null()) {
+            // SAFETY: as in `init`: a W x H framebuffer that lives for good, used under the SCREEN mutex
+            self.fb = unsafe { core::slice::from_raw_parts_mut(p, n) };
+            self.on_back = true;
+        }
+    }
+
     pub fn canvas(&mut self) -> Canvas<'_> {
         Canvas { px: &mut *self.fb, w: self.w, h: self.h }
     }
@@ -672,7 +720,11 @@ impl Screen {
         if self.headless {
             if let Some(d) = self.dsi.as_mut() {
                 stage(2);
-                d.sync(x, y, w, h); // drawn in place: only the cache write-back is left
+                if std::mem::take(&mut self.on_back) {
+                    d.swap();
+                } else {
+                    d.sync(x, y, w, h); // drawn in place: only the cache write-back is left
+                }
             }
             return;
         }

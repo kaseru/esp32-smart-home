@@ -29,6 +29,50 @@ pub const GREEN: u16 = rgb(52, 199, 89);
 pub const AMBER: u16 = rgb(255, 176, 32);
 pub const RED: u16 = rgb(255, 69, 58);
 
+/// Scales a picture (`sw` x `sh`, framebuffer pixels) to cover `w` x `h`, row by row: aspect kept,
+/// overflow cropped, centred, nearest pixel. Same geometry as the live video (cam.rs `scale_i420`),
+/// so a picture placed with one lines up with the other.
+pub struct Cover {
+    /// Source column of every column.
+    xs: Vec<u16>,
+    sw: usize,
+    sh: usize,
+    cy: usize,
+    step_y: usize,
+}
+
+impl Cover {
+    pub fn new(sw: i32, sh: i32, w: i32, h: i32) -> Cover {
+        let [sw, sh, w, h] = [sw, sh, w, h].map(|v| v.clamp(1, 4096) as usize);
+        let (dw, dh) = if sw * h >= w * sh { (sw * h / sh, h) } else { (w, sh * w / sw) };
+        let (cx, step_x) = ((dw - w) / 2, (sw << 16) / dw);
+        let xs = (0..w).map(|x| (((x + cx) * step_x + step_x / 2) >> 16).min(sw - 1) as u16).collect();
+        Cover { xs, sw, sh, cy: (dh - h) / 2, step_y: (sh << 16) / dh }
+    }
+
+    /// Source row shown on row `y`.
+    pub fn src_row(&self, y: usize) -> usize {
+        (((y + self.cy) * self.step_y + self.step_y / 2) >> 16).min(self.sh - 1)
+    }
+
+    /// Draw source row `sy` of `src` into `dst`.
+    pub fn row(&self, src: &[u16], sy: usize, dst: &mut [u16]) {
+        let row = &src[sy * self.sw..][..self.sw];
+        // SAFETY: every entry of xs is < sw (clamped in `new`) = row.len()
+        let at = |x: u16| unsafe { *row.get_unchecked(x as usize) };
+        // eight at a time: the loads overlap instead of waiting for each other
+        let mut d = dst.chunks_exact_mut(8);
+        let mut x = self.xs.chunks_exact(8);
+        for (d, x) in (&mut d).zip(&mut x) {
+            let v = [at(x[0]), at(x[1]), at(x[2]), at(x[3]), at(x[4]), at(x[5]), at(x[6]), at(x[7])];
+            d.copy_from_slice(&v);
+        }
+        for (d, &x) in d.into_remainder().iter_mut().zip(x.remainder()) {
+            *d = at(x);
+        }
+    }
+}
+
 /// A full-screen (w x h) RGB565 surface.
 pub struct Canvas<'a> {
     pub px: &'a mut [u16],

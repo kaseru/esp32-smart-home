@@ -1,6 +1,6 @@
 # Plan camera trên bo P4: có người thì bật màn
 
-> Viết ngày 18/12/2026, đọc ở commit `3ef60f9` (v0.7.42). Trạng thái: **chờ có mạch**. Plan này làm **sau**
+> Viết ngày 18/12/2026, đọc ở commit `3ef60f9` (v0.7.42). Trạng thái: **giai đoạn 1 xong; camera (giai đoạn 2) đang dừng**, xem mục cuối. Plan này làm **sau**
 > plans/P4_7INCH_PLAN.md: cần bản P4 đã có màn, cảm ứng và video (giai đoạn 1–5 bên đó). Bo dự kiến là Guition
 > JC1060P470C (bản có camera, cắm khe MIPI-CSI, chưa biết cảm biến), xem mục "Thông số bo" của plan kia.
 
@@ -152,4 +152,20 @@ và màn sáng lại, không cần chạm.
 
 ## Thông số camera
 
-(điền ở giai đoạn 0)
+Đọc trên bo thật ngày 22/12/2026:
+
+| Mục | Giá trị |
+|---|---|
+| Cảm biến | **OV02C10**, I2C 0x36 trên bus cảm ứng (SDA 7 / SCL 8), mã chip 0x300A/B = 0x5602 |
+| Đường ảnh | MIPI-CSI 1 lane, 750 Mbps, RAW10; bảng lệnh 1288×728 ở 0x73f70 trong bản sao flash gốc |
+| Kết quả thử | Có ảnh, tự chỉnh phơi sáng được, màn không nháy; có người thì nhận ra (128 và 45 trên 880 ô thay đổi) |
+
+**Chưa dùng được: bật camera làm panel sập.** Code thử nằm ở nhánh git `p4-onboard-camera-wip`
+(`src/presence.rs`, `src/motion.rs`, `components/eye_shim`), không có trong bản phát hành.
+
+- Lần 1 (driver `esp_cam_ctlr_csi` của ESP-IDF 5.5.7): WATCHDOG và panic trong vài chục giây, một lần mất cả cấu hình.
+  Khả năng cao nhất: ngắt của driver chạy cả khi đang ghi flash nhưng gọi `dw_gdma_channel_config_transfer()` nằm
+  trong flash. Chưa có backtrace để chắc chắn.
+- Lần 2 (tự viết, không dùng ngắt): panel mất mạng ngay sau khi bật camera. **Chưa rõ nguyên nhân.**
+- Làm tiếp thì phải cắm cáp USB để đọc log, và không lưu công tắc camera vào NVS trước khi chạy ổn: công tắc đã lưu
+  làm panel sập lại ở mỗi lần khởi động, không vào được qua Wi-Fi.

@@ -135,14 +135,17 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   fps hiển thị, xung CPU, công suất phát Wi-Fi (mức 1 từ 65°C, mức 2 từ 72°C) và chuyển sang chỉ giải mã khung
   chính (mức 3 từ 78°C), rồi trả lại khi nguội. Cài đặt đã lưu là mức trần, bộ giảm nhiệt không bao giờ tắt màn. Ngưỡng là
   hằng số đầu `src/tune.rs`. `GET /api/status` có `heat_auto`, `heat_level`, `eff` (giá trị đang áp dụng), `key_int`.
-- **Màn nghỉ khi không dùng** (trang Nhiệt độ và hiệu năng › Tối ưu, `idle_min` / `idle_bl`, mặc định tắt, áp dụng
+- **Độ sáng màn hình** (trang Hệ thống › Độ sáng, áp dụng ngay): *Cố định* giữ một mức `bl_level`; *Tự động*
+  (`bl_auto`, mặc định tắt) hạ dần xuống `bl_low` % sau `bl_secs` giây không chạm, chạm vào thì sáng lại trong 0,2 giây
+  và lần chạm đó vẫn bấm được. `GET /api/status` có `scr_dim`.
+- **Màn nghỉ khi không dùng** (trang Hệ thống › Độ sáng, `idle_min` / `idle_bl`, mặc định tắt, áp dụng
   ngay): không chạm, không bấm nút trong `idle_min` phút thì đèn nền xuống `idle_bl` % (0 = tắt hẳn, hoặc 5–30%),
   camera chỉ giải mã khung chính và không vẽ, vòng lặp chính ngừng vẽ màn trạng thái. Chạm / bấm nút / toast trên màn
   đánh thức; lần chạm hay bấm đánh thức đó không bấm widget. Như bộ giảm nhiệt, đây chỉ là giới hạn trên cho độ sáng
   đang áp dụng, không ghi vào cấu hình. `/api/status` có `scr_rest` (đang nghỉ) và `wake_why` (`chạm`, `nút`,
   `thông báo`), hiện ở Hệ thống › Chẩn đoán.
 - **Màn 7" dạng lưới thẻ** (Hệ thống › Màn hình 7", `GET`/`POST /api/grid`, NVS `app`/`grid`, áp dụng ngay): màn rộng
-  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–F rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn),
+  từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A–F rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn, có hiệu ứng mở / thu ~0,35 giây),
   công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
   giờ và lịch (kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
@@ -250,6 +253,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
 | `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A–F (NVS `app`/`grid`), vẽ thẻ, chạm |
+| `src/detail.rs` | màn 7": trang toàn màn mở từ thẻ: lịch tháng (âm lịch, ngày lễ) và thời tiết hôm nay + 7 ngày tới; tự đóng sau 2 phút |
 | `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
 | `src/weather.rs` | thời tiết ngoài trời từ Open-Meteo cho thẻ thời tiết |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
