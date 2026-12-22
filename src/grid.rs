@@ -1238,13 +1238,55 @@ pub fn clock_text(c: &mut Canvas, f: &Font, x: i32, y: i32, t: &str, col: u16) -
     cx - x
 }
 
-/// "09:41" in `f` with smaller seconds after it, on the same baseline. Returns the width.
-fn clock_time(c: &mut Canvas, f: &Font, x: i32, y: i32, now: i64) -> i32 {
-    let w = clock_text(c, f, x, y, &hhmm(now), WHITE);
-    let sy = top_for_baseline(&FONT_30, y + f.ascent as i32);
-    w + clock_text(c, &FONT_30, x + w, sy, &format!(":{:02}", now.rem_euclid(60)), MUTED)
+/// Two digits on a card of a flip clock: the lower half a little darker, a gap across the middle.
+fn flip_card(c: &mut Canvas, r: (i32, i32, i32, i32), f: &Font, v: i64) {
+    const TOP: u16 = rgb(58, 67, 84);
+    const LOW: u16 = rgb(46, 54, 68);
+    let (x, y, w, h) = r;
+    let mid = y + h / 2;
+    c.round_rect(x, y, w, h, 10, TOP);
+    c.round_rect(x, mid, w, y + h - mid, 10, LOW);
+    c.fill(x, mid, w, 10, LOW);
+    // the digits fill the ascent from about 26 % down
+    let cell = f.text_width("4");
+    let ty = y + h / 2 - f.ascent as i32 * 63 / 100;
+    clock_text(c, f, x + w / 2 - cell, ty, &format!("{v:02}"), WHITE);
+    c.fill(x, mid - 1, w, 2, PANEL);
+    // hinges
+    c.fill(x, mid - 5, 3, 10, PANEL);
+    c.fill(x + w - 3, mid - 5, 3, 10, PANEL);
 }
 
+/// Leaf of a tear-off calendar: weekday on red, the day, the month.
+fn calendar_leaf(c: &mut Canvas, r: (i32, i32, i32, i32), f: &Font, wd: usize, dd: i64, mm: i64) {
+    const PAPER: u16 = rgb(240, 243, 247);
+    const HEAD: u16 = rgb(222, 58, 50);
+    const INK: u16 = rgb(24, 28, 36);
+    const INK2: u16 = rgb(96, 104, 118);
+    let (x, y, w, h) = r;
+    let lh = FONT_16.line_height as i32;
+    let head = lh + 3;
+    c.round_rect(x, y, w, h, 10, PAPER);
+    c.round_rect(x, y, w, head + 10, 10, HEAD);
+    c.fill(x, y + head, w, 10, PAPER);
+    let day = WEEKDAY[wd];
+    let day = if FONT_16.text_width(day) <= w - 6 { day } else { ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][wd] };
+    c.text_center(&FONT_16, x + w / 2, y + 1, day, WHITE);
+    let month = y + h - lh - 3;
+    c.text_center(&FONT_16, x + w / 2, month, &format!("Th {mm}"), INK2);
+    let mid = (y + head + month) / 2 + 1;
+    c.text_center(f, x + w / 2, mid - f.ascent as i32 * 63 / 100, &dd.to_string(), if wd == 6 { HEAD } else { INK });
+}
+
+/// Seconds: a bar that fills up over the minute, the number at its end.
+fn seconds_bar(c: &mut Canvas, x: i32, cy: i32, w: i32, sec: i32) {
+    let bw = w - FONT_16.text_width("44") - 8;
+    c.round_rect(x, cy - 3, bw, 6, 3, PANEL2);
+    c.round_rect(x, cy - 3, (bw * sec / 59).max(6), 6, 3, ACCENT);
+    clock_text(c, &FONT_16, x + bw + 8, cy - FONT_16.ascent as i32 * 63 / 100, &format!("{sec:02}"), MUTED);
+}
+
+/// Flip clock with a tear-off calendar leaf and the lunar date.
 fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let (x, y, tw, th) = r;
     card(c, r, PANEL, over);
@@ -1260,54 +1302,70 @@ fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
         15 => Some("Rằm"),
         _ => None,
     };
-    let lunar_short = format!("{}/{}{} âm lịch", lu.day, lu.month, if lu.leap { " nhuận" } else { "" });
-    let lunar_long = format!(
-        "{} tháng {}{} {}",
-        mark.map_or(format!("Ngày {}", lu.day), str::to_string),
-        lu.month,
-        if lu.leap { " nhuận" } else { "" },
-        lu.year_name()
-    );
+    let leap = if lu.leap { " nhuận" } else { "" };
+    let lunar_short = match mark {
+        Some(m) => format!("{m} tháng {}{leap}", lu.month),
+        None => format!("{}/{}{leap} âm lịch", lu.day, lu.month),
+    };
     let lunar_col = if mark.is_some() { AMBER } else { MUTED };
-    let date = format!("{}, {}/{}/{}", WEEKDAY[wd as usize], dd, mm, yy);
-    // empty space above the digits of a line, a share of the ascent
-    let blank = |f: &Font| f.ascent as i32 * 18 / 100;
-    if tw < 360 {
-        // 2 columns: time, then weekday + date, then the lunar date
-        if th >= 220 {
-            // the seconds do not fit beside the big digits: under them
-            c.text(&FONT_72, x + 12, y + 4 - blank(&FONT_72), &hhmm(now), WHITE);
-            clock_text(c, &FONT_48, x + 12, y + 80 - blank(&FONT_48), &format!("{:02}", now.rem_euclid(60)), MUTED);
-        } else {
-            clock_time(c, &FONT_48, x + 12, y + 4 - blank(&FONT_48), now);
+    let (hour, min, sec) = (now.rem_euclid(86_400) / 3600, now.rem_euclid(3600) / 60, now.rem_euclid(60) as i32);
+    let wide = tw >= 360;
+    let tall = th >= 220;
+    let p = if tall || wide { 10 } else { 8 };
+    let leaf_w = if tall || wide { 80 } else { 62 };
+    // the two cards with the colon between them: beside the leaf, above it in a tall tile
+    let gap = if wide { 18 } else { 12 };
+    let long = !tall && tw >= 480; // four columns and more: the date in words between time and leaf
+    let time_w = if tall {
+        tw - 2 * p
+    } else if long {
+        250
+    } else {
+        tw - 3 * p - leaf_w
+    };
+    let card_w = (time_w - gap) / 2;
+    let card_h = if tall { (th - 128).min(card_w * 5 / 4).min(140) } else { 56 };
+    // a very tall tile: the whole group in the middle
+    let y0 = if tall { y + (th - 128 - card_h) / 2 } else { y };
+    let f: &Font = if card_w >= 2 * FONT_72.text_width("4") { &FONT_72 } else { &FONT_48 };
+    flip_card(c, (x + p, y0 + p, card_w, card_h), f, hour);
+    flip_card(c, (x + p + card_w + gap, y0 + p, card_w, card_h), f, min);
+    let (cx, cy) = (x + p + card_w + gap / 2, y0 + p + card_h / 2);
+    let dot = if sec % 2 == 0 { WHITE } else { MUTED };
+    let (dr, dy) = if tall { (4, 16) } else { (3, 9) };
+    c.disc(cx, cy - dy, dr, dot);
+    c.disc(cx, cy + dy, dr, dot);
+    let bar_y = y0 + p + card_h + 12;
+    seconds_bar(c, x + p, bar_y, time_w, sec);
+    let lh = FONT_16.line_height as i32;
+    if !tall {
+        c.text(&FONT_16, x + p, y + th - 5 - lh, &fit(&FONT_16, &lunar_short, time_w), lunar_col);
+        if long {
+            let tx = x + p + time_w + 24;
+            let w = x + tw - p - leaf_w - 16 - tx;
+            let date = format!("{dd}/{mm}/{yy}");
+            let words = format!("{}, {date}", WEEKDAY[wd as usize]);
+            let line = if FONT_22.text_width(&words) <= w { words } else { date };
+            let f: &Font = if FONT_22.text_width(&line) <= w { &FONT_22 } else { &FONT_16 };
+            c.text(f, tx, y + th / 2 + 2 - f.line_height as i32, &fit(f, &line, w), WHITE);
+            c.text(&FONT_16, tx, y + th / 2 + 6, &fit(&FONT_16, &format!("Năm {}", lu.year_name()), w), MUTED);
         }
-        let l1 = y + th - 8 - 2 * FONT_16.line_height as i32;
-        c.text(&FONT_16, x + 12, l1, &fit(&FONT_16, &date, tw - 24), WHITE);
-        let lt = if let Some(m) = mark { format!("{m}, {lunar_short}") } else { lunar_short };
-        c.text(&FONT_16, x + 12, l1 + FONT_16.line_height as i32, &fit(&FONT_16, &lt, tw - 24), lunar_col);
+        calendar_leaf(c, (x + tw - p - leaf_w, y + p, leaf_w, th - 2 * p), if wide { &FONT_48 } else { &FONT_30 }, wd as usize, dd as i64, mm as i64);
         return;
     }
-    if th >= 220 {
-        // 3 columns, 2 rows: big time, the date lines under it
-        clock_time(c, &FONT_72, x + 12, y + 14 - blank(&FONT_72), now);
-        let l1 = y + th - 14 - 2 * FONT_22.line_height as i32;
-        c.text(&FONT_22, x + 12, l1 - 4, &fit(&FONT_22, &date, tw - 24), WHITE);
-        c.text(&FONT_22, x + 12, l1 + FONT_22.line_height as i32, &fit(&FONT_22, &lunar_long, tw - 24), lunar_col);
-        return;
-    }
-    // 3 columns, 1 row: time on the left, the date lines on the right
-    let tf = &FONT_48;
-    let tww = clock_time(c, tf, x + 12, y + (th - tf.ascent as i32 * 82 / 100) / 2 - blank(tf), now);
-    let rx = x + 12 + tww + 16;
-    let rw = x + tw - 12 - rx;
-    let lunar_line = if FONT_16.text_width(&lunar_long) <= rw { lunar_long } else { lunar_short };
-    let lines: [(&Font, String, u16); 3] =
-        [(&FONT_22, WEEKDAY[wd as usize].to_string(), WHITE), (&FONT_16, format!("{dd}/{mm}/{yy}"), WHITE), (&FONT_16, lunar_line, lunar_col)];
-    let total: i32 = lines.iter().map(|(f, _, _)| f.line_height as i32).sum();
-    let mut ly = y + (th - total) / 2;
-    for (f, t, col) in lines.iter() {
-        c.text(f, rx, ly, &fit(f, t, rw), *col);
-        ly += f.line_height as i32;
+    let ly = bar_y + 12;
+    let lh_leaf = 84;
+    calendar_leaf(c, (x + p, ly, leaf_w, lh_leaf), &FONT_30, wd as usize, dd as i64, mm as i64);
+    let tx = x + p + leaf_w + 12;
+    let w = x + tw - p - tx;
+    let date = format!("{dd}/{mm}/{yy}");
+    let df: &Font = if FONT_22.text_width(&date) <= w { &FONT_22 } else { &FONT_16 };
+    let lines = [(date, df, WHITE), (lunar_short, &FONT_16, lunar_col), (format!("Năm {}", lu.year_name()), &FONT_16, MUTED)];
+    let total: i32 = lines.iter().map(|(_, f, _)| f.line_height as i32).sum();
+    let mut ty = ly + (lh_leaf - total) / 2;
+    for (t, f, col) in lines {
+        c.text(f, tx, ty, &fit(f, &t, w), col);
+        ty += f.line_height as i32;
     }
 }
 
