@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use crate::font::{Font, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
-use crate::{cam, config, detail, lcd, lunar, net, rules, sysmon, weather};
+use crate::{cam, config, detail, icons, lcd, lunar, net, rules, sysmon, weather};
 
 /// Screen size the grid is made for.
 pub const SW: i32 = 1024;
@@ -770,6 +770,49 @@ fn name(c: &mut Canvas, r: (i32, i32, i32, i32), t: &str, col: u16, lines: usize
     ty
 }
 
+/// Icon and name of the widget at the top of a tile. Tall narrow tiles have the name under the
+/// icon, the others beside it. `value_h` = height of the value at the bottom.
+fn head(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, icon_col: u16, col: u16, value_h: i32) {
+    let (x, y, tw, th) = r;
+    let ch = icons::of(w).ch;
+    let f = label_font(th);
+    let lh = f.line_height as i32 - 2;
+    let tall = th >= 150;
+    if tall && tw < 200 {
+        icons::badge(c, x + 12, y + 12, 56, ch, icon_col);
+        let ty = y + 12 + 56 + 6;
+        let lines = ((y + th - 12 - value_h - ty) / lh).clamp(1, 3);
+        for (i, l) in wrap(f, &w.name, tw - 20, lines as usize).iter().enumerate() {
+            c.text(f, x + 12, ty + i as i32 * lh, l, col);
+        }
+        return;
+    }
+    let lines = name_lines(th, value_h);
+    let cut = |l: &[String]| l.iter().any(|l| l.ends_with('…'));
+    let mut s = if tall { 56 } else if tw >= 200 { 38 } else { 30 };
+    let mut gap = if tall || tw >= 200 { 10 } else { 7 };
+    let mut names = wrap(f, &w.name, tw - 16 - s - gap, lines);
+    let plain = s == 30 && cut(&names);
+    if plain {
+        // long name in a 1x1 tile: the icon without its square leaves more room
+        (s, gap) = (20, 5);
+        names = wrap(f, &w.name, tw - 14 - s - gap, lines);
+    }
+    let top = y + if tall { 12 } else { 10 };
+    if plain {
+        icons::draw(c, x + 10 + s / 2, top + lh / 2 + 1, 20, ch, icon_col);
+    } else {
+        icons::badge(c, x + 10, top, s, ch, icon_col);
+    }
+    // one or two lines: centred on the icon
+    let block = names.len() as i32 * lh;
+    let mut ty = if plain { top } else { top + ((s - block) / 2).max(-2) };
+    for l in &names {
+        c.text(f, x + 10 + s + gap, ty, l, col);
+        ty += lh;
+    }
+}
+
 /// Lines of the name that fit above a value of height `value_h` in a tile `h` high.
 fn name_lines(h: i32, value_h: i32) -> usize {
     (((h - 20 - value_h) / (label_font(h).line_height as i32 - 2)).max(1) as usize).min(3)
@@ -816,7 +859,12 @@ fn paint_switch(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, hl: bool, o
             word_font(th),
         )
     };
-    name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
+    let icon_col = match (ok, bg == PANEL) {
+        (false, _) => MUTED,
+        (true, true) => icons::of(w).col,
+        (true, false) => BLACK,
+    };
+    head(c, r, w, icon_col, sub, f.line_height as i32);
     c.text(f, x + 12, y + th - 10 - f.line_height as i32, &fit(f, st, tw - 24), if ok { fg } else { MUTED });
 }
 
@@ -827,8 +875,9 @@ fn paint_contact(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool
     card(c, r, if on { ALERT } else { PANEL }, over);
     let sub = if on { WHITE } else { MUTED };
     let t = widgets::text(w);
-    let f: &Font = if !ok || t.chars().count() > 10 { label_font(th) } else { word_font(th) };
-    name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
+    let f: &Font = if !ok || t.chars().count() > 10 || word_font(th).text_width(&t) > tw - 24 { label_font(th) } else { word_font(th) };
+    let icon_col = if !ok { MUTED } else if on { WHITE } else { icons::of(w).col };
+    head(c, r, w, icon_col, sub, f.line_height as i32);
     c.text(f, x + 12, y + th - 10 - f.line_height as i32, &fit(f, &t, tw - 24), if ok { WHITE } else { MUTED });
 }
 
@@ -839,7 +888,7 @@ fn paint_sensor(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool)
     let Some(num) = num else {
         let t = widgets::text(w);
         let f = word_font(th);
-        name(c, r, &w.name, MUTED, name_lines(th, f.line_height as i32));
+        head(c, r, w, MUTED, MUTED, f.line_height as i32);
         c.text(f, x + 12, y + th - 12 - f.line_height as i32, &fit(f, &t, tw - 24), MUTED);
         return;
     };
@@ -851,7 +900,7 @@ fn paint_sensor(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool)
     let rest_w = if rest.is_empty() { 0 } else { uf.text_width(&rest) + 6 };
     let max_h = (th - 20 - (uf.line_height as i32 - 2)).min(value_max(th));
     let f = big_font(&joined, tw - 24 - rest_w, max_h);
-    name(c, r, &w.name, MUTED, name_lines(th, f.ascent as i32));
+    head(c, r, w, icons::of(w).col, MUTED, f.ascent as i32);
     let base = y + th - 12;
     let wv = c.text(f, x + 12, top_for_baseline(f, base), &joined, WHITE);
     if !rest.is_empty() {
@@ -877,7 +926,10 @@ fn paint_shutter(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, w: &Widge
     let st = if ok { "" } else { "Mất kết nối" };
     let lf = label_font(r.3);
     let stw = if st.is_empty() { 0 } else { FONT_16.text_width(st).min(tw / 2) + 12 };
-    c.text(lf, x + 12, y + 10, &fit(lf, &w.name, tw - 24 - stw), WHITE);
+    let icon = icons::of(w);
+    let is = if r.3 < 150 { 20 } else { 26 };
+    icons::draw(c, x + 12 + is / 2, y + 10 + lf.line_height as i32 / 2, is, icon.ch, if ok { icon.col } else { MUTED });
+    c.text(lf, x + 12 + is + 6, y + 10, &fit(lf, &w.name, tw - 30 - is - stw), WHITE);
     if !st.is_empty() {
         c.text(&FONT_16, x + tw - stw, y + 10 + lf.ascent as i32 - FONT_16.ascent as i32, &fit(&FONT_16, st, stw - 12), MUTED);
     }
@@ -960,6 +1012,11 @@ fn paint_group(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, ids: &[Stri
         };
         let f: &Font = if ok && bh >= 64 { &FONT_22 } else { &FONT_16 };
         c.text(f, bx + 8, by + bh - 6 - f.line_height as i32, &fit(f, st, bw - 16), if ok { fg } else { MUTED });
+        let is = if bh >= 80 { 26 } else { 20 };
+        if ok && f.text_width(st) + is + 24 <= bw && bh >= 48 {
+            let icon = icons::of(w);
+            icons::draw(c, bx + bw - 8 - is / 2, by + bh - 6 - f.line_height as i32 / 2, is, icon.ch, if bg == PANEL2 { icon.col } else { BLACK });
+        }
     }
 }
 
@@ -989,7 +1046,13 @@ fn paint_indoor(c: &mut Canvas, r: (i32, i32, i32, i32), ids: &[String], list: &
         };
         let vw = vf.text_width(&value).min(tw / 2);
         c.text(vf, x + tw - 12 - vw, ry + (row - vf.line_height as i32) / 2, &fit(vf, &value, vw), if ok { WHITE } else { MUTED });
-        c.text(&FONT_16, x + 12, ry + (row - FONT_16.line_height as i32) / 2, &fit(&FONT_16, &label, tw - 36 - vw), MUTED);
+        let mut lx = x + 12;
+        if let Some(w) = widget(list, id) {
+            let icon = icons::of(w);
+            icons::draw(c, lx + 10, ry + row / 2, 20, icon.ch, if ok { icon.col } else { MUTED });
+            lx += 26;
+        }
+        c.text(&FONT_16, lx, ry + (row - FONT_16.line_height as i32) / 2, &fit(&FONT_16, &label, x + tw - 24 - vw - lx), MUTED);
     }
 }
 
@@ -1092,16 +1155,36 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let updated = format!("cập nhật {}", weather::taken(&w));
     let big = tw >= 360 && th >= 220;
     if th < 150 {
-        // one row (2x1, 3x1): icon, temperature and sky on top, high / low under
-        let icon = 44;
-        wx_icon(c, x + 12 + icon / 2, y + 12 + icon / 2, icon, w.code, w.day, PANEL);
-        let tx = x + 12 + icon + 10;
-        let tf = &FONT_30;
-        let tww = c.text(tf, tx, y + 8, &deg(w.temp), WHITE);
-        let sx = tx + tww + 10;
-        c.text(&FONT_16, sx, y + 8 + tf.ascent as i32 - FONT_16.ascent as i32, &fit(&FONT_16, weather::describe(w.code), x + tw - 12 - sx), MUTED);
-        let line = if stale { updated } else { format!("Cao {}, thấp {}", deg(w.hi), deg(w.lo)) };
-        c.text(&FONT_16, x + 12, y + th - 10 - FONT_16.line_height as i32, &fit(&FONT_16, &line, tw - 24), if stale { AMBER } else { MUTED });
+        // one row (2x1, 3x1): a big icon over the whole height, a big temperature beside it; the sky
+        // and high / low under it (2 columns) or to its right (3 columns)
+        let wide = tw >= 360;
+        let icon = if wide { 124 } else { 108 };
+        let iw = icon * 78 / 100;
+        wx_icon(c, x + 10 + iw / 2, y + th / 2, icon, w.code, w.day, PANEL);
+        let tx = x + 10 + iw + 12;
+        let line = if stale { updated } else { format!("{} – {}", deg(w.lo), deg(w.hi)) };
+        let col = if stale { AMBER } else { MUTED };
+        let lh = FONT_16.line_height as i32;
+        if wide {
+            let tf = &FONT_72;
+            let tww = c.text(tf, tx, y + (th - tf.ascent as i32 * 118 / 100) / 2, &deg(w.temp), WHITE);
+            let sx = tx + tww + 12;
+            let sw = x + tw - 10 - sx;
+            let f = |t: &str| if FONT_22.text_width(t) <= sw { &FONT_22 } else { &FONT_16 };
+            let lines = [(weather::describe(w.code), WHITE), (line.as_str(), col)];
+            let total: i32 = lines.iter().map(|(t, _)| f(t).line_height as i32 + 2).sum();
+            let mut ly = y + (th - total) / 2;
+            for (t, col) in lines {
+                c.text(f(t), sx, ly, &fit(f(t), t, sw), col);
+                ly += f(t).line_height as i32 + 2;
+            }
+        } else {
+            let tf = &FONT_48;
+            let sw = x + tw - 8 - tx;
+            c.text(tf, tx, y + 10 - tf.ascent as i32 * 18 / 100, &deg(w.temp), WHITE);
+            c.text(&FONT_16, tx, y + th - 10 - 2 * lh, &fit(&FONT_16, weather::describe(w.code), sw), WHITE);
+            c.text(&FONT_16, tx, y + th - 10 - lh, &fit(&FONT_16, &line, sw), col);
+        }
         return;
     }
     let icon = if big { 96 } else { 64 };
@@ -1410,7 +1493,7 @@ fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
     }
     for id in &t.w {
         match widget(list, id) {
-            Some(w) => (&w.name, widgets::text(w), widgets::is_on(w), up(w)).hash(&mut h),
+            Some(w) => (&w.name, widgets::text(w), widgets::is_on(w), up(w), icons::of(w)).hash(&mut h),
             None => "-".hash(&mut h),
         }
     }

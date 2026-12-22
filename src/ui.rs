@@ -815,6 +815,15 @@ fn draw_board(c: &mut Canvas) {
         }
         c.text(k.f, x + 8, y + k.s(3), &fit(&w.name, tw - 16), sub);
         let t = widgets::text(w);
+        // icon in the bottom right corner, when the value leaves room for it
+        let is = if k.big { 26 } else { 20 };
+        let vw = if k.fl.text_width(&t) <= tw - 16 { k.fl.text_width(&t) } else { k.f.text_width(&t) };
+        if vw + is + 20 <= tw {
+            let icon = crate::icons::of(w);
+            let up = widgets::link_up(w) && !widgets::zgw_offline(w);
+            let col = if bg != PANEL { BLACK } else if up { icon.col } else { MUTED };
+            crate::icons::draw(c, x + tw - 8 - is / 2, y + th - k.s(4) - is / 2, is, icon.ch, col);
+        }
         if k.fl.text_width(&t) <= tw - 16 {
             c.text(k.fl, x + 8, y + k.s(19), &t, fg);
         } else {

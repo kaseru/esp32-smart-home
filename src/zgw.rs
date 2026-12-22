@@ -75,6 +75,10 @@ fn set_error(e: &str) {
 pub fn thing(id: &str) -> Option<Value> {
     THINGS.lock().unwrap().iter().find(|t| t["id"] == id).cloned()
 }
+/// Kind of a thing ("climate", "water", "motion"…), without copying the thing.
+pub fn thing_kind(id: &str) -> Option<String> {
+    THINGS.lock().unwrap().iter().find(|t| t["id"] == id).and_then(|t| t["kind"].as_str().map(str::to_string))
+}
 /// Every thing the gateway reported (for the widget editor and /api/zgw/things).
 pub fn things() -> Vec<Value> {
     THINGS.lock().unwrap().clone()

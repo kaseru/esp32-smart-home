@@ -19,6 +19,7 @@ mod grid;
 mod history;
 mod homekit;
 mod http;
+mod icons;
 mod lcd;
 mod lunar;
 mod net;

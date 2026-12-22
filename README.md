@@ -155,6 +155,9 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
   "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`…`grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
   vẽ bố cục 1024×600 (`/api/screen/preview?board=p4_7`).
+- **Icon của widget** (`src/icons.rs`): thẻ trên màn 7" và bảng thiết bị của màn nhỏ có icon màu, tự chọn theo loại thiết bị
+  của gateway, kiểu Apple Home, đơn vị, rồi tới tên ("đèn", "quạt", "nước", "cửa"…). Nhiệt kế đổi màu theo nhiệt độ (dưới 18
+  xanh, từ 32 đỏ), cửa đổi hình khi mở. Hình lấy từ Phosphor Icons (MIT), tạo lại bằng `tools/genicons.sh`.
 - **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
   thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số
   lẻ) là thứ duy nhất được gửi đi.

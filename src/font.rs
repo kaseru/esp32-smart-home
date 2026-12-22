@@ -60,6 +60,13 @@ mod font_72;
 // only the letters of "Domus": the name on the 7" boot screen (tools/genfont.py ... text:Domus)
 #[path = "fonts/font_logo.rs"]
 mod font_logo;
+// widget icons, Phosphor fill (tools/genicons.sh); code points in icons.rs
+#[path = "fonts/icon_20.rs"]
+mod icon_20;
+#[path = "fonts/icon_26.rs"]
+mod icon_26;
+#[path = "fonts/icon_40.rs"]
+mod icon_40;
 
 pub use font_16::FONT_16;
 pub use font_22::FONT_22;
@@ -67,3 +74,6 @@ pub use font_30::FONT_30;
 pub use font_48::FONT_48;
 pub use font_72::FONT_72;
 pub use font_logo::FONT_LOGO;
+pub use icon_20::ICON_20;
+pub use icon_26::ICON_26;
+pub use icon_40::ICON_40;
