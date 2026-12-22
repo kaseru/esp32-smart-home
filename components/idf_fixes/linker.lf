@@ -1,0 +1,10 @@
+# ESP-IDF 5.5.7, ESP32-P4: esp_clk_init() (esp_system/port/soc/esp32p4/clk.c) changes the CPU clock with the flash
+# cache suspended. The helper that does it is marked IRAM_ATTR, but the compiler merges it into esp_clk_init(), which
+# is in flash. The call that turns the cache on again then only works when it is already in the CPU's cache line: if
+# it lies across a 128-byte boundary, the chip dies at every start ("Cache error") before any of our code, and the
+# bootloader goes back to the old firmware. Where it lies changes with every build (hit by v0.7.95, 2026-12-22).
+# So: the whole function in internal RAM (about 330 bytes). tools/build.sh checks that it is there.
+[mapping:idf_fixes_clk]
+archive: libesp_system.a
+entries:
+    clk:esp_clk_init (noflash_text)

@@ -1,0 +1,5 @@
+[package]
+name = "esp_idf_svc"
+version = "0.0.0"
+edition = "2021"
+description = "Stand-ins for the few ESP-IDF calls the drawing code makes"

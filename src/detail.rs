@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::font::{FONT_16, FONT_22, FONT_30, FONT_72};
 use crate::gfx::*;
-use crate::grid::{self, clock_text, deg, fit, hhmm, inside, wrap, wx_icon, PANEL2, SH, SW, WEEKDAY};
+use crate::grid::{self, clock_text, deg, fit, hhmm, inside, sky_icon, wrap, SH, SW, WEEKDAY};
 use crate::lunar::{self, Lunar};
+use crate::theme::{with_skin, Skin};
 use crate::{lcd, rules, weather};
 
 type Rect = (i32, i32, i32, i32);
@@ -188,27 +188,24 @@ const TOP: i32 = 66;
 const BOTTOM: i32 = SH - 8;
 
 /// `t` in the middle of button `r`.
-fn button(c: &mut Canvas, r: Rect, t: &str) {
-    c.round_rect(r.0, r.1, r.2, r.3, 10, PANEL2);
-    c.text_center(&FONT_22, r.0 + r.2 / 2, r.1 + (r.3 - FONT_22.line_height as i32) / 2, t, WHITE);
+fn button(c: &mut Canvas, k: &Skin, r: Rect, t: &str) {
+    c.round_rect(r.0, r.1, r.2, r.3, k.radius * 5 / 7, k.btn);
+    c.text_center(&k.text, r.0 + r.2 / 2, r.1 + (r.3 - k.text.line_height as i32) / 2, t, k.fg);
 }
 
 /// Button with an arrow to the left (`dir` -1) or right (1).
-fn arrow(c: &mut Canvas, r: Rect, dir: i32) {
-    c.round_rect(r.0, r.1, r.2, r.3, 10, PANEL2);
-    let (cx, cy, s) = (r.0 + r.2 / 2, r.1 + r.3 / 2, 11);
-    for i in 0..s {
-        c.fill(cx + dir * (s / 2 - i), cy - i, 1, 2 * i + 1, WHITE);
-    }
+fn arrow(c: &mut Canvas, k: &Skin, r: Rect, dir: i32) {
+    c.round_rect(r.0, r.1, r.2, r.3, k.radius * 5 / 7, k.btn);
+    c.triangle_side(r.0 + r.2 / 2, r.1 + r.3 / 2, 11, dir, k.fg);
 }
 
 /// The running clock in the header; `c` has its top left corner at (ox, oy) of the screen.
-fn paint_header_clock(c: &mut Canvas, ox: i32, oy: i32) {
+fn paint_header_clock(c: &mut Canvas, k: &Skin, ox: i32, oy: i32) {
     let (x, y, w, h) = CLOCK;
     let (x, y) = (x - ox, y - oy);
-    c.fill(x, y, w, h, BG);
+    c.fill(x, y, w, h, k.bg);
     let Some(now) = rules::local_now() else { return };
-    clock_text(c, &FONT_30, x, y + 4, &format!("{}:{:02}", hhmm(now), now.rem_euclid(60)), WHITE);
+    clock_text(c, &k.title, x, y + 4, &format!("{}:{:02}", hhmm(now), now.rem_euclid(60)), k.fg);
 }
 
 // ---------------------------------------------------------------- calendar
@@ -233,16 +230,17 @@ fn day_cell(i: i64, wd: i64, n: i64) -> Rect {
     (CAL_X + k % 7 * COL_W, CAL_Y + k / 7 * h, COL_W, h)
 }
 
-fn paint_calendar(c: &mut Canvas, s: &State) {
+fn paint_calendar(c: &mut Canvas, k: &Skin, s: &State) {
     let now = today().unwrap_or(s.sel);
-    arrow(c, PREV, -1);
-    arrow(c, NEXT, 1);
-    c.text_center(&FONT_30, (PREV.0 + PREV.2 + NEXT.0) / 2, 13, &format!("Tháng {}/{}", s.month, s.year), WHITE);
-    button(c, TODAY, "Hôm nay");
+    arrow(c, k, PREV, -1);
+    arrow(c, k, NEXT, 1);
+    c.text_center(&k.title, (PREV.0 + PREV.2 + NEXT.0) / 2, 13, &format!("Tháng {}/{}", s.month, s.year), k.fg);
+    button(c, k, TODAY, "Hôm nay");
 
     for (i, t) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"].iter().enumerate() {
-        c.text_center(&FONT_16, CAL_X + i as i32 * COL_W + COL_W / 2, TOP + 4, t, if i == 6 { RED } else { MUTED });
+        c.text_center(&k.small, CAL_X + i as i32 * COL_W + COL_W / 2, TOP + 4, t, if i == 6 { k.red } else { k.muted });
     }
+    let cr = k.radius * 5 / 7;
     let (first, wd, n) = month_span(s.year, s.month);
     let mut lu = lunar_of(first);
     for i in 0..n {
@@ -254,41 +252,47 @@ fn paint_calendar(c: &mut Canvas, s: &State) {
         let (x, y, w, h) = (x + 2, y + 2, w - 4, h - 4);
         let ev = events(jdn, lu);
         let is_today = jdn == now;
-        let bg = if is_today { ACCENT } else { PANEL };
+        let bg = if is_today { k.today[0] } else { k.card };
         if jdn == s.sel {
-            c.round_rect(x, y, w, h, 10, WHITE);
-            c.round_rect(x + 3, y + 3, w - 6, h - 6, 8, bg);
+            c.round_rect(x, y, w, h, cr, k.fg);
+            if k.theme.is_some() {
+                // today is as light as the ring: a gap between them
+                c.round_rect(x + 2, y + 2, w - 4, h - 4, cr - 2, k.bg);
+                c.round_rect(x + 4, y + 4, w - 8, h - 8, cr - 4, bg);
+            } else {
+                c.round_rect(x + 3, y + 3, w - 6, h - 6, cr - 2, bg);
+            }
         } else {
-            c.round_rect(x, y, w, h, 10, bg);
+            c.round_rect(x, y, w, h, cr, bg);
         }
         let red = jdn.rem_euclid(7) == 6 || ev.iter().any(|e| e.off);
-        c.text(&FONT_30, x + 10, y + 4, &(i + 1).to_string(), if is_today { BLACK } else if red { RED } else { WHITE });
+        c.text(&k.title, x + 10, y + 4, &(i + 1).to_string(), if is_today { k.today[1] } else if red { k.red } else { k.fg });
         if !ev.is_empty() {
-            c.disc(x + w - 14, y + 16, 5, if is_today { BLACK } else if ev.iter().any(|e| e.off) { RED } else { AMBER });
+            c.disc(x + w - 14, y + 16, 5, if is_today { k.today[1] } else if ev.iter().any(|e| e.off) { k.red } else { k.event });
         }
         // lunar day; with its month where a lunar month (or the page) starts
         let t = if lu.day == 1 || i == 0 { format!("{}/{}", lu.day, lu.month) } else { lu.day.to_string() };
-        let col = if is_today { BLACK } else if lu.day == 1 || lu.day == 15 { AMBER } else { MUTED };
-        c.text(&FONT_16, x + w - 10 - FONT_16.text_width(&t), y + h - 6 - FONT_16.line_height as i32, &t, col);
+        let col = if is_today { k.today[2] } else if lu.day == 1 || lu.day == 15 { k.lunar } else { k.muted };
+        c.text(&k.small, x + w - 10 - k.small.text_width(&t), y + h - 6 - k.small.line_height as i32, &t, col);
     }
-    paint_day(c, s.sel, now);
+    paint_day(c, k, s.sel, now);
 }
 
 /// The chosen day, right of the month.
-fn paint_day(c: &mut Canvas, sel: i64, now: i64) {
+fn paint_day(c: &mut Canvas, k: &Skin, sel: i64, now: i64) {
     let (x, y, w, h) = (672, TOP, SW - 672 - 16, BOTTOM - TOP);
-    c.round_rect(x, y, w, h, 14, PANEL);
+    c.round_rect(x, y, w, h, k.radius, k.card);
     let (x, w) = (x + 18, w - 36);
     let (yy, m, d, wd) = lunar::from_jd(sel);
     let lu = lunar_of(sel);
     let mut ty = y + 12;
-    c.text(&FONT_22, x, ty, WEEKDAY[wd as usize], WHITE);
+    c.text(&k.text, x, ty, WEEKDAY[wd as usize], k.fg);
     let dist = distance(sel - now);
-    c.text(&FONT_16, x + w - FONT_16.text_width(&dist), ty + 6, &dist, MUTED);
+    c.text(&k.small, x + w - k.small.text_width(&dist), ty + 6, &dist, k.muted);
     ty += 26;
-    let dw = c.text(&FONT_72, x, ty, &d.to_string(), WHITE);
-    c.text(&FONT_22, x + dw + 14, ty + 22, &format!("Tháng {m}"), WHITE);
-    c.text(&FONT_22, x + dw + 14, ty + 50, &yy.to_string(), MUTED);
+    let dw = c.text(&k.huge, x, ty, &d.to_string(), k.fg);
+    c.text(&k.text, x + dw + 14, ty + 22, &format!("Tháng {m}"), k.fg);
+    c.text(&k.text, x + dw + 14, ty + 50, &yy.to_string(), k.muted);
     ty += 96;
     let special = match lu.day {
         1 => ", mùng 1",
@@ -296,40 +300,40 @@ fn paint_day(c: &mut Canvas, sel: i64, now: i64) {
         _ => "",
     };
     let t = format!("Âm lịch {}/{}{}{special}", lu.day, lu.month, if lu.leap { " nhuận" } else { "" });
-    c.text(&FONT_22, x, ty, &fit(&FONT_22, &t, w), AMBER);
+    c.text(&k.text, x, ty, &fit(&k.text, &t, w), k.lunar);
     ty += 32;
     for t in [format!("Ngày {}, tháng {}", lunar::day_name(sel), lu.month_name()), format!("Năm {}", lu.year_name())] {
-        c.text(&FONT_16, x, ty, &fit(&FONT_16, &t, w), MUTED);
+        c.text(&k.small, x, ty, &fit(&k.small, &t, w), k.muted);
         ty += 22;
     }
     ty += 8;
-    c.fill(x, ty, w, 1, PANEL2);
+    c.fill(x, ty, w, 1, k.btn);
     ty += 10;
     let ev = events(sel, lu);
     if ev.is_empty() {
-        c.text(&FONT_16, x, ty, "Không có ngày lễ, sự kiện", MUTED);
+        c.text(&k.small, x, ty, "Không có ngày lễ, sự kiện", k.muted);
         ty += 24;
     }
     for e in &ev {
-        for l in wrap(&FONT_22, e.name, w, 2) {
-            c.text(&FONT_22, x, ty, &l, if e.off { RED } else { WHITE });
+        for l in wrap(&k.text, e.name, w, 2) {
+            c.text(&k.text, x, ty, &l, if e.off { k.red } else { k.fg });
             ty += 28;
         }
         if e.off {
-            c.text(&FONT_16, x, ty, "Ngày nghỉ lễ", MUTED);
+            c.text(&k.small, x, ty, "Ngày nghỉ lễ", k.muted);
             ty += 24;
         }
     }
     ty += 8;
-    c.fill(x, ty, w, 1, PANEL2);
+    c.fill(x, ty, w, 1, k.btn);
     ty += 10;
-    c.text(&FONT_16, x, ty, "Sắp tới", MUTED);
+    c.text(&k.small, x, ty, "Sắp tới", k.muted);
     ty += 26;
     let rows = ((y + h - 6 - ty) / 46).max(0) as usize;
     for (jdn, e) in upcoming(sel.max(now), rows.min(5)) {
         let (_, m, d, wd) = lunar::from_jd(jdn);
-        c.text(&FONT_16, x, ty, &fit(&FONT_16, e.name, w), if e.off { RED } else { WHITE });
-        c.text(&FONT_16, x, ty + 20, &format!("{}, {d}/{m}, {}", WEEKDAY[wd as usize], distance(jdn - now)), MUTED);
+        c.text(&k.small, x, ty, &fit(&k.small, e.name, w), if e.off { k.red } else { k.fg });
+        c.text(&k.small, x, ty + 20, &format!("{}, {d}/{m}, {}", WEEKDAY[wd as usize], distance(jdn - now)), k.muted);
         ty += 46;
     }
 }
@@ -337,7 +341,6 @@ fn paint_day(c: &mut Canvas, sel: i64, now: i64) {
 // ---------------------------------------------------------------- weather
 
 const LIST: Rect = (600, TOP, SW - 600 - 16, BOTTOM - TOP);
-const RAIN: u16 = rgb(90, 170, 255);
 
 fn list_row(i: usize) -> Rect {
     let h = (LIST.3 - 12) / weather::DAYS as i32;
@@ -354,8 +357,8 @@ fn first_day(w: &weather::Wx, now: i64) -> usize {
     w.days.iter().position(|d| jdn_of(d) >= now).unwrap_or(0)
 }
 
-fn paint_weather(c: &mut Canvas, s: &State) {
-    c.text(&FONT_30, 24, 13, "Thời tiết", WHITE);
+fn paint_weather(c: &mut Canvas, k: &Skin, s: &State) {
+    c.text(&k.title, 24, 13, "Thời tiết", k.fg);
     let now = today().unwrap_or(0);
     let err = weather::error();
     let w = weather::get().filter(|w| !w.days.is_empty());
@@ -367,18 +370,18 @@ fn paint_weather(c: &mut Canvas, s: &State) {
         } else {
             err
         };
-        for (i, l) in wrap(&FONT_22, &msg, SW - 160, 6).iter().enumerate() {
-            c.text_center(&FONT_22, SW / 2, 240 + i as i32 * 32, l, MUTED);
+        for (i, l) in wrap(&k.text, &msg, SW - 160, 6).iter().enumerate() {
+            c.text_center(&k.text, SW / 2, 240 + i as i32 * 32, l, k.muted);
         }
         return;
     };
-    c.text(&FONT_16, 180, 25, &format!("Cập nhật {}, nguồn Open-Meteo", weather::taken(&w)), if err.is_empty() && !w.old { MUTED } else { AMBER });
+    c.text(&k.small, 180, 25, &format!("Cập nhật {}, nguồn Open-Meteo", weather::taken(&w)), if err.is_empty() && !w.old { k.muted } else { k.stale });
     let start = first_day(&w, now);
     let sel = w.days.iter().position(|d| jdn_of(d) == s.sel).unwrap_or(start);
-    paint_forecast_day(c, &w, sel, now);
+    paint_forecast_day(c, k, &w, sel, now);
 
     // the days
-    c.round_rect(LIST.0, LIST.1, LIST.2, LIST.3, 14, PANEL);
+    c.round_rect(LIST.0, LIST.1, LIST.2, LIST.3, k.radius, k.card);
     let shown = &w.days[start..];
     let lo = shown.iter().map(|d| d.lo).fold(f32::MAX, f32::min);
     let hi = shown.iter().map(|d| d.hi).fold(f32::MIN, f32::max);
@@ -386,50 +389,50 @@ fn paint_weather(c: &mut Canvas, s: &State) {
     for (i, d) in shown.iter().enumerate() {
         let (x, y, rw, h) = list_row(i);
         let on = start + i == sel;
-        let bg = if on { PANEL2 } else { PANEL };
+        let bg = if on { k.btn } else { k.card };
         if on {
-            c.round_rect(x, y, rw, h, 10, bg);
+            c.round_rect(x, y, rw, h, k.radius * 5 / 7, bg);
         }
         let jdn = jdn_of(d);
         let wd = lunar::from_jd(jdn).3;
-        c.text(&FONT_22, x + 12, y + 6, if jdn == now { "Hôm nay" } else { WEEKDAY[wd as usize] }, WHITE);
-        c.text(&FONT_16, x + 12, y + 34, &format!("{}/{}", d.date.2, d.date.1), MUTED);
-        wx_icon(c, x + 146, y + h / 2, 44, d.code, true, bg);
-        let mid = y + (h - FONT_16.line_height as i32) / 2;
-        c.text(&FONT_16, x + 176, mid, &format!("{}%", d.rain), if d.rain > 0 { RAIN } else { MUTED });
-        let ty = y + (h - FONT_22.line_height as i32) / 2;
+        c.text(&k.text, x + 12, y + 6, if jdn == now { "Hôm nay" } else { WEEKDAY[wd as usize] }, k.fg);
+        c.text(&k.small, x + 12, y + 34, &format!("{}/{}", d.date.2, d.date.1), k.muted);
+        sky_icon(c, k, x + 146, y + h / 2, 44, d.code, true, bg);
+        let mid = y + (h - k.small.line_height as i32) / 2;
+        c.text(&k.small, x + 176, mid, &format!("{}%", d.rain), if d.rain > 0 { k.rain } else { k.muted });
+        let ty = y + (h - k.text.line_height as i32) / 2;
         let lt = deg(d.lo);
-        c.text(&FONT_22, x + 260 - FONT_22.text_width(&lt), ty, &lt, MUTED);
-        c.text(&FONT_22, x + rw - 8 - FONT_22.text_width(&deg(d.hi)), ty, &deg(d.hi), WHITE);
+        c.text(&k.text, x + 260 - k.text.text_width(&lt), ty, &lt, k.muted);
+        c.text(&k.text, x + rw - 8 - k.text.text_width(&deg(d.hi)), ty, &deg(d.hi), k.fg);
         // low to high, on the scale of all the days
         let (bx, bw) = (x + 268, rw - 268 - 56);
         let (a, b) = (((d.lo - lo) / span * bw as f32) as i32, ((d.hi - lo) / span * bw as f32) as i32);
-        c.round_rect(bx, y + h / 2 - 3, bw, 6, 3, BG);
-        c.round_rect(bx + a, y + h / 2 - 3, (b - a).max(6), 6, 3, AMBER);
+        c.round_rect(bx, y + h / 2 - 3, bw, 6, 3, k.bg);
+        c.round_rect(bx + a, y + h / 2 - 3, (b - a).max(6), 6, 3, k.range);
     }
 }
 
 /// Day `i` of the forecast in the left card: the sky, the figures, the hours.
-fn paint_forecast_day(c: &mut Canvas, w: &weather::Wx, i: usize, now: i64) {
+fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: i64) {
     let d = &w.days[i];
     let jdn = jdn_of(d);
     let is_today = jdn == now;
     let (x, y, cw, h) = (16, TOP, LIST.0 - 12 - 16, BOTTOM - TOP);
-    c.round_rect(x, y, cw, h, 14, PANEL);
+    c.round_rect(x, y, cw, h, k.radius, k.card);
     let (x, cw) = (x + 18, cw - 36);
     let wd = WEEKDAY[lunar::from_jd(jdn).3 as usize];
     let date = format!("{}/{}", d.date.2, d.date.1);
     let title = if now == 0 {
         format!("{wd} {date}")
     } else if is_today { format!("Bây giờ, {wd} {date}") } else { format!("{wd} {date}, {}", distance(jdn - now)) };
-    c.text(&FONT_22, x, y + 12, &title, MUTED);
+    c.text(&k.text, x, y + 12, &title, k.muted);
 
     // today: the sky now; another day: its worst sky and its high
     let (code, day, temp) = if is_today { (w.code, w.day, w.temp) } else { (d.code, true, d.hi) };
-    wx_icon(c, x + 56, y + 104, 112, code, day, PANEL);
-    let tw = c.text(&FONT_72, x + 128, y + 46, &deg(temp), WHITE);
+    sky_icon(c, k, x + 56, y + 104, 112, code, day, k.card);
+    let tw = c.text(&k.huge, x + 128, y + 46, &deg(temp), k.fg);
     let tx = x + 128 + tw + 18;
-    c.text(&FONT_30, tx, y + 58, &fit(&FONT_30, weather::describe(code), x + cw - tx), WHITE);
+    c.text(&k.title, tx, y + 58, &fit(&k.title, weather::describe(code), x + cw - tx), k.fg);
     let sub = if is_today && w.old {
         ["Theo dự báo, chưa có".to_string(), "số đo mới".to_string()]
     } else if is_today {
@@ -437,8 +440,8 @@ fn paint_forecast_day(c: &mut Canvas, w: &weather::Wx, i: usize, now: i64) {
     } else {
         [format!("Thấp nhất {}", deg(d.lo)), String::new()]
     };
-    for (k, l) in sub.iter().enumerate() {
-        c.text(&FONT_16, tx, y + 100 + k as i32 * 21, &fit(&FONT_16, l, x + cw - tx), MUTED);
+    for (i, l) in sub.iter().enumerate() {
+        c.text(&k.small, tx, y + 100 + i as i32 * 21, &fit(&k.small, l, x + cw - tx), k.muted);
     }
 
     let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
@@ -458,36 +461,36 @@ fn paint_forecast_day(c: &mut Canvas, w: &weather::Wx, i: usize, now: i64) {
         ("Mặt trời mọc", hm(d.sun.0)),
         ("Mặt trời lặn", hm(d.sun.1)),
     ];
-    for (k, (label, v)) in cells.iter().enumerate() {
-        let (cx, cy) = (x + (k as i32 % 3) * (cw / 3), y + 182 + (k as i32 / 3) * 64);
-        c.text(&FONT_16, cx, cy, label, MUTED);
-        c.text(&FONT_22, cx, cy + 21, &fit(&FONT_22, v, cw / 3 - 8), WHITE);
+    for (i, (label, v)) in cells.iter().enumerate() {
+        let (cx, cy) = (x + (i as i32 % 3) * (cw / 3), y + 182 + (i as i32 / 3) * 64);
+        c.text(&k.small, cx, cy, label, k.muted);
+        c.text(&k.text, cx, cy + 21, &fit(&k.text, v, cw / 3 - 8), k.fg);
     }
 
     // every other hour of the day; the current one is lit
     let hy = y + 318;
-    c.fill(x, hy, cw, 1, PANEL2);
-    c.text(&FONT_16, x, hy + 10, "Theo giờ (nhiệt độ, khả năng mưa)", MUTED);
+    c.fill(x, hy, cw, 1, k.btn);
+    c.text(&k.small, x, hy + 10, "Theo giờ (nhiệt độ, khả năng mưa)", k.muted);
     let hours = w.hours.get(i * 24..(i + 1) * 24).unwrap_or(&[]);
     if hours.is_empty() {
         return;
     }
     let cur = rules::local_now().filter(|_| is_today).map(|t| (t.rem_euclid(86_400) / 7200) as usize);
     let colw = cw / 12;
-    for k in 0..12 {
-        let o = &hours[k * 2];
-        let hx = x + k as i32 * colw;
-        let bg = if cur == Some(k) { PANEL2 } else { PANEL };
+    for two in 0..12 {
+        let o = &hours[two * 2];
+        let hx = x + two as i32 * colw;
+        let bg = if cur == Some(two) { k.btn } else { k.card };
         c.round_rect(hx + 1, hy + 38, colw - 2, y + h - 10 - hy - 38, 8, bg);
         let cx = hx + colw / 2;
-        let min = k as u16 * 120;
-        c.text_center(&FONT_16, cx, hy + 44, &format!("{}h", k * 2), MUTED);
-        wx_icon(c, cx, hy + 86, 36, o.code, (d.sun.0..d.sun.1).contains(&min), bg);
-        c.text_center(&FONT_16, cx + 2, hy + 112, &deg(o.temp), WHITE);
+        let min = two as u16 * 120;
+        c.text_center(&k.small, cx, hy + 44, &format!("{}h", two * 2), k.muted);
+        sky_icon(c, k, cx, hy + 86, 36, o.code, (d.sun.0..d.sun.1).contains(&min), bg);
+        c.text_center(&k.small, cx + 2, hy + 112, &deg(o.temp), k.fg);
         // rain chance: a bar over its figure
         let bh = 28 * o.rain as i32 / 100;
-        c.fill(cx - 7, hy + 168 - bh, 14, bh, RAIN);
-        c.text_center(&FONT_16, cx, hy + 172, &format!("{}%", o.rain), if o.rain > 0 { RAIN } else { MUTED });
+        c.round_rect(cx - 7, hy + 168 - bh, 14, bh, if k.theme.is_some() { 5 } else { 0 }, k.bar);
+        c.text_center(&k.small, cx, hy + 172, &format!("{}%", o.rain), if o.rain > 0 { k.rain } else { k.muted });
     }
 }
 
@@ -497,13 +500,15 @@ fn paint_forecast_day(c: &mut Canvas, w: &weather::Wx, i: usize, now: i64) {
 pub fn paint(c: &mut Canvas) {
     let Some(s) = *STATE.lock().unwrap() else { return };
     let (w, h) = (c.w, c.h);
-    c.fill(0, 0, w, h, BG);
-    match s.page {
-        Page::Calendar => paint_calendar(c, &s),
-        Page::Weather => paint_weather(c, &s),
-    }
-    paint_header_clock(c, 0, 0);
-    button(c, CLOSE, "Đóng");
+    with_skin(|k| {
+        c.fill(0, 0, w, h, k.bg);
+        match s.page {
+            Page::Calendar => paint_calendar(c, k, &s),
+            Page::Weather => paint_weather(c, k, &s),
+        }
+        paint_header_clock(c, k, 0, 0);
+        button(c, k, CLOSE, "Đóng");
+    });
 }
 
 fn blit(r: Rect, px: &[u16]) {
@@ -522,7 +527,7 @@ pub fn draw() -> bool {
     }
     let now = rules::local_now().unwrap_or(0);
     let mut h = DefaultHasher::new();
-    (s.page, s.year, s.month, s.sel, today()).hash(&mut h);
+    (s.page, s.year, s.month, s.sel, today(), grid::gen()).hash(&mut h);
     if s.page == Page::Weather {
         // the lit hour moves every two hours
         (weather::gen(), grid::coords().is_some(), now / 3600).hash(&mut h);
@@ -536,7 +541,7 @@ pub fn draw() -> bool {
     } else if shown != Some((key, now)) {
         let (x, y, w, h) = CLOCK;
         let mut px = vec![BG; (w * h) as usize];
-        paint_header_clock(&mut Canvas { px: &mut px, w, h }, x, y);
+        with_skin(|k| paint_header_clock(&mut Canvas { px: &mut px, w, h }, k, x, y));
         blit(CLOCK, &px);
     }
     true

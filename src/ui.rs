@@ -1040,9 +1040,13 @@ pub fn draw_cal(x: i32, y: i32, title: &str, hint: &str, col: u16) {
 /// The screen of board `board` ("zc154" / "s3_35") as a BMP, drawn off-screen with the same code
 /// as the real one: `view` None = what the device shows now. The video is the live picture
 /// when the camera plays. Returns the BMP and the view drawn.
-pub fn preview(board: &str, view_req: Option<View>) -> Option<(Vec<u8>, View)> {
+pub fn preview(board: &str, view_req: Option<View>, look: Option<Option<crate::grid::Look>>) -> Option<(Vec<u8>, View)> {
     if board == "p4_7" {
-        return Some((preview_grid(), View::Info));
+        let bmp = match look {
+            Some(l) => crate::theme::with_look(l.as_ref(), preview_grid),
+            None => preview_grid(),
+        };
+        return Some((bmp, View::Info));
     }
     let (w, h) = crate::board::Hw::any_preset(board)?.size();
     let v = view_req.unwrap_or_else(view);

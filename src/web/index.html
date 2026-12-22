@@ -408,6 +408,17 @@ dialog.rule .df{margin-top:0}
 .gd-mini{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(5,1fr);gap:2px;aspect-ratio:1024/600;margin-bottom:4px;
   padding:3px;border-radius:6px;background:#0E1116}
 .gd-mini i{border-radius:2px;background:#2A303C}.gd-mini i.cam{background:#3898FF;opacity:.55}
+/* styles of the 7" screen: a small screen in the style's own colours, its name under it */
+.gd-stys{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
+.gd-stys .gd-tpl{grid-template-columns:minmax(0,1fr);align-content:start}
+.gd-stys .gd-mini{margin-bottom:4px}.gd-stys .gd-mini i{border-radius:3px}
+.gd-tones{display:flex;flex-wrap:wrap;gap:8px}
+.gd-tone{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 8px;border:1px solid var(--border);border-radius:8px;
+  background:var(--card);color:var(--fg);font:500 14px/20px inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+.gd-tone i{width:20px;height:20px;border-radius:50%;border:1px solid color-mix(in srgb,var(--fg) 30%,transparent)}
+#gd-light{max-width:240px}
+.gd-tone:hover{background:var(--hover)}
+.gd-tone[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);background:var(--primary-tint)}
 .gd-two{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 @media (min-width:1600px){.gd-two{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}}
 .gd-wrap{overflow-x:auto}
@@ -430,6 +441,7 @@ dialog.rule .df{margin-top:0}
 .gd-pv{position:relative;aspect-ratio:1024/600;display:grid;place-items:center;border-radius:10px;overflow:hidden;
   background:#000;color:#9AA3B2;border:1px solid var(--border)}
 .gd-pv img{position:absolute;inset:0;width:100%;height:100%}
+.gd-pv:has(img){background:none;border-color:var(--border)}
 /* nothing drawn yet: a short placeholder instead of a 1024x600 black box */
 .gd-pv.idle{aspect-ratio:auto;min-height:96px;padding:16px;background:var(--muted);color:var(--muted-fg);border-style:dashed;text-align:center}
 #gd-wx.eff{color:var(--warning)}
@@ -1471,11 +1483,25 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             </div>
             <p class="hint">Ô camera là luồng phụ ở đúng kích thước 640×360. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
           </section>
-          <section class="stack" aria-labelledby="gd-l-p">
-            <h3 id="gd-l-p">Xem trước</h3>
-            <div class="gd-pv idle" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
-            <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
-          </section>
+          <div class="stack">
+            <section class="stack hidden" id="gd-look" aria-labelledby="gd-l-k">
+              <h3 id="gd-l-k">Kiểu giao diện</h3>
+              <div class="gd-stys" role="radiogroup" aria-labelledby="gd-l-k" id="gd-stys"></div>
+              <div class="stack hidden" id="gd-var">
+                <div class="field"><span class="lbl" id="gd-l-g">Nền</span>
+                  <div class="seg" role="radiogroup" aria-labelledby="gd-l-g" id="gd-light"><button type="button" role="radio" data-v="0">Tối</button><button type="button" role="radio" data-v="1">Sáng</button></div></div>
+                <div class="field"><span class="lbl" id="gd-l-c">Tông màu</span>
+                  <div class="gd-tones" role="radiogroup" aria-labelledby="gd-l-c" id="gd-tones"></div></div>
+                <p class="hint">Thẻ báo cửa mở, có nước, có người luôn giữ màu cam để không lẫn với thiết bị đang bật.</p>
+                <p class="hint" id="gd-cred"></p>
+              </div>
+            </section>
+            <section class="stack" aria-labelledby="gd-l-p">
+              <h3 id="gd-l-p">Xem trước</h3>
+              <div class="gd-pv idle" id="gd-pv"><span class="small">Bấm "Xem trước" để thiết bị vẽ bố cục đã lưu</span></div>
+              <p class="muted small" id="gd-pv-sub" aria-live="polite"></p>
+            </section>
+          </div>
         </div>
         <section class="stack" aria-labelledby="gd-l-w">
           <h3 id="gd-l-w">Vị trí cho thẻ thời tiết</h3>
@@ -2233,7 +2259,42 @@ function renderGrid() {
     }
     return b;
   }));
-  gdMergeBar(); gdScroll();
+  gdMergeBar(); gdScroll(); gdLook();
+}
+// style, ground and tone of the screen (theme.rs): part of the layout, saved with it
+const GD_NONE = { id: '', name: 'Nguyên bản', c: ['#0E1116', '#1E232C', '#FFFFFF', '#34C759', '#C47000'] };
+function gdLook() {
+  const st = gd.styles || {}, list = st.list || [], lk = gdL.look, cur = lk && list.find((x) => x.id === lk.s);
+  show('gd-look', list.length > 0);
+  if (!list.length) return;
+  const radio = (b, on, fn) => { b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', !!on); b.onclick = fn; return b; };
+  $('gd-stys').replaceChildren(...[GD_NONE, ...list].map((x) => {
+    const b = radio(el('button', 'gd-tpl'), x.id === (cur ? cur.id : ''), () => gdSetLook(x.id ? { s: x.id, light: x.light, tone: '' } : null)), mini = el('span', 'gd-mini');
+    const [bg, card, , on, warn] = x.c;
+    mini.setAttribute('aria-hidden', 'true'); mini.style.background = bg;
+    [['1/1/span 4/span 6', '#7D8590'], ['1/7/span 2/span 2', card], ['3/7/span 1/span 2', card], ['4/7/span 1/span 2', card], ['5/1', warn], ['5/2', card], ['5/3', on], ['5/4', card], ['5/5', card], ['5/6', card], ['5/7/span 1/span 2', card]]
+      .forEach(([a, c]) => { const i = el('i'); i.style.gridArea = a; i.style.background = c; mini.append(i); });
+    b.append(mini, el('span', '', x.name));
+    return b;
+  }));
+  show('gd-var', !!cur);
+  if (!cur) return;
+  $('gd-light').querySelectorAll('button').forEach((b) => { const v = b.dataset.v === '1'; b.setAttribute('aria-checked', v === !!lk.light); b.onclick = () => gdSetLook({ ...lk, light: v }); });
+  $('gd-tones').replaceChildren(...[{ id: '', name: 'Màu gốc' }, ...st.tones].map((t) => {
+    const b = radio(el('button', 'gd-tone'), t.id === (lk.tone || ''), () => gdSetLook({ ...lk, tone: t.id })), dot = el('i');
+    dot.style.background = !t.id ? `linear-gradient(90deg,${cur.c[1]} 50%,${cur.c[3]} 50%)` : t.h == null ? '#9A9A9A' : `oklch(.7 .12 ${t.h})`; // slop-ok: two halves, the style's own two colours
+    b.append(dot, el('span', '', t.name));
+    return b;
+  }));
+  $('gd-cred').textContent = cur.credit;
+}
+const gdLookKey = (l) => l ? [l.s, !!l.light, l.tone || ''].join() : '';
+function gdSetLook(l) {
+  if (gdLookKey(l) === gdLookKey(gdL.look)) return;
+  const f = document.activeElement, at = f?.closest('[role=radiogroup]'), n = at ? [...at.children].indexOf(f) : -1;
+  gdL.look = l; gdLook(); gdChanged();
+  if (n >= 0) at.children[n]?.focus(); // the buttons were made again
+  clearTimeout(gdSetLook.t); gdSetLook.t = setTimeout(gdPreview, 350);
 }
 function gdScroll() {
   const w = $('gd-wrap'), more = w.scrollWidth - w.clientWidth - w.scrollLeft > 2;
@@ -2338,28 +2399,33 @@ $('gd-save').onclick = async () => {
   gdErr(''); btn.disabled = true; btn.textContent = 'Đang lưu…';
   const kept = Object.fromEntries([...gdDirty].filter((t) => t !== gdL.tpl).map((t) => [t, gdK[t]]));
   try {
-    const r = await postJSON('/api/grid', { tpl: gdL.tpl, tiles: gdL.tiles, kept, ...(lat && { lat: +lat, lon: +lon }) });
+    const r = await postJSON('/api/grid', { tpl: gdL.tpl, tiles: gdL.tiles, look: gdL.look || null, kept, ...(lat && { lat: +lat, lon: +lon }) });
     if (!r.ok) throw new Error(await r.text());
     gd = await r.json(); gdTake();
     $('gd-state').textContent = ''; renderGrid(); gdWx(); toast('Đã lưu bố cục'); gdPreview();
   } catch (e) { if (e.message !== 'login') gdErr(e.message || 'Không lưu được, thử lại.'); }
   finally { btn.disabled = false; btn.textContent = 'Lưu bố cục'; }
 };
+// drawn by the device: the saved layout in the style picked here. One at a time; a change meanwhile draws again
 async function gdPreview() {
-  const fr = $('gd-pv'), btn = $('gd-pvb');
-  btn.disabled = true; fr.setAttribute('aria-busy', 'true');
+  if (gdPreview.busy) { gdPreview.again = true; return; }
+  gdPreview.busy = true; gdPreview.again = false;
+  const fr = $('gd-pv'), btn = $('gd-pvb'), l = gdL?.look;
+  btn.disabled = true; fr.setAttribute('aria-busy', 'true'); gdErr('');
   if (!fr.querySelector('.spin')) fr.append(el('div', 'spin sm'));
   try {
-    const r = await api('/api/screen/preview?board=p4_7');
+    const q = gd?.styles?.list?.length ? `&style=${encodeURIComponent(l?.s || '')}&light=${l?.light ? 1 : 0}&tone=${encodeURIComponent(l?.tone || '')}` : '';
+    const r = await api('/api/screen/preview?board=p4_7' + q);
     if (!r.ok) throw new Error(await r.text());
     const url = URL.createObjectURL(await r.blob()), img = new Image();
-    img.alt = 'Xem trước màn 7" theo bố cục đã lưu';
+    img.alt = 'Xem trước màn 7" theo bố cục đã lưu và kiểu đang chọn';
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Ảnh xem trước bị lỗi, thử lại.')); img.src = url; });
     if (gdPreview.url) URL.revokeObjectURL(gdPreview.url);
     gdPreview.url = url; fr.classList.remove('idle'); fr.replaceChildren(img);
-    $('gd-pv-sub').textContent = `1024×600 · bố cục đã lưu · vẽ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+    const other = gdLookKey(l) !== gdLookKey(gd.layout.look);
+    $('gd-pv-sub').textContent = `Bố cục đã lưu, vẽ lúc ${new Date().toLocaleTimeString('vi-VN')}.${other ? ' Kiểu này chưa lưu, bấm "Lưu bố cục" để màn dùng.' : ''}`;
   } catch (e) { fr.querySelector('.spin')?.remove(); if (e.message !== 'login') gdErr(e.message || 'Không vẽ được, thử lại.'); }
-  finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
+  finally { btn.disabled = false; fr.removeAttribute('aria-busy'); gdPreview.busy = false; if (gdPreview.again) gdPreview(); }
 }
 $('gd-pvb').onclick = gdPreview;
 // screen size / touch from /api/status

@@ -797,7 +797,15 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         let uri = req.uri().to_string();
         let board = query_param(&uri, "board").unwrap_or(crate::board::hw().board.as_str()).to_string();
         let view = query_param(&uri, "view").and_then(crate::ui::View::parse);
-        match crate::ui::preview(&board, view) {
+        // 7": in a style not saved yet, &style=&light=1&tone= ("" = no style; left out = the one in force)
+        let look = query_param(&uri, "style").map(|s| {
+            let tone = query_param(&uri, "tone").unwrap_or("").to_string();
+            (!s.is_empty()).then(|| crate::grid::Look { s: s.to_string(), light: query_param(&uri, "light") == Some("1"), tone })
+        });
+        if let Some(Err(e)) = look.iter().flatten().map(crate::theme::check).next() {
+            return send(req, 400, "text/plain; charset=utf-8", e.as_bytes());
+        }
+        match crate::ui::preview(&board, view, look) {
             Some((bmp, v)) => {
                 req.into_response(200, None, &[("Content-Type", "image/bmp"), ("Cache-Control", "no-store"), ("X-View", v.name())])?
                     .write_all(&bmp)?;

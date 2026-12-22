@@ -17,6 +17,16 @@ bash tools/setup.sh # installs the toolchain on first run
 . tools/env.sh
 MCU=$CHIP cargo build --release --target $TARGET "$@"
 T=target/$TARGET/release
+if [ $CHIP = esp32p4 ]; then
+  # components/idf_fixes/linker.lf: in flash (0x40...) this function can stop the chip at every start
+  python - $T/domus <<'EOF'
+import sys
+from elftools.elf.elffile import ELFFile
+at = ELFFile(open(sys.argv[1], "rb")).get_section_by_name(".symtab").get_symbol_by_name("esp_clk_init")[0]["st_value"]
+if not 0x4FF00000 <= at < 0x4FFC0000:
+    sys.exit(f"esp_clk_init nằm ở {at:#x}, không phải RAM trong: bản này có thể không khởi động được, không cài")
+EOF
+fi
 mkdir -p $OUT
 esptool.py --chip $CHIP elf2image --flash_mode dio --flash_freq 80m --flash_size 16MB \
   --elf-sha256-offset 0xb0 -o $OUT/domus.bin $T/domus >/dev/null

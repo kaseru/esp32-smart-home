@@ -19,10 +19,15 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::font::{Font, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
+use crate::font::{Font, FontOf, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
+use crate::theme::{self, Skin, Theme};
 use crate::{cam, config, detail, icons, lcd, lunar, net, rules, sysmon, weather};
+
+/// The tiles in a style.
+#[path = "cards.rs"]
+pub(crate) mod cards;
 
 /// Screen size the grid is made for.
 pub const SW: i32 = 1024;
@@ -220,6 +225,20 @@ fn is_zero(v: &u8) -> bool {
     *v == 0
 }
 
+/// The style picked for the whole screen (theme.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Look {
+    /// Style id ("A2").
+    #[serde(default)]
+    pub s: String,
+    /// Light ground.
+    #[serde(default)]
+    pub light: bool,
+    /// Tone id, "" = the style's own colours.
+    #[serde(default)]
+    pub tone: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub tpl: String,
@@ -231,6 +250,9 @@ pub struct Layout {
     pub lat: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lon: Option<f64>,
+    /// None = the look without a style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
 }
 
 impl Layout {
@@ -293,12 +315,17 @@ fn default_layout() -> Layout {
         tiles[n] = tile(t, Some(w));
         n += 1;
     }
-    Layout { tpl: "A".into(), tiles, lat: None, lon: None }
+    Layout { tpl: "A".into(), tiles, lat: None, lon: None, look: None }
 }
 
 /// Layout in force.
 pub fn get() -> Layout {
     LAYOUT.lock().unwrap().clone().unwrap_or_else(default_layout)
+}
+
+/// Style of the screen, None = the look without one.
+pub fn look() -> Option<Look> {
+    LAYOUT.lock().unwrap().as_ref().and_then(|l| l.look.clone())
 }
 
 pub fn gen() -> u32 {
@@ -419,13 +446,24 @@ fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
         }
         _ => return Err("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180".into()),
     }
+    if let Some(Err(e)) = l.look.as_ref().map(theme::check) {
+        if widgets_exist {
+            return Err(e);
+        }
+        // stored by a firmware that had this style: the layout matters more
+        log::error!("grid look: {e}");
+        l.look = None;
+    }
     Ok(l)
 }
 
 /// POST /api/grid: the layout to use now, plus "kept" {template: tiles} = tiles edited on the web
-/// page for other templates.
+/// page for other templates. Without "look" the style stays as it is, null = no style.
 pub fn save(j: &Value) -> Result<(), String> {
-    let l = parse(j)?;
+    let mut l = parse(j)?;
+    if j.get("look").is_none() {
+        l.look = look();
+    }
     let mut keep: Vec<(&'static str, Vec<Tile>)> = Vec::new();
     for (tpl, tiles) in j.get("kept").and_then(Value::as_object).into_iter().flatten() {
         let tpl = TPLS.into_iter().find(|t| t == tpl).ok_or("Mẫu bố cục không hợp lệ")?;
@@ -488,6 +526,7 @@ pub fn status_json() -> Value {
         "kinds": kinds,
         "screen": [SW, SH],
         "wx": weather::status_json(),
+        "styles": theme::status_json(),
     })
 }
 
@@ -696,7 +735,7 @@ fn animate(open: bool) {
 // ---------------------------------------------------------------- text helpers
 
 /// `t` cut with "…" to fit `max` px in font `f`.
-pub fn fit(f: &Font, t: &str, max: i32) -> String {
+pub fn fit(f: &FontOf, t: &str, max: i32) -> String {
     if f.text_width(t) <= max {
         return t.to_string();
     }
@@ -713,7 +752,7 @@ pub fn fit(f: &Font, t: &str, max: i32) -> String {
 
 /// Up to `lines` lines of `t` within `max` px, cut at spaces; the last one ends with "…" when
 /// there is more.
-pub fn wrap(f: &Font, t: &str, max: i32, lines: usize) -> Vec<String> {
+pub fn wrap(f: &FontOf, t: &str, max: i32, lines: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
     let words: Vec<&str> = t.split_whitespace().collect();
@@ -1188,7 +1227,7 @@ fn paint_device(c: &mut Canvas, r: (i32, i32, i32, i32), ids: &[String], list: &
 }
 
 /// Weather icon about `s` px wide centred on (cx, cy); `bg` = colour behind it (for the moon).
-pub fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
+fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
     const SUN: u16 = rgb(255, 196, 40);
     const MOON: u16 = rgb(226, 232, 240);
     const CLOUD: u16 = rgb(200, 208, 220);
@@ -1249,6 +1288,16 @@ pub fn wx_icon(c: &mut Canvas, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg
             }
         }
         _ => cloud(c, cx, cy, s, CLOUD),
+    }
+}
+
+/// The same on a full-screen page: the icon of the style where one is picked.
+#[allow(clippy::too_many_arguments)]
+pub fn sky_icon(c: &mut Canvas, k: &Skin, cx: i32, cy: i32, s: i32, code: u8, day: bool, bg: u16) {
+    match k.theme {
+        Some(t) if s >= 60 => t.icon(c, cx, cy, theme::Icons::SkyBig, cards::sky(code, day), t.pal.page.icon),
+        Some(t) => t.icon(c, cx, cy, theme::Icons::Sky, cards::sky(code, day), t.pal.page.icon),
+        None => wx_icon(c, cx, cy, s, code, day, bg),
     }
 }
 
@@ -1369,7 +1418,7 @@ pub const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Nă
 
 /// Text with every digit in a cell as wide as the widest one, so a running clock does not shift.
 /// Returns the width.
-pub fn clock_text(c: &mut Canvas, f: &Font, x: i32, y: i32, t: &str, col: u16) -> i32 {
+pub fn clock_text(c: &mut Canvas, f: &FontOf, x: i32, y: i32, t: &str, col: u16) -> i32 {
     let cell = f.text_width("4");
     let mut cx = x;
     for ch in t.chars() {
@@ -1389,7 +1438,8 @@ fn flip_card(c: &mut Canvas, r: (i32, i32, i32, i32), f: &Font, v: i64) {
     const LOW: u16 = rgb(46, 54, 68);
     let (x, y, w, h) = r;
     let mid = y + h / 2;
-    c.round_rect(x, y, w, h, 10, TOP);
+    // each half has only its own colour under its smooth corners
+    c.round_rect(x, y, w, mid + 10 - y, 10, TOP);
     c.round_rect(x, mid, w, y + h - mid, 10, LOW);
     c.fill(x, mid, w, 10, LOW);
     // the digits fill the ascent from about 26 % down
@@ -1411,8 +1461,8 @@ fn calendar_leaf(c: &mut Canvas, r: (i32, i32, i32, i32), f: &Font, wd: usize, d
     let (x, y, w, h) = r;
     let lh = FONT_16.line_height as i32;
     let head = lh + 3;
-    c.round_rect(x, y, w, h, 10, PAPER);
     c.round_rect(x, y, w, head + 10, 10, HEAD);
+    c.round_rect(x, y + head, w, h - head, 10, PAPER);
     c.fill(x, y + head, w, 10, PAPER);
     let day = WEEKDAY[wd];
     let day = if FONT_16.text_width(day) <= w - 6 { day } else { ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][wd] };
@@ -1609,12 +1659,20 @@ fn paint_cam(c: &mut Canvas, cells: (i32, i32, i32, i32), frame: Option<&[u16]>)
     }
 }
 
-/// Paint tile `i` into its slot `sl`. `frame` = the camera picture at the camera slot's size.
-fn paint_slot(c: &mut Canvas, l: &Layout, i: usize, sl: Slot, list: &[Widget], frame: Option<&[u16]>) {
+/// Colour between the tiles.
+fn ground(th: Option<&Theme>) -> u16 {
+    th.map_or(BG, |t| t.pal.bg)
+}
+
+/// Paint tile `i` into its slot `sl`, in style `th`. `frame` = the camera picture at the camera slot's size.
+fn paint_slot(c: &mut Canvas, th: Option<&Theme>, l: &Layout, i: usize, sl: Slot, list: &[Widget], frame: Option<&[u16]>) {
     let r = sl.rect();
     let t = &l.tiles[i];
     let first = t.w.first().and_then(|id| widget(list, id));
     let kname = kind_info(&t.t).map_or("", |k| k.name);
+    if let Some(th) = th {
+        return cards::paint(c, th, l, kname, i, sl.cells(), list, frame);
+    }
     match t.t.as_str() {
         "" => paint_empty(c, r),
         "cam" => paint_cam(c, sl.cells(), frame),
@@ -1659,10 +1717,11 @@ pub fn paint(c: &mut Canvas, frame: Option<&[u16]>, zoom: bool) {
         paint_cam(c, (0, 0, w, h), frame);
         return;
     }
-    c.fill(0, 0, w, h, BG);
+    let th = theme::current();
+    c.fill(0, 0, w, h, ground(th.as_deref()));
     for (i, s) in l.slots().into_iter().enumerate() {
         if let Some(s) = s {
-            paint_slot(c, &l, i, s, &list, frame);
+            paint_slot(c, th.as_deref(), &l, i, s, &list, frame);
         }
     }
 }
@@ -1670,8 +1729,9 @@ pub fn paint(c: &mut Canvas, frame: Option<&[u16]>, zoom: bool) {
 // ---------------------------------------------------------------- real screen
 
 /// What tile `i` shows, hashed: the tile is redrawn only when this changes.
-fn content_key(l: &Layout, i: usize, list: &[Widget]) -> u64 {
+fn content_key(th: Option<&Theme>, l: &Layout, i: usize, list: &[Widget]) -> u64 {
     let mut h = DefaultHasher::new();
+    th.and_then(|th| cards::beside(th, l, i, list)).hash(&mut h);
     let t = &l.tiles[i];
     t.hash(&mut h);
     for part in 0..6 {
@@ -1737,6 +1797,8 @@ pub fn draw() {
     }
     let l = get();
     let list = widgets::get();
+    let th = theme::current(); // unpacked here after a change, before the screen is taken
+    let th = th.as_deref();
     let mut shown = SHOWN.lock().unwrap();
     let full = shown.0 != gen() || shown.1.len() != l.tiles.len();
     if full {
@@ -1746,27 +1808,28 @@ pub fn draw() {
         if full {
             let mut c = scr.canvas();
             let (w, h) = (c.w, c.h);
-            c.fill(0, 0, w, h, BG);
+            c.fill(0, 0, w, h, ground(th));
         }
         for (i, sl) in l.slots().into_iter().enumerate() {
             let Some(sl) = sl else { continue };
             if l.tiles[i].t == "cam" && video {
                 continue;
             }
-            let key = content_key(&l, i, &list);
+            let key = content_key(th, &l, i, &list);
             if !full && shown.1[i] == key {
                 continue;
             }
             shown.1[i] = key;
             let (x, y, w, h) = sl.cells();
-            if !full && l.tiles[i].t == "clk" {
-                // every second: composed off-screen, as the 7" panel shows the framebuffer
-                // itself and would flash the empty card
-                let mut px = vec![BG; (w * h) as usize];
-                paint_clock(&mut Canvas { px: &mut px, w, h }, (GAP, GAP, w - 2 * GAP, h - 2 * GAP));
+            if !full && (l.tiles[i].t == "clk" || th.is_some() && l.tiles[i].t != "cam") {
+                // composed off-screen, as the 7" panel shows the framebuffer itself and would flash
+                // the empty card: at least the clock, every second
+                let mut px = vec![ground(th); (w * h) as usize];
+                let off = Slot { c: 0, r: 0, ..sl };
+                paint_slot(&mut Canvas { px: &mut px, w, h }, th, &l, i, off, &list, None);
                 scr.canvas().blit(x, y, w, h, &px);
             } else {
-                paint_slot(&mut scr.canvas(), &l, i, sl, &list, None);
+                paint_slot(&mut scr.canvas(), th, &l, i, sl, &list, None);
             }
             if l.tiles[i].t == "cam" {
                 cam::redraw(); // the video may just have started: its next picture covers this again
@@ -1819,6 +1882,9 @@ pub fn tap(x: i32, y: i32) {
     let Some((i, s)) = l.slots().into_iter().enumerate().find_map(|(i, s)| s.filter(|s| inside(x, y, s.cells())).map(|s| (i, s))) else { return };
     let t = &l.tiles[i];
     let r = s.rect();
+    // where the buttons are in the style on the screen
+    let th = theme::current();
+    let th = th.as_deref();
     match t.t.as_str() {
         "cam" => {
             if cam::state() == cam::CamState::Playing {
@@ -1839,7 +1905,7 @@ pub fn tap(x: i32, y: i32) {
             let Some(id) = t.w.first() else { return };
             let pad = 6;
             if let Some(b) = (0..3).find(|&b| {
-                let (bx, by, bw, bh) = shutter_btn(r, b);
+                let (bx, by, bw, bh) = th.map_or_else(|| shutter_btn(r, b), |th| cards::shutter_btn(th, s.cells(), b));
                 inside(x, y, (bx - pad, by - pad, bw + 2 * pad, bh + 2 * pad))
             }) {
                 press(i, b);
@@ -1847,15 +1913,16 @@ pub fn tap(x: i32, y: i32) {
             }
         }
         "grp" => {
-            if let Some(b) = (0..t.w.len()).find(|&b| inside(x, y, group_cell(r, t.w.len(), b))) {
+            let n = t.w.len();
+            if let Some(b) = (0..n).find(|&b| inside(x, y, th.map_or_else(|| group_cell(r, n, b), |th| cards::group_cell(th, s.cells(), n, b)))) {
                 press(i, b);
                 run(&list, &t.w[b], Act::Toggle);
             }
         }
         "rule" => {
             let mut all = rules::get();
-            let n = rule_rows(r).min(all.len());
-            if let Some(b) = (0..n).find(|&b| inside(x, y, rule_row(r, b))) {
+            let n = if th.is_some() { cards::rule_rows(s.cells()) } else { rule_rows(r) }.min(all.len());
+            if let Some(b) = (0..n).find(|&b| inside(x, y, if th.is_some() { cards::rule_row(s.cells(), b) } else { rule_row(r, b) })) {
                 press(i, b);
                 all[b].on = !all[b].on;
                 let (name, on) = (all[b].name.clone(), all[b].on);

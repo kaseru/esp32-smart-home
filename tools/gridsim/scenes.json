@@ -1,0 +1,1700 @@
+{
+ "home": {
+  "now": 1797953190,
+  "widgets": [
+   {
+    "id": "door",
+    "name": "Cửa cuốn",
+    "kind": "contact",
+    "src": "zgw",
+    "thing": "t-door",
+    "field": "active",
+    "on_text": "Mở",
+    "off_text": "Đóng",
+    "scale": 1
+   },
+   {
+    "id": "shs",
+    "name": "Cửa nhỏ",
+    "kind": "shutter",
+    "src": "zgw",
+    "thing": "t-shs",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "shb",
+    "name": "Cửa to",
+    "kind": "shutter",
+    "src": "zgw",
+    "thing": "t-shb",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "wat",
+    "name": "Nước T2",
+    "kind": "contact",
+    "src": "zgw",
+    "thing": "t-wat",
+    "field": "active",
+    "on_text": "Có nước",
+    "off_text": "Khô",
+    "scale": 1,
+    "hk": "leak"
+   },
+   {
+    "id": "tmp",
+    "name": "Nhiệt độ T3",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-th",
+    "field": "temperature",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "hum",
+    "name": "Độ ẩm T3",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-th",
+    "field": "humidity",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "sw1",
+    "name": "Ổ cắm T3",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-sw1",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "sw2",
+    "name": "Ổ cắm T3-2",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-sw2",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "win",
+    "name": "Cửa sổ T2",
+    "kind": "contact",
+    "src": "zgw",
+    "thing": "t-win",
+    "field": "active",
+    "on_text": "Mở",
+    "off_text": "Đóng",
+    "scale": 1
+   },
+   {
+    "id": "pow",
+    "name": "Công suất cả nhà",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-pow",
+    "field": "power",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "bat",
+    "name": "Pin T3",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-th",
+    "field": "battery",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "kwh",
+    "name": "Điện tháng này",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-pow",
+    "field": "energy",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   }
+  ],
+  "things": {
+   "t-door": {
+    "state": {
+     "active": true
+    },
+    "kind": "contact"
+   },
+   "t-shs": {
+    "state": {}
+   },
+   "t-shb": {
+    "state": {}
+   },
+   "t-wat": {
+    "state": {
+     "active": false
+    },
+    "kind": "water"
+   },
+   "t-th": {
+    "state": {
+     "temperature": 21.7,
+     "humidity": 69.3
+    },
+    "battery": 18
+   },
+   "t-sw1": {
+    "state": {
+     "on": true
+    }
+   },
+   "t-sw2": {
+    "state": {
+     "on": false
+    }
+   },
+   "t-win": {
+    "state": {},
+    "kind": "contact"
+   },
+   "t-pow": {
+    "state": {
+     "power": 1284.0,
+     "energy": 312.4
+    }
+   },
+   "t-lng": {
+    "state": {
+     "on": true
+    }
+   },
+   "t-fan": {
+    "state": {
+     "on": false
+    }
+   },
+   "t-off": {
+    "online": false,
+    "state": {
+     "on": true
+    }
+   },
+   "t-mov": {
+    "state": {
+     "active": true
+    },
+    "kind": "motion"
+   },
+   "t-lock": {
+    "state": {
+     "active": false
+    }
+   },
+   "t-co2": {
+    "state": {
+     "co2": 845
+    }
+   },
+   "t-nul": {
+    "state": {}
+   },
+   "t-ac": {
+    "state": {
+     "on": true
+    }
+   }
+  },
+  "wx": {
+   "temp": 19.8,
+   "code": 3,
+   "wind": 9.6,
+   "hi": 19.8,
+   "lo": 10.7
+  },
+  "rules": [
+   {
+    "name": "Tắt đèn lúc 23 giờ",
+    "on": true
+   },
+   {
+    "name": "Cảnh báo cửa mở quá 10 phút",
+    "on": true
+   },
+   {
+    "name": "Bơm nước",
+    "on": false
+   },
+   {
+    "name": "Đèn sân buổi tối",
+    "on": true
+   },
+   {
+    "name": "Nhắc nước",
+    "on": false
+   }
+  ],
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw2"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "wat"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "win"
+     ]
+    },
+    {
+     "t": "sh",
+     "w": [
+      "shs"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "looks": [
+   "",
+   "A2",
+   "A2+gray",
+   "A2+blue",
+   "A2+teal",
+   "A2+green",
+   "A2+olive",
+   "A2+sand",
+   "A2+pink",
+   "A2+purple",
+   "A2+light",
+   "A2+light+gray",
+   "A2+light+blue",
+   "A2+light+teal",
+   "A2+light+green",
+   "A2+light+olive",
+   "A2+light+sand",
+   "A2+light+pink",
+   "A2+light+purple"
+  ],
+  "taps": [
+   {
+    "at": [
+     [
+      828,
+      560
+     ],
+     {
+      "cells": [
+       768,
+       480,
+       256,
+       120
+      ],
+      "shutter": 0
+     }
+    ],
+    "does": "t-shs:open"
+   },
+   {
+    "at": [
+     [
+      900,
+      560
+     ],
+     {
+      "cells": [
+       768,
+       480,
+       256,
+       120
+      ],
+      "shutter": 1
+     }
+    ],
+    "does": "t-shs:stop"
+   },
+   {
+    "at": [
+     [
+      975,
+      560
+     ],
+     {
+      "cells": [
+       768,
+       480,
+       256,
+       120
+      ],
+      "shutter": 2
+     }
+    ],
+    "does": "t-shs:close"
+   },
+   {
+    "at": [
+     [
+      320,
+      540
+     ],
+     [
+      320,
+      540
+     ]
+    ],
+    "does": "t-sw1:toggle"
+   }
+  ]
+ },
+ "state": {
+  "widgets": [
+   {
+    "id": "lng",
+    "name": "Đèn trần phòng khách tầng hai",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-lng",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "fan",
+    "name": "Quạt trần",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-fan",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "off",
+    "name": "Bình nóng lạnh",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-off",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "mov",
+    "name": "Chuyển động sân",
+    "kind": "contact",
+    "src": "zgw",
+    "thing": "t-mov",
+    "field": "active",
+    "on_text": "Có người",
+    "off_text": "Yên",
+    "scale": 1
+   },
+   {
+    "id": "lock",
+    "name": "Khoá cửa",
+    "kind": "contact",
+    "src": "zgw",
+    "thing": "t-lock",
+    "field": "active",
+    "on_text": "Mở khoá",
+    "off_text": "Đã khoá",
+    "scale": 1
+   },
+   {
+    "id": "co2",
+    "name": "CO2 phòng ngủ",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-co2",
+    "field": "co2",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1,
+    "unit": "ppm"
+   },
+   {
+    "id": "tmp",
+    "name": "Nhiệt độ phòng khách",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-th",
+    "field": "temperature",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "hum",
+    "name": "Độ ẩm phòng khách",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-th",
+    "field": "humidity",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "nul",
+    "name": "Nhiệt độ kho",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-nul",
+    "field": "temperature",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "shs",
+    "name": "Rèm cửa sổ phòng ngủ lớn",
+    "kind": "shutter",
+    "src": "zgw",
+    "thing": "t-shs",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "pow",
+    "name": "Công suất điều hoà",
+    "kind": "sensor",
+    "src": "zgw",
+    "thing": "t-pow",
+    "field": "power",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   },
+   {
+    "id": "ac",
+    "name": "Điều hoà T2",
+    "kind": "switch",
+    "src": "zgw",
+    "thing": "t-ac",
+    "field": "",
+    "on_text": "",
+    "off_text": "",
+    "scale": 1
+   }
+  ],
+  "state": {},
+  "wx_error": "Không kết nối được Open-Meteo (mở: ESP_ERR). Thiết bị cần ra được Internet.",
+  "tap": [
+   [
+    832,
+    540
+   ]
+  ],
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "sen",
+     "w": [
+      "tmp"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "lng"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "lng"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "off"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "mov"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "lock"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "co2"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "nul"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "fan"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "gone"
+     ]
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "looks": [
+   "",
+   "A2",
+   "A2+light"
+  ]
+ },
+ "tplA": {
+  "grid": {
+   "tpl": "A",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw2"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "win"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "tmp"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "pow"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum",
+      "bat"
+     ]
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "tplA2": {
+  "grid": {
+   "tpl": "A",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "rule"
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw2"
+     ]
+    },
+    {
+     "t": "sh",
+     "w": [
+      "shb"
+     ],
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ]
+    },
+    {
+     "t": "grp",
+     "w": [
+      "sw1",
+      "sw2",
+      "sw1",
+      "sw2"
+     ],
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sys",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "taps": [
+   {
+    "at": [
+     [
+      800,
+      183
+     ],
+     [
+      800,
+      188
+     ]
+    ],
+    "does": "rule:Tắt đèn lúc 23 giờ=false"
+   },
+   {
+    "at": [
+     [
+      800,
+      259
+     ],
+     [
+      800,
+      278
+     ]
+    ],
+    "does": "rule:Bơm nước=true"
+   },
+   {
+    "at": [
+     [
+      560,
+      390
+     ],
+     [
+      560,
+      390
+     ]
+    ],
+    "does": "t-sw1:toggle"
+   },
+   {
+    "at": [
+     [
+      720,
+      540
+     ],
+     [
+      720,
+      540
+     ]
+    ],
+    "does": "t-sw2:toggle"
+   }
+  ]
+ },
+ "tplE": {
+  "grid": {
+   "tpl": "E",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "sh",
+     "w": [
+      "shs"
+     ]
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum",
+      "pow"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum",
+      "bat"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum",
+      "bat",
+      "pow"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "pow"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "kwh"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "bat"
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ]
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "taps": [
+   {
+    "at": [
+     [
+      830,
+      150
+     ],
+     {
+      "cells": [
+       768,
+       0,
+       256,
+       240
+      ],
+      "shutter": 0
+     }
+    ],
+    "does": "t-shs:open"
+   },
+   {
+    "at": [
+     [
+      975,
+      150
+     ],
+     {
+      "cells": [
+       768,
+       0,
+       256,
+       240
+      ],
+      "shutter": 2
+     }
+    ],
+    "does": "t-shs:close"
+   }
+  ]
+ },
+ "tplE2": {
+  "grid": {
+   "tpl": "E",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "cam2",
+     "ch": 3
+    },
+    {
+     "t": "grp",
+     "w": [
+      "sw1",
+      "sw2",
+      "sw1",
+      "sw2",
+      "sw1"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum",
+      "bat"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum",
+      "pow"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sys",
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "tplE3": {
+  "grid": {
+   "tpl": "E",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "grp",
+     "w": [
+      "sw1",
+      "sw2",
+      "sw1"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "con",
+     "w": [
+      "wat"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sen",
+     "w": [
+      "pow"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum",
+      "bat",
+      "pow"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "tplF4": {
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      4
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "clk",
+     "s": [
+      4,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "wx",
+     "s": [
+      3,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sen",
+     "w": [
+      "tmp"
+     ]
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "tplF5": {
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "wx",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sen",
+     "w": [
+      "tmp"
+     ],
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum",
+      "pow",
+      "kwh"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sen",
+     "w": [
+      "hum"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "tplF6": {
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "wx",
+     "s": [
+      2,
+      4
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "sys",
+     "s": [
+      3,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "clk",
+     "s": [
+      3,
+      1
+     ]
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": ""
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  }
+ },
+ "none": {
+  "now": null,
+  "connected": false,
+  "wx": false,
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw2"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "wat"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "win"
+     ]
+    },
+    {
+     "t": "sh",
+     "w": [
+      "shs"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "looks": [
+   "",
+   "A2"
+  ]
+ },
+ "setup": {
+  "now": null,
+  "ap": true,
+  "wx": false,
+  "looks": [
+   "A2",
+   "A2+light"
+  ]
+ },
+ "calendar": {
+  "page": "calendar",
+  "looks": [
+   "",
+   "A2",
+   "A2+light",
+   "A2+teal"
+  ],
+  "tap": [
+   [
+    420,
+    250
+   ]
+  ]
+ },
+ "calendar2": {
+  "page": "calendar"
+ },
+ "weather": {
+  "page": "weather",
+  "looks": [
+   "",
+   "A2",
+   "A2+light"
+  ]
+ },
+ "weather2": {
+  "page": "weather",
+  "wx": {
+   "temp": 31.2,
+   "code": 95,
+   "wind": 32,
+   "hi": 33,
+   "lo": 25,
+   "old": true
+  },
+  "tap": [
+   [
+    800,
+    200
+   ]
+  ]
+ },
+ "late": {
+  "now": 1829851728,
+  "wx": {
+   "temp": 38.4,
+   "code": 3,
+   "wind": 9.6,
+   "hi": 39.6,
+   "lo": 28.3
+  },
+  "wx_error": "Không kết nối được Open-Meteo.",
+  "state": {
+   "t-door": {
+    "state": {
+     "active": false
+    },
+    "kind": "contact"
+   },
+   "t-shs": {
+    "online": false,
+    "state": {}
+   },
+   "t-wat": {
+    "state": {
+     "active": true
+    },
+    "kind": "water"
+   },
+   "t-th": {
+    "state": {
+     "temperature": -10.8,
+     "humidity": 100.0
+    },
+    "battery": 100
+   }
+  },
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk",
+     "s": [
+      2,
+      2
+     ]
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "in",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "door"
+     ]
+    },
+    {
+     "t": "dev",
+     "w": [
+      "tmp",
+      "hum"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw1"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "sw2"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "wat"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "win"
+     ]
+    },
+    {
+     "t": "sh",
+     "w": [
+      "shs"
+     ],
+     "s": [
+      2,
+      1
+     ]
+    },
+    {
+     "t": ""
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "looks": [
+   "A2"
+  ]
+ },
+ "late2": {
+  "now": 1829864928,
+  "wx": {
+   "temp": -12.4,
+   "code": 0,
+   "wind": 9.6,
+   "hi": -8.0,
+   "lo": -16.0
+  },
+  "state": {
+   "t-th": {
+    "state": {
+     "temperature": -10.8,
+     "humidity": 100.0
+    },
+    "battery": 100
+   }
+  },
+  "grid": {
+   "tpl": "F",
+   "tiles": [
+    {
+     "t": "cam"
+    },
+    {
+     "t": "clk"
+    },
+    {
+     "t": "wx"
+    },
+    {
+     "t": "sen",
+     "w": [
+      "tmp"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "lng"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "lng"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "off"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "mov"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "lock"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "co2"
+     ]
+    },
+    {
+     "t": "sen",
+     "w": [
+      "nul"
+     ]
+    },
+    {
+     "t": "sw",
+     "w": [
+      "fan"
+     ]
+    },
+    {
+     "t": "con",
+     "w": [
+      "gone"
+     ]
+    }
+   ],
+   "lat": 21.03,
+   "lon": 105.85
+  },
+  "looks": [
+   "A2"
+  ]
+ }
+}

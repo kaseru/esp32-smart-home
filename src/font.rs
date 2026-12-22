@@ -20,16 +20,26 @@ pub const fn g(cp: u16, w: u8, h: u8, x0: i8, y0: i8, adv: u8, off: u32) -> Glyp
     Glyph { cp, w, h, x0, y0, adv, off }
 }
 
-pub struct Font {
-    pub glyphs: &'static [Glyph],
-    pub bitmap: &'static [u8],
+/// A font in the firmware.
+pub type Font = FontOf<'static>;
+
+/// A font, in the firmware or unpacked to PSRAM (theme.rs).
+#[derive(Clone, Copy)]
+pub struct FontOf<'a> {
+    /// Sorted by code point.
+    pub glyphs: &'a [Glyph],
+    pub bitmap: &'a [u8],
     #[allow(dead_code)]
     pub line_height: u8,
     #[allow(dead_code)]
     pub ascent: u8,
 }
 
-impl Font {
+/// Characters a font was asked for and does not have: for the check on a PC (tools/gridsim).
+#[cfg(not(target_os = "espidf"))]
+pub static MISSING: std::sync::Mutex<std::collections::BTreeSet<char>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+impl FontOf<'_> {
     /// Glyph for `c`, falling back to '?' for characters that are not in the font.
     pub fn glyph(&self, c: char) -> Option<&Glyph> {
         let find = |cp: u32| {
@@ -38,7 +48,16 @@ impl Font {
                 .ok()
                 .map(|i| &self.glyphs[i])
         };
-        find(c as u32).or_else(|| find('?' as u32))
+        find(c as u32).or_else(|| {
+            #[cfg(not(target_os = "espidf"))]
+            MISSING.lock().unwrap().insert(c);
+            find('?' as u32)
+        })
+    }
+
+    /// Every character of `s` is in the font.
+    pub fn has(&self, s: &str) -> bool {
+        s.chars().all(|c| self.glyphs.binary_search_by_key(&(c as u32), |g| g.cp as u32).is_ok())
     }
 
     pub fn text_width(&self, s: &str) -> i32 {

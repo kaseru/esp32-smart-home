@@ -1,6 +1,6 @@
 //! Drawing primitives on the RGB565 framebuffer.
 
-use crate::font::Font;
+use crate::font::FontOf;
 
 /// Plain RGB565 <-> framebuffer pixel (the same swap both ways). The SPI panels take the
 /// framebuffer as-is over the wire, so it holds byte-swapped (big-endian) pixels there; the P4's
@@ -92,7 +92,29 @@ fn blend(dst_fb: u16, src_fb: u16, a: i32 /* 0..15 */) -> u16 {
     fb_px(((dr << 11) | (dg << 5) | db) as u16)
 }
 
+/// `a` with `t`/256 of `b` in it.
+pub fn mix(a: u16, b: u16, t: i32) -> u16 {
+    blend256(a, b, t)
+}
+
+/// `blend` with `a` 0..=256, for the edge pixels of shapes.
+#[inline]
+fn blend256(dst_fb: u16, src_fb: u16, a: i32) -> u16 {
+    let (d, s) = (fb_px(dst_fb) as i32, fb_px(src_fb) as i32);
+    let mix = |d: i32, s: i32| d + (((s - d) * a + 128) >> 8);
+    fb_px(((mix(d >> 11, s >> 11) << 11) | (mix((d >> 5) & 63, (s >> 5) & 63) << 5) | mix(d & 31, s & 31)) as u16)
+}
+
 impl Canvas<'_> {
+    /// Blend one pixel, `a` 0..=256.
+    #[inline]
+    fn dot(&mut self, x: i32, y: i32, c: u16, a: i32) {
+        if a > 0 && (0..self.w).contains(&x) && (0..self.h).contains(&y) {
+            let d = &mut self.px[(y * self.w + x) as usize];
+            *d = if a >= 256 { c } else { blend256(*d, c, a) };
+        }
+    }
+
     pub fn fill(&mut self, mut x: i32, mut y: i32, mut w: i32, mut h: i32, c: u16) {
         if x < 0 {
             w += x;
@@ -140,32 +162,176 @@ impl Canvas<'_> {
         self.round_rect_a(x, y, w, h, r, c, 15);
     }
 
-    /// Rounded rectangle blended over the picture (`a` 0..=15).
+    /// Rounded rectangle blended over the picture (`a` 0..=15). The corners are smoothed: every pixel
+    /// there is blended by how much of it the circle covers.
     pub fn round_rect_a(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, c: u16, a: i32) {
-        for j in 0..h {
-            let dy = if j < r {
-                r - j
-            } else if j >= h - r {
-                j - (h - r - 1)
-            } else {
-                0
-            };
-            let mut inset = 0;
-            if dy != 0 {
-                while inset < r && (r - inset) * (r - inset) + dy * dy > r * r {
-                    inset += 1;
+        let r = r.min(w / 2).min(h / 2).max(0);
+        let mut body = |x, y, w, h| if a >= 15 { self.fill(x, y, w, h, c) } else { self.fill_a(x, y, w, h, c, a) };
+        body(x, y + r, w, h - 2 * r);
+        body(x + r, y, w - 2 * r, r);
+        body(x + r, y + h - r, w - 2 * r, r);
+        let rf = r as f32;
+        for j in 0..r {
+            let dy = rf - j as f32 - 0.5;
+            for i in 0..r {
+                let dx = rf - i as f32 - 0.5;
+                let k = cover(rf, dx * dx + dy * dy) * a.min(15) / 15;
+                for (px, py) in [(x + i, y + j), (x + w - 1 - i, y + j), (x + i, y + h - 1 - j), (x + w - 1 - i, y + h - 1 - j)] {
+                    self.dot(px, py, c, k);
                 }
-            }
-            if a >= 15 {
-                self.fill(x + inset, y + j, w - 2 * inset, 1, c);
-            } else {
-                self.fill_a(x + inset, y + j, w - 2 * inset, 1, c, a);
             }
         }
     }
 
+    /// Rectangle with a radius of its own at every corner: top left, top right, bottom right, bottom left.
+    pub fn round_rect4(&mut self, x: i32, y: i32, w: i32, h: i32, r: [i32; 4], c: u16) {
+        let r = r.map(|r| r.min(w / 2).min(h / 2).max(0));
+        let (top, bottom) = (r[0].max(r[1]), r[2].max(r[3]));
+        self.fill(x, y + top, w, h - top - bottom, c);
+        self.fill(x + r[0], y, w - r[0] - r[1], top, c);
+        self.fill(x + r[3], y + h - bottom, w - r[2] - r[3], bottom, c);
+        // beside a corner that is lower than the other one of its edge
+        self.fill(x, y + r[0], r[0], top - r[0], c);
+        self.fill(x + w - r[1], y + r[1], r[1], top - r[1], c);
+        self.fill(x, y + h - bottom, r[3], bottom - r[3], c);
+        self.fill(x + w - r[2], y + h - bottom, r[2], bottom - r[2], c);
+        for (k, r) in r.into_iter().enumerate() {
+            let rf = r as f32;
+            for j in 0..r {
+                let dy = rf - j as f32 - 0.5;
+                for i in 0..r {
+                    let dx = rf - i as f32 - 0.5;
+                    let px = if k == 0 || k == 3 { x + i } else { x + w - 1 - i };
+                    let py = if k < 2 { y + j } else { y + h - 1 - j };
+                    self.dot(px, py, c, cover(rf, dx * dx + dy * dy));
+                }
+            }
+        }
+    }
+
+    // The shapes below take positions as in SVG: (0, 0) is the corner of the first pixel, not its middle.
+
+    /// Part of a ring `w` wide around (cx, cy), `r` = the middle of the line, clockwise from the angle
+    /// `from` (0 = up) over `sweep`, both in turns; a sweep of 1 = the whole ring. `round`: its ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc(&mut self, cx: f32, cy: f32, r: f32, w: f32, from: f32, sweep: f32, round: bool, c: u16) {
+        if sweep <= 0.0 {
+            return;
+        }
+        let whole = sweep >= 0.9999;
+        let dir = |t: f32| {
+            let (s, c) = (t * core::f32::consts::TAU).sin_cos();
+            (s, -c)
+        };
+        let (a, b) = (dir(from), dir(from + sweep));
+        let (ro, ri) = (r + w / 2.0, (r - w / 2.0).max(0.0));
+        for y in (cy - ro - 1.0) as i32..=(cy + ro + 1.0) as i32 {
+            let dy = y as f32 + 0.5 - cy;
+            let half = |r: f32| if r > dy.abs() { (r * r - dy * dy).sqrt() } else { -1.0 };
+            let (out, hole) = (half(ro + 1.0), half(ri - 1.0));
+            if out < 0.0 {
+                continue;
+            }
+            // the two parts of the row that cross the ring, or one where it has no hole
+            let spans = if hole > 0.0 { [(-out, -hole), (hole, out)] } else { [(-out, out), (1.0, 0.0)] };
+            for (x0, x1) in spans {
+                for x in (cx + x0).floor() as i32..=(cx + x1).floor() as i32 {
+                    if x1 < x0 {
+                        break;
+                    }
+                    let dx = x as f32 + 0.5 - cx;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let mut k = (ro - d + 0.5).clamp(0.0, 1.0) * (d - ri + 0.5).clamp(0.0, 1.0);
+                    if !whole && k > 0.0 {
+                        // how far past its start, and before its end
+                        let past = (a.0 * dy - a.1 * dx + 0.5).clamp(0.0, 1.0);
+                        let before = (b.1 * dx - b.0 * dy + 0.5).clamp(0.0, 1.0);
+                        k *= if sweep <= 0.5 { past.min(before) } else { past.max(before) };
+                    }
+                    self.dot(x, y, c, (k * 256.0) as i32);
+                }
+            }
+        }
+        if round && !whole {
+            for (x, y) in [a, b] {
+                self.line(cx + x * r, cy + y * r, cx + x * r, cy + y * r, w, c);
+            }
+        }
+    }
+
+    /// Line `w` wide with round ends; both ends the same = a dot.
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: u16) {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = dx * dx + dy * dy;
+        let m = w / 2.0 + 1.0;
+        for y in (y0.min(y1) - m).floor() as i32..=(y0.max(y1) + m) as i32 {
+            for x in (x0.min(x1) - m).floor() as i32..=(x0.max(x1) + m) as i32 {
+                let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                let t = if len2 > 0.0 { ((px * dx + py * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let (ex, ey) = (px - t * dx, py - t * dy);
+                let k = (w / 2.0 + 0.5 - (ex * ex + ey * ey).sqrt()).clamp(0.0, 1.0);
+                self.dot(x, y, c, (k * 256.0) as i32);
+            }
+        }
+    }
+
+    /// Outline of a rounded rectangle, `t` wide inwards, clockwise from the middle of its top edge as far
+    /// as `part` (0..=1) of the way round; `dash` = (drawn, left out) px, (0, 0) = no gaps.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, t: i32, dash: (i32, i32), part: f32, c: u16) {
+        let r = r.min(w / 2).min(h / 2);
+        let bend = (r as f32 - t as f32 / 2.0) * core::f32::consts::FRAC_PI_2;
+        let (a, b) = (w - 2 * r, h - 2 * r);
+        let end = part * (2 * (a + b)) as f32 + part * 4.0 * bend;
+        let drawn = |s: f32| s <= end && (dash.1 == 0 || (s as i32) % (dash.0 + dash.1) < dash.0);
+        let mut s = 0.0;
+        // edge: first pixel, direction along it, direction inwards, length
+        let half = a / 2;
+        let edges = [
+            (x + r + half, y, 1, 0, 0, 1, a - half),
+            (x + w - 1, y + r, 0, 1, -1, 0, b),
+            (x + w - 1 - r, y + h - 1, -1, 0, 0, -1, a),
+            (x, y + h - 1 - r, 0, -1, 1, 0, b),
+            (x + r, y, 1, 0, 0, 1, half),
+        ];
+        for (k, (ex, ey, dx, dy, ix, iy, len)) in edges.into_iter().enumerate() {
+            for i in 0..len {
+                if drawn(s + i as f32) {
+                    for j in 0..t {
+                        self.dot(ex + i * dx + j * ix, ey + i * dy + j * iy, c, 256);
+                    }
+                }
+            }
+            s += len as f32;
+            if k == 4 {
+                break;
+            }
+            // the corner at the end of this edge
+            let rf = r as f32;
+            for j in 0..r {
+                for i in 0..r {
+                    // from the middle of the corner's circle: along the edge, and outwards
+                    let (u, v) = (i as f32 + 0.5, j as f32 + 0.5);
+                    let d2 = u * u + v * v;
+                    let cov = cover(rf, d2) - cover(rf - t as f32, d2);
+                    if cov <= 0 || !drawn(s + u.atan2(v) / core::f32::consts::FRAC_PI_2 * bend) {
+                        continue;
+                    }
+                    let (px, py) = match k {
+                        0 => (x + w - r + i, y + r - 1 - j),
+                        1 => (x + w - r + j, y + h - r + i),
+                        2 => (x + r - 1 - i, y + h - r + j),
+                        _ => (x + r - 1 - j, y + r - 1 - i),
+                    };
+                    self.dot(px, py, c, cov);
+                }
+            }
+            s += bend;
+        }
+    }
+
     /// `y` is the top of the text line. Returns the advance width.
-    pub fn text(&mut self, f: &Font, x: i32, y: i32, s: &str, c: u16) -> i32 {
+    pub fn text(&mut self, f: &FontOf, x: i32, y: i32, s: &str, c: u16) -> i32 {
         let x0 = x;
         let mut x = x;
         for ch in s.chars() {
@@ -198,19 +364,13 @@ impl Canvas<'_> {
         x - x0
     }
 
-    pub fn text_center(&mut self, f: &Font, cx: i32, y: i32, s: &str, c: u16) {
+    pub fn text_center(&mut self, f: &FontOf, cx: i32, y: i32, s: &str, c: u16) {
         self.text(f, cx - f.text_width(s) / 2, y, s, c);
     }
 
-    /// Filled circle of radius `r` centred on (cx, cy).
+    /// Filled circle of radius `r` around the pixel (cx, cy), smooth edge.
     pub fn disc(&mut self, cx: i32, cy: i32, r: i32, c: u16) {
-        for dy in -r..=r {
-            let mut dx = 0;
-            while (dx + 1) * (dx + 1) + dy * dy <= r * r {
-                dx += 1;
-            }
-            self.fill(cx - dx, cy + dy, 2 * dx + 1, 1, c);
-        }
+        self.round_rect(cx - r, cy - r, 2 * r + 1, 2 * r + 1, r, c);
     }
 
     /// Copy a `w` x `h` RGB565 picture to (x, y).
@@ -236,18 +396,35 @@ impl Canvas<'_> {
 
     pub fn triangle_up(&mut self, cx: i32, cy: i32, s: i32, c: u16) {
         for j in 0..s {
-            self.fill(cx - j, cy - s / 2 + j, 2 * j + 1, 1, c);
+            self.slope_row(cx, cy - s / 2 + j, j, c);
         }
     }
 
     pub fn triangle_down(&mut self, cx: i32, cy: i32, s: i32, c: u16) {
         for j in 0..s {
-            self.fill(cx - (s - 1 - j), cy - s / 2 + j, 2 * (s - 1 - j) + 1, 1, c);
+            self.slope_row(cx, cy - s / 2 + j, s - 1 - j, c);
+        }
+    }
+
+    /// Row of a triangle with 45° sides: `half` pixels each way, the ones on the slope half covered.
+    fn slope_row(&mut self, cx: i32, y: i32, half: i32, c: u16) {
+        self.fill(cx - half, y, 2 * half + 1, 1, c);
+        self.dot(cx - half - 1, y, c, 128);
+        self.dot(cx + half + 1, y, c, 128);
+    }
+
+    /// Triangle pointing left (`dir` -1) or right (1), `s` px long.
+    pub fn triangle_side(&mut self, cx: i32, cy: i32, s: i32, dir: i32, c: u16) {
+        for i in 0..s {
+            let x = cx + dir * (s / 2 - i);
+            self.fill(x, cy - i, 1, 2 * i + 1, c);
+            self.dot(x, cy - i - 1, c, 128);
+            self.dot(x, cy + i + 1, c, 128);
         }
     }
 
     /// Rounded "pill" label; `x < 0` centres it horizontally. Height = `pill_h(f)`.
-    pub fn pill(&mut self, f: &Font, x: i32, y: i32, txt: &str, bg: u16, fg: u16) {
+    pub fn pill(&mut self, f: &FontOf, x: i32, y: i32, txt: &str, bg: u16, fg: u16) {
         let h = pill_h(f);
         let pad = h / 3;
         let w = f.text_width(txt) + 2 * pad;
@@ -257,12 +434,22 @@ impl Canvas<'_> {
     }
 }
 
+/// How much of a pixel a circle of radius `r` covers (0..=256), `d2` = squared distance of the
+/// pixel's middle from the centre.
+#[inline]
+fn cover(r: f32, d2: f32) -> i32 {
+    if d2 <= (r - 0.5) * (r - 0.5) && r > 0.5 {
+        return 256;
+    }
+    ((r - d2.sqrt() + 0.5).clamp(0.0, 1.0) * 256.0) as i32
+}
+
 /// Height of a pill label in font `f` (24 px for the 16 px font).
-pub fn pill_h(f: &Font) -> i32 {
+pub fn pill_h(f: &FontOf) -> i32 {
     f.line_height as i32 + 3
 }
 
 /// Top of the text line inside a pill (3 px for the 16 px font).
-pub fn pill_ty(f: &Font) -> i32 {
+pub fn pill_ty(f: &FontOf) -> i32 {
     (pill_h(f) - f.ascent as i32) / 2 - 1
 }

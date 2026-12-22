@@ -1,0 +1,15 @@
+[package]
+name = "gridsim"
+version = "0.1.0"
+edition = "2021"
+description = "Draws the 7\" grid of the firmware on a PC (the real src/grid.rs, detail.rs, cards.rs, theme.rs with made-up devices)"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+miniz_oxide = "0.8"
+png = "0.17"
+esp_idf_svc = { path = "esp_idf_svc" }
