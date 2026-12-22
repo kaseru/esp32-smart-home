@@ -92,8 +92,10 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `GET /api/print/state` (`open`, `ready` = gửi gói tiếp được, `accepted` / `sent` byte, `done` = "Máy in đã nhận (job N)",
   `error`), `POST /api/print/data?off=` (thân = gói tiếp theo, tối đa `chunk` byte, chỉ gửi khi `ready`; trả state như trên,
   503 = chưa nhận thêm), `POST /api/print/cancel`.
-- **Wi-Fi**: STA tự nối lại; nếu chưa cấu hình hoặc mất kết nối 45 s thì mở AP
-  `Domus-XXXX` (mật khẩu `12345678`) để cài đặt tại http://192.168.4.1. mDNS `domus.local` (tên cũ `nvr-panel.local` vẫn dùng được).
+- **Wi-Fi**: STA tự nối lại, thử mãi tới khi được. Máy chỉ phát Wi-Fi cài đặt `Domus-XXXX` (mật khẩu `12345678`,
+  mở địa chỉ ghi trên màn) khi chưa lưu mạng nào, hoặc mạng vừa lưu chưa từng nối được và quá 45 s (gõ sai mật khẩu).
+  Mạng đã từng nối được mà mất thì **không** phát (từ v0.7.91). Đổi bộ phát thì đổi Wi-Fi trên web trước; lỡ đổi rồi
+  thì cắm cáp, gõ `cfg {"wifi_ssid":"…","wifi_pass":"…"}` ở console. mDNS `domus.local` (tên cũ `nvr-panel.local` vẫn dùng được).
 - **Trang quản trị web** (http://domus.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
   (bấm widget), thẻ "Camera" (ảnh từng kênh, chọn kênh hiển thị), Cài đặt › Tuya (thêm / sửa / xoá / đổi thứ tự widget,
   nhập `devices.json` của `python -m tinytuya wizard`), tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro

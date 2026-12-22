@@ -1,5 +1,7 @@
-//! Wi-Fi: station with automatic reconnect; opens a setup access point when there is no
-//! configured network or the station has not been connected for 45 s.
+//! Wi-Fi: station with automatic reconnect. The setup access point (fixed password) opens only when
+//! there is no configured network, or the saved one has never worked and is not joined within 45 s
+//! (mistyped password). Once a network has worked, losing it only means retrying, for as long as it
+//! takes: otherwise anybody nearby could make the panel open the setup AP by jamming the Wi-Fi.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +21,7 @@ use esp_idf_svc::wifi::{
 use crate::config;
 
 pub const AP_PASS: &str = "12345678";
-/// Open the setup AP if the station can't connect for this long.
+/// Open the setup AP if a network that never worked can't be joined for this long.
 const STA_FAIL_AP: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,9 +43,42 @@ fn arm_ap_timer(on: bool) {
     *AP_DEADLINE.lock().unwrap() = on.then(|| Instant::now() + STA_FAIL_AP);
 }
 
+/// NVS "app": join_id of the last network that gave the panel an address.
+const PROVEN_KEY: &str = "wifi_ok";
+/// join_id of the network the driver is set to.
+static JOINING: Mutex<String> = Mutex::new(String::new());
+/// JOINING just got an address: ap_timer_task stores it.
+static JOINED: AtomicBool = AtomicBool::new(false);
+
+/// Identifies a name + password pair. Should the hash ever change with the compiler, the network
+/// just counts as new until the next connect.
+fn join_id(ssid: &str, pass: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (ssid, pass).hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// The driver was given this network: allow the setup AP only if it never worked. Reads NVS, so not
+/// from a thread with a PSRAM stack.
+fn joining(ssid: &str, pass: &str) {
+    let id = join_id(ssid, pass);
+    let proven = config::load_str(PROVEN_KEY).as_deref() == Some(id.as_str());
+    *JOINING.lock().unwrap() = id;
+    arm_ap_timer(!proven);
+}
+
 fn ap_timer_task() {
     loop {
         std::thread::sleep(Duration::from_millis(500));
+        if JOINED.swap(false, Ordering::Relaxed) {
+            let id = JOINING.lock().unwrap().clone();
+            crate::on_main(move || {
+                if config::load_str(PROVEN_KEY).as_deref() != Some(id.as_str()) {
+                    config::save_str(PROVEN_KEY, &id);
+                }
+            });
+        }
         let due = {
             let mut d = AP_DEADLINE.lock().unwrap();
             match *d {
@@ -162,7 +197,7 @@ fn wifi_connect() {
 
 /// The Wi-Fi settings were saved: join the new network without a reboot. The setup AP stays up
 /// until the station gets an address (the phone that sent the settings keeps its page meanwhile),
-/// and comes back after STA_FAIL_AP when the new network cannot be joined. Empty SSID = forget the
+/// and comes back after STA_FAIL_AP when a new network cannot be joined. Empty SSID = forget the
 /// network and open the setup AP.
 pub fn wifi_reconfigure() {
     let cfg = config::get();
@@ -194,7 +229,7 @@ pub fn wifi_reconfigure() {
         esp_wifi_set_config(wifi_interface_t_WIFI_IF_STA, &mut c);
         set_sta(StaState::Connecting);
         IP.lock().unwrap().clear();
-        arm_ap_timer(true);
+        joining(&cfg.wifi_ssid, &cfg.wifi_pass);
         wifi_connect();
     }
 }
@@ -232,9 +267,6 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             wifi_connect();
         }
         WifiEvent::StaDisconnected(d) => {
-            if sta_state() == StaState::Connected {
-                arm_ap_timer(true);
-            }
             log::warn!("disconnected (reason {}), retrying", d.reason());
             set_sta(StaState::Connecting);
             IP.lock().unwrap().clear();
@@ -251,6 +283,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             old_host_alias(ip);
             crate::weather::kick();
             arm_ap_timer(false);
+            JOINED.store(true, Ordering::Relaxed);
             stop_ap();
             log::info!("got ip {ip}");
         }
@@ -261,7 +294,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
         match &client {
             Some(c) => {
                 w.set_configuration(&Configuration::Client(c.clone()))?;
-                arm_ap_timer(true);
+                joining(&cfg.wifi_ssid, &cfg.wifi_pass);
             }
             None => start_ap(),
         }
