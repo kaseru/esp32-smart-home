@@ -53,6 +53,11 @@ static KEY_INT_MS: AtomicU32 = AtomicU32::new(0);
 /// show_i420, µs, over the last fps window (the CPU cost of the camera, independent of fps).
 static DEC_US: AtomicU32 = AtomicU32::new(0);
 static SHOW_US: AtomicU32 = AtomicU32::new(0);
+/// How far the picture being decoded is behind the NVR, ms (RTSP only), see `Lag`.
+static LAG_MS: AtomicU32 = AtomicU32::new(0);
+/// Further behind than this: skip to the next key frame. High enough that a short Wi-Fi hiccup is
+/// simply decoded away (decoding is about twice as fast as the stream).
+const LAG_MAX_MS: u32 = 3000;
 /// The cam task, woken by `restart()` while the camera is hidden.
 static TASK: OnceLock<Thread> = OnceLock::new();
 /// Time of the last decoded picture, ms since boot (wrapping).
@@ -195,6 +200,10 @@ pub fn fps() -> f32 {
 pub fn dec_us() -> (u32, u32) {
     (DEC_US.load(Ordering::Relaxed), SHOW_US.load(Ordering::Relaxed))
 }
+/// How far the picture is behind the NVR, ms.
+pub fn lag_ms() -> u32 {
+    LAG_MS.load(Ordering::Relaxed)
+}
 pub fn key_interval() -> f32 {
     KEY_INT_MS.load(Ordering::Relaxed) as f32 / 1000.0
 }
@@ -275,6 +284,303 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) {
     });
 }
 
+// A full frame takes ~230 ms on the ILI9488's SPI bus. Drawn from the cam task, that left the stream
+// unread, and the backlog in the TCP buffers became seconds of delay (8 of 15 fps, v0.7.63). So on
+// SPI panels the "camview" task draws, and the cam task gives it the newest picture whenever it is
+// free; pictures that come while it is busy are decoded but not drawn.
+
+struct Pic {
+    buf: Vec<u8>,
+    w: i32,
+    h: i32,
+    /// Nothing moves: sent once a second, for the clock.
+    still: bool,
+}
+
+/// Tells whether anything moved since the last picture handed to camview. In a still scene, drawing
+/// 7 times a second only copied and compared unchanged memory: ~20 % of a core and a warmer chip.
+struct Motion {
+    /// Luma of every 4th pixel of every 4th row of the last picture handed over.
+    seen: Vec<u8>,
+    size: (i32, i32),
+    /// Wall clock second of the last picture handed over.
+    sec: u64,
+}
+
+impl Motion {
+    fn new() -> Self {
+        Motion { seen: Vec::new(), size: (0, 0), sec: 0 }
+    }
+
+    /// None = no need to draw this picture, Some(still) = draw it.
+    fn check(&mut self, buf: &[u8], w: i32, h: i32) -> Option<bool> {
+        let sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let moved = self.size != (w, h) || self.moved(buf, w as usize, h as usize);
+        if !moved && sec == self.sec && !ui::overlay_busy() {
+            return None;
+        }
+        self.sec = sec;
+        if moved {
+            self.size = (w, h);
+            self.seen.clear();
+            for row in buf[..(w * h) as usize].chunks_exact(w as usize).step_by(4) {
+                self.seen.extend(row.iter().step_by(4));
+            }
+        }
+        Some(!moved)
+    }
+
+    /// Two samples or more of one 32 x 16 block changed (same rule as TileView).
+    fn moved(&self, buf: &[u8], w: usize, h: usize) -> bool {
+        let sw = w.div_ceil(4);
+        let mut hits = [0u8; 128]; // blocks across: up to 4096 px
+        for (r, (row, seen)) in buf[..w * h].chunks_exact(w).step_by(4).zip(self.seen.chunks_exact(sw)).enumerate() {
+            if r % 4 == 0 {
+                hits.fill(0);
+            }
+            for (i, (&v, &s)) in row.iter().step_by(4).zip(seen).enumerate() {
+                if v.abs_diff(s) as i32 > TILE_DIFF {
+                    let n = &mut hits[(i / 8).min(127)];
+                    *n += 1;
+                    if *n as u32 >= TILE_HITS {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+/// The picture to draw next.
+static PIC: Mutex<Option<Pic>> = Mutex::new(None);
+static PIC_CV: std::sync::Condvar = std::sync::Condvar::new();
+/// Buffer of the last drawn picture, reused (PSRAM; two are in use: one drawn, one waiting).
+static SPARE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// The DSI panel draws in memory (fast): there the cam task keeps drawing by itself.
+fn draws_async() -> bool {
+    crate::board::hw().panel() != crate::board::Panel::Dsi
+}
+
+/// Hand a picture to the camview task; one still waiting is replaced, so it always draws the newest.
+fn submit(buf: &[u8], w: i32, h: i32, still: bool) {
+    let old = PIC.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut b = match old {
+        Some(p) => p.buf,
+        None => std::mem::take(&mut *SPARE.lock().unwrap_or_else(|e| e.into_inner())),
+    };
+    b.clear();
+    b.extend_from_slice(buf);
+    *PIC.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pic { buf: b, w, h, still });
+    PIC_CV.notify_one();
+}
+
+/// The stream ended: a picture still waiting must not cover the status screen.
+fn drop_pending() {
+    PIC.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+/// Pictures drawn per second x10, and the share of the screen sent per picture (%).
+static DRAWN_FPS10: AtomicU32 = AtomicU32::new(0);
+static DRAWN_PCT: AtomicU32 = AtomicU32::new(0);
+/// (pictures drawn per second, share of the screen sent for each, %); 0 when not measured.
+pub fn drawn() -> (f32, u32) {
+    (DRAWN_FPS10.load(Ordering::Relaxed) as f32 / 10.0, DRAWN_PCT.load(Ordering::Relaxed))
+}
+
+/// Last picture drawn by TileView, µs: find and convert the changed tiles, overlay, send.
+static DRAW_US: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+pub fn draw_us() -> [u32; 3] {
+    [0, 1, 2].map(|i| DRAW_US[i].load(Ordering::Relaxed))
+}
+fn now_us() -> i64 {
+    unsafe { esp_idf_svc::sys::esp_timer_get_time() }
+}
+
+/// Boot / OTA / touch calibration screen owns the display, or the screen rests.
+fn screen_taken() -> bool {
+    crate::sysui::owns_screen() || crate::touch::calibrating() || crate::tune::asleep()
+}
+
+/// The video for the ILI9488, updated only where it changed. Its SPI bus needs ~230 ms for a full
+/// screen, while in a still scene 4-16 % of it really changes from one picture to the next (measured
+/// 2026-12-22); the rest is coding noise.
+struct TileView {
+    /// The video as last updated, without the overlay (RGB565 as in the framebuffer, PSRAM).
+    vid: Vec<u16>,
+    /// Luma of every 4th pixel of every 4th row at the time its tile was last updated.
+    seen: Vec<u8>,
+    size: (i32, i32),
+    /// Source column / row of every screen column / row.
+    xs: Vec<u16>,
+    ys: Vec<u16>,
+    /// Tile row refreshed whatever happened, so changes under the threshold don't stay for good.
+    band: i32,
+}
+
+/// Luma difference that counts as a change, and how many of a tile's 32 samples must have it.
+const TILE_DIFF: i32 = 10;
+const TILE_HITS: u32 = 2;
+
+impl TileView {
+    fn new() -> Self {
+        TileView { vid: Vec::new(), seen: Vec::new(), size: (0, 0), xs: Vec::new(), ys: Vec::new(), band: 0 }
+    }
+
+    /// Take a new picture. False = unusable size.
+    fn update(&mut self, buf: &[u8], sw: i32, sh: i32, lw: i32, lh: i32, still: bool) -> bool {
+        let (swu, shu) = (sw.max(0) as usize, sh.max(0) as usize);
+        if sw < 2 || sh < 2 || sw % 2 != 0 || sh % 2 != 0 || buf.len() < swu * shu * 3 / 2 {
+            return false;
+        }
+        let all = self.size != (sw, sh) || self.vid.is_empty();
+        if all {
+            // same mapping as scale_i420: cover the screen, centred
+            let (dw, dh) = if sw * lh >= lw * sh { (sw * lh / sh, lh) } else { (lw, sh * lw / sw) };
+            let map = |n: i32, d: i32, s: i32| -> Vec<u16> {
+                let step = ((s as u32) << 16) / d as u32;
+                (0..n).map(|i| ((((i + (d - n) / 2) as u32) * step + step / 2) >> 16).min(s as u32 - 1) as u16).collect()
+            };
+            self.xs = map(lw, dw, sw);
+            self.ys = map(lh, dh, sh);
+            self.vid.resize((lw * lh) as usize, 0);
+            self.seen.resize(((lw / 4 + 1) * (lh / 4 + 1)) as usize, 0);
+            self.size = (sw, sh);
+        }
+        let sstride = (lw / 4 + 1) as usize;
+        // in a still scene pictures come once a second: refresh more per picture
+        let (bands, step) = ((lh + lcd::TILE_H - 1) / lcd::TILE_H, if still { 4 } else { 1 });
+        let mut y = 0;
+        while y < lh {
+            let th = lcd::TILE_H.min(lh - y);
+            let refresh = all || (y / lcd::TILE_H - self.band).rem_euclid(bands) < step;
+            let mut x = 0;
+            while x < lw {
+                let tw = lcd::TILE_W.min(lw - x);
+                let samples = |f: &mut dyn FnMut(usize, u8)| {
+                    for r in (y..y + th).step_by(4) {
+                        let row = &buf[self.ys[r as usize] as usize * swu..][..swu];
+                        for c in (x..x + tw).step_by(4) {
+                            f((r / 4) as usize * sstride + (c / 4) as usize, row[self.xs[c as usize] as usize]);
+                        }
+                    }
+                };
+                let mut hits = 0;
+                if !refresh {
+                    let seen = &self.seen;
+                    samples(&mut |i, v| hits += ((v as i32 - seen[i] as i32).abs() > TILE_DIFF) as u32);
+                }
+                if refresh || hits >= TILE_HITS {
+                    let seen = &mut self.seen;
+                    samples(&mut |i, v| seen[i] = v);
+                    let (u_at, v_at) = (swu * shu, swu * shu + (swu / 2) * (shu / 2));
+                    for r in y..y + th {
+                        let sy = self.ys[r as usize] as usize;
+                        let yr = &buf[sy * swu..][..swu];
+                        let ur = &buf[u_at + (sy / 2) * (swu / 2)..][..swu / 2];
+                        let vr = &buf[v_at + (sy / 2) * (swu / 2)..][..swu / 2];
+                        let dst = &mut self.vid[(r * lw + x) as usize..][..tw as usize];
+                        for (d, &sx) in dst.iter_mut().zip(&self.xs[x as usize..]) {
+                            let sx = sx as usize;
+                            *d = yuv_px(yr[sx], ur[sx / 2], vr[sx / 2]);
+                        }
+                    }
+                }
+                x += tw;
+            }
+            y += th;
+        }
+        self.band = (self.band + step) % bands;
+        true
+    }
+
+    fn show(&mut self, p: &Pic) {
+        let t0 = now_us();
+        if screen_taken() || !self.update(&p.buf, p.w, p.h, crate::board::w(), crate::board::h(), p.still) {
+            return;
+        }
+        let t1 = now_us();
+        lcd::with(|s| {
+            if screen_taken() {
+                return; // came up while this waited for the screen
+            }
+            s.fb().copy_from_slice(&self.vid);
+            ui::overlay(&mut s.canvas(), true);
+            let t2 = now_us();
+            DRAWN_PCT.store(s.flush_changed(), Ordering::Relaxed);
+            for (a, v) in DRAW_US.iter().zip([t1 - t0, t2 - t1, now_us() - t2]) {
+                a.store(v as u32, Ordering::Relaxed);
+            }
+        });
+    }
+}
+
+fn view_task() {
+    let mut tiles = (crate::board::hw().panel() == crate::board::Panel::Ili9488).then(TileView::new);
+    let (mut t_fps, mut n) = (Instant::now(), 0u32);
+    loop {
+        let pic = {
+            let g = PIC.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = PIC_CV.wait_while(g, |p| p.is_none()).unwrap_or_else(|e| e.into_inner());
+            g.take()
+        };
+        let Some(p) = pic else { continue };
+        if !matches!(state(), CamState::Off | CamState::Error) {
+            let t0 = Instant::now();
+            match tiles.as_mut() {
+                Some(t) => t.show(&p),
+                None => show_i420(&p.buf, p.w, p.h),
+            }
+            SHOW_US.store(t0.elapsed().as_micros() as u32, Ordering::Relaxed);
+            n += 1;
+            let el = t_fps.elapsed();
+            if el >= Duration::from_secs(2) {
+                DRAWN_FPS10.store((n as f32 * 10.0 / el.as_secs_f32()) as u32, Ordering::Relaxed);
+                (t_fps, n) = (Instant::now(), 0);
+            }
+        }
+        *SPARE.lock().unwrap_or_else(|e| e.into_inner()) = p.buf;
+    }
+}
+
+/// Delay of the stream: local time minus the sender's RTP time, compared with the smallest
+/// difference seen (= no backlog).
+struct Lag {
+    /// (local time µs, RTP timestamp) of the previous picture.
+    last: Option<(i64, u32)>,
+    /// Sender's time since the first picture, 90 kHz.
+    ticks: i64,
+    /// Smallest local - sender difference, µs.
+    base: i64,
+}
+
+impl Lag {
+    fn new() -> Self {
+        LAG_MS.store(0, Ordering::Relaxed);
+        Lag { last: None, ticks: 0, base: 0 }
+    }
+
+    fn update(&mut self, ts: u32) {
+        let now = unsafe { esp_idf_svc::sys::esp_timer_get_time() };
+        let step = self.last.map(|(t, last_ts)| (now - t, ts.wrapping_sub(last_ts) as i32 as i64));
+        self.last = Some((now, ts));
+        match step {
+            // a jump of more than 10 s = the NVR set its clock: start over
+            Some((dt, d)) if d.abs() < 10 * 90_000 => {
+                self.ticks += d;
+                // +0.1 %: follows the drift between the two clocks (far less than that)
+                self.base += dt / 1000;
+            }
+            _ => {
+                self.ticks = 0;
+                self.base = now;
+            }
+        }
+        let off = now - self.ticks * 100 / 9;
+        self.base = self.base.min(off);
+        LAG_MS.store(((off - self.base) / 1000) as u32, Ordering::Relaxed);
+    }
+}
+
 /// Scale an I420 picture to cover a `lw` x `lh` RGB565 area whose rows are `stride` pixels apart
 /// (aspect kept, overflow cropped on one axis, centred). Nearest neighbour; raw pointers in the inner loop: with bounds checks
 /// and slices it took 23 ms for 240x240, 17 ms without (v0.7.41).
@@ -351,6 +657,7 @@ struct Decoder {
     last_show: Option<Instant>,
     /// Dropping non-key frames: eco view mode, or waiting for a key frame after leaving it.
     skip_p: bool,
+    motion: Motion,
     last_key: Option<Instant>,
     /// Decode / show time and shown pictures in the current fps window.
     dec_t: Duration,
@@ -377,7 +684,7 @@ impl Decoder {
                 return None;
             }
         }
-        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, last_key: None, dec_t: Duration::ZERO, show_t: Duration::ZERO, show_n: 0 })
+        Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, motion: Motion::new(), last_key: None, dec_t: Duration::ZERO, show_t: Duration::ZERO, show_n: 0 })
     }
 
     /// Decode another channel's key frame for a thumbnail. Only one esp_h264 decoder may exist
@@ -454,7 +761,8 @@ impl Decoder {
                 self.skip_p = tune::eco();
             }
             Some(_) => {
-                if tune::eco() {
+                // too far behind: the same dropping catches up at the next key frame
+                if tune::eco() || lag_ms() > LAG_MAX_MS {
                     self.skip_p = true;
                 }
                 if self.skip_p {
@@ -498,7 +806,20 @@ impl Decoder {
                     let due = cap == 0
                         || self.frames == 0
                         || self.last_show.map_or(true, |t| t.elapsed() >= Duration::from_micros((1_000_000 / cap as u64).saturating_sub(5_000)));
-                    if due {
+                    if due && draws_async() {
+                        let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                        if let Some(still) = self.motion.check(pic, w, h) {
+                            submit(pic, w, h, still);
+                        }
+                        // Count from when it was due, not from now: 10 of 15 fps is then really 10
+                        // (every 2nd / 1st picture in turn), not every 2nd = 7.5.
+                        let now = Instant::now();
+                        let period = Duration::from_micros(1_000_000 / cap.max(1) as u64);
+                        self.last_show = Some(match self.last_show {
+                            Some(t) if cap != 0 && now - t < period * 2 => t + period,
+                            _ => now,
+                        });
+                    } else if due {
                         let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
                         step(4);
                         let t0 = Instant::now();
@@ -681,6 +1002,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
     };
     set_state(CamState::Connecting, "Đang chờ khung hình…".into());
     let mut dep = rtsp::Depack::new();
+    let mut lag = Lag::new();
     let mut shown = false;
     while !restarting() {
         step(1);
@@ -699,6 +1021,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
         if !dep.push(sess.packet(at, len), au, sess.pt, &sess.sps_pps) {
             continue;
         }
+        lag.update(dep.au_ts);
         if !d.feed(&mut au[..dep.len]) {
             sess.close();
             return false;
@@ -850,6 +1173,8 @@ fn task() {
         let again = stream_once(&mut d, &mut rx, &cfg);
         drop(d);
         drop(slot);
+        drop_pending();
+        LAG_MS.store(0, Ordering::Relaxed);
         step(0);
         set_fps(0.0);
         if restarting() || again {
@@ -1096,6 +1421,10 @@ fn i420_to_bmp(pic: &[u8], w: usize, h: usize) -> Vec<u8> {
 }
 
 pub fn start() {
+    if draws_async() {
+        // below the decoder and its filter task (4); mostly asleep while SPI sends
+        crate::spawn_psram(c"camview", 8 * 1024, 3, None, view_task);
+    }
     // Decoder is CPU heavy: core 1, below Wi-Fi/lwIP (which live on core 0).
     crate::spawn_psram(c"cam", 12 * 1024, 5, Some(1), task);
 }

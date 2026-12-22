@@ -387,6 +387,11 @@ fn nudge() -> (i32, i32) {
     NUDGE_PATH[((s / NUDGE_S) % NUDGE_PATH.len() as i64) as usize]
 }
 
+/// Something on the video overlay needs more than the once-a-second redraw of a still scene.
+pub fn overlay_busy() -> bool {
+    buttons_shown() || TOAST.lock().unwrap().as_ref().is_some_and(|t| Instant::now() < t.until)
+}
+
 /// Drawn over the video by the cam task, and over the info screen.
 pub fn overlay(c: &mut Canvas, video: bool) {
     if grid_mode() {

@@ -38,6 +38,9 @@ fn bpp(p: Panel) -> i32 {
     }
 }
 const NBUF: usize = 2;
+/// Tile of `flush_changed`.
+pub const TILE_W: i32 = 32;
+pub const TILE_H: i32 = 16;
 
 pub struct Screen {
     /// The drawing buffer (PSRAM; never freed, the screen lives for good). On the DSI panel it is
@@ -61,6 +64,12 @@ pub struct Screen {
     trans: spi_transaction_t,
     /// A transfer was started and polling_end has not succeeded yet.
     in_flight: bool,
+    /// SPI clock, MHz.
+    mhz: i64,
+    /// Copy of what is on the glass, for `flush_changed` (empty until it is first used).
+    sent: Vec<u16>,
+    /// `sent` matches the glass: cleared by every other way of drawing.
+    sent_ok: bool,
     madctl: u8,
     /// Offset of the 240x240 glass in the controller's RAM (x, y).
     gap: (i32, i32),
@@ -301,6 +310,9 @@ pub fn init() -> Result<(), EspError> {
             cmd_buf: ptr::null_mut(),
             trans: Default::default(),
             in_flight: false,
+            mhz: 1,
+            sent: Vec::new(),
+            sent_ok: false,
             madctl: 0,
             gap: (0, 0),
         });
@@ -365,6 +377,9 @@ pub fn init() -> Result<(), EspError> {
             cmd_buf,
             trans: Default::default(),
             in_flight: false,
+            mhz: (hw.spi_mhz as i64).max(1),
+            sent: Vec::new(),
+            sent_ok: false,
             madctl: 0,
             gap: (0, 0),
         };
@@ -586,17 +601,71 @@ impl Screen {
         if w <= 0 || h <= 0 {
             return;
         }
+        self.sent_ok = false;
         let full = w == self.w && h == self.h;
         let t0 = unsafe { esp_timer_get_time() };
         self.send_rect(x, y, w, h);
         if full {
             FRAME_MS.store(((unsafe { esp_timer_get_time() } - t0) / 1000) as u32, Ordering::Relaxed);
         }
+        self.hand_shot();
+        stage(0);
+    }
+
+    /// Push only the TILE_W x TILE_H tiles of the framebuffer that differ from what is on the glass.
+    /// Returns the share of the screen sent, in percent.
+    pub fn flush_changed(&mut self) -> u32 {
+        let (w, h) = (self.w, self.h);
+        if self.sent.len() != self.fb.len() {
+            self.sent = vec![0; self.fb.len()]; // PSRAM
+            self.sent_ok = false;
+        }
+        let all = !self.sent_ok;
+        let mut area = 0;
+        let mut y = 0;
+        while y < h {
+            let th = TILE_H.min(h - y);
+            // neighbouring tiles go out as one rectangle: x0..x1 is the run being collected
+            let mut run: Option<(i32, i32)> = None;
+            let mut x = 0;
+            while x < w {
+                let tw = TILE_W.min(w - x);
+                let mut diff = all;
+                for r in y..y + th {
+                    let at = (r * w + x) as usize;
+                    let (new, old) = (&self.fb[at..at + tw as usize], &mut self.sent[at..at + tw as usize]);
+                    if diff || new != &*old {
+                        diff = true; // rows above this one were equal: nothing to copy there
+                        old.copy_from_slice(new);
+                    }
+                }
+                if diff {
+                    run = Some((run.map_or(x, |r| r.0), x + tw));
+                } else if let Some((x0, x1)) = run.take() {
+                    self.send_rect(x0, y, x1 - x0, th);
+                    area += (x1 - x0) * th;
+                }
+                x += tw;
+            }
+            if let Some((x0, x1)) = run {
+                self.send_rect(x0, y, x1 - x0, th);
+                area += (x1 - x0) * th;
+            }
+            y += th;
+        }
+        // a stuck bus drops rectangles: send everything once it moves again
+        self.sent_ok = !SPI_HUNG.load(Ordering::Relaxed);
+        self.hand_shot();
+        stage(0);
+        (area * 100 / (w * h)) as u32
+    }
+
+    /// Give a waiting `screenshot_bmp` the framebuffer.
+    fn hand_shot(&self) {
         if SHOT_REQ.swap(false, Ordering::AcqRel) {
             *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.fb.to_vec());
             SHOT_CV.notify_all();
         }
-        stage(0);
     }
 
     fn send_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
@@ -634,7 +703,13 @@ impl Screen {
             if !self.start(true, self.dma[bi] as *const u8, len, !last) {
                 return;
             }
+            let sent_at = unsafe { esp_timer_get_time() };
             if last {
+                // asleep for the whole ticks left, `finish` waits out the rest
+                let left = len as i64 * 8 / self.mhz - unsafe { esp_timer_get_time() - sent_at };
+                if left >= 1000 {
+                    unsafe { vTaskDelay(ms_to_ticks((left / 1000) as u32)) };
+                }
                 break;
             }
             // fill the other strip while this one goes out
@@ -645,10 +720,11 @@ impl Screen {
             self.fill_strip(bi, x, y, w, next_r, next_n);
             r = next_r;
             n = next_n;
-            // A full strip takes ~0.8 ms on the wire: sleep to the next tick instead of
-            // spinning in polling_end for most of it.
+            // Sleep while the strip is on the wire (0.8 ms ST7789 at 80 MHz, 6 ms ILI9488 at
+            // 15 MHz) instead of spinning in polling_end; whole ticks only, so never too long.
             if len >= self.strip_bytes / 2 {
-                unsafe { vTaskDelay(1) };
+                let left = len as i64 * 8 / self.mhz - unsafe { esp_timer_get_time() - sent_at };
+                unsafe { vTaskDelay(ms_to_ticks((left / 1000).max(1) as u32)) };
             }
         }
         stage(3);

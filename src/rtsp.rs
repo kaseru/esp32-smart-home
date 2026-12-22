@@ -513,11 +513,13 @@ pub struct Depack {
     has_idr: bool,
     last_seq: Option<u16>,
     ts: Option<u32>,
+    /// RTP timestamp (90 kHz) of the last complete unit.
+    pub au_ts: u32,
 }
 
 impl Depack {
     pub fn new() -> Self {
-        Depack { len: 0, broken: false, in_fu: false, has_sps: false, has_idr: false, last_seq: None, ts: None }
+        Depack { len: 0, broken: false, in_fu: false, has_sps: false, has_idr: false, last_seq: None, ts: None, au_ts: 0 }
     }
 
     fn clear(&mut self) {
@@ -626,6 +628,7 @@ impl Depack {
             return false;
         }
         self.ts = None;
+        self.au_ts = ts;
         if self.broken || self.len == 0 {
             self.clear();
             return false;

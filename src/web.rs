@@ -307,6 +307,12 @@ fn status_json() -> String {
         "key_int": (cam::key_interval() * 10.0).round() / 10.0,
         "dec_us": cam::dec_us().0,
         "show_us": cam::dec_us().1,
+        // how far the picture is behind the NVR
+        "lag_ms": cam::lag_ms(),
+        // SPI panels: pictures drawn per second and the share of the screen sent for each, %
+        "drawn_fps": cam::drawn().0,
+        "drawn_pct": cam::drawn().1,
+        "draw_us": cam::draw_us(),
         "wifi_txp": c.wifi_txp,
         "show_cam": c.show_cam != 0,
         "show_bat": c.show_bat != 0,
