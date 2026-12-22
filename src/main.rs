@@ -26,6 +26,8 @@ mod net;
 mod notify;
 mod nvr;
 mod motion;
+#[cfg(esp32p4)]
+mod ppa;
 mod presence;
 mod printer;
 mod rtsp;

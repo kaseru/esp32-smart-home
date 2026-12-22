@@ -117,6 +117,10 @@ mod eye {
     const STEP: usize = 4;
     /// Time from one picture to the next.
     const PERIOD: Duration = Duration::from_millis(200);
+    /// At least this long between two pictures, asleep and without the flash lock (eye_arm). In dim light a
+    /// picture takes longer than PERIOD; without a pause this thread took the lock again at once, and the main
+    /// thread (same core, lower priority) never got to write its settings: "Panel bị kẹt" for minutes (v0.7.92).
+    const PAUSE: Duration = Duration::from_millis(50);
     /// Lines per frame: 1164 = 33 ms. Longer exposures stretch the frame, up to ~100 ms.
     const VTS_MIN: u32 = 1164;
     const EXP_MAX: u32 = 3400;
@@ -283,7 +287,7 @@ mod eye {
         log::info!("eye: watching");
         let mut next = std::time::Instant::now();
         while wanted() {
-            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()).max(PAUSE));
             next = std::time::Instant::now() + PERIOD;
             let Some(px) = s.shoot() else {
                 log::warn!("eye: no picture from the camera");

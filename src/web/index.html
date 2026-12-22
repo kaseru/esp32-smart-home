@@ -373,16 +373,13 @@ dialog.rule .df{margin-top:0}
 .nt-found .row1 .t{flex:1;min-width:0}
 
 /* ---- cameras */
-.cams{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
-.cam{display:flex;flex-direction:column;min-width:0;padding:0;border:1px solid var(--border);border-radius:10px;background:var(--card);color:inherit;font:inherit;
+.cams{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
+.cam{display:flex;align-items:center;gap:10px;min-width:0;min-height:52px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:inherit;font:inherit;
   text-align:left;cursor:pointer;overflow:hidden;transition:border-color .12s,box-shadow .12s}
 .cam:hover{border-color:var(--input)}
 .cam[aria-pressed=true]{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.cam .i{flex:none;color:var(--muted-fg)}.cam[aria-pressed=true] .i{color:var(--primary)}
 .cam:disabled{cursor:progress}
-.cam .thumb{position:relative;aspect-ratio:16/9;display:grid;place-items:center;background:var(--muted);color:var(--muted-fg);font-size:12px;line-height:16px;padding:0 12px;text-align:center}
-.cam .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cam .thumb:has(img){padding:0}
-.cam .thumb .badge{position:absolute;top:8px;left:8px;z-index:1;background:var(--card);box-shadow:var(--shadow)}
 .col{display:grid;gap:16px;min-width:0}
 .reset-note{margin-top:4px;color:var(--warning)}
 .log-h{margin:16px 0 8px;font-size:14px;line-height:20px;font-weight:600}
@@ -444,9 +441,8 @@ dialog.rule .df{margin-top:0}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
   border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
 @media (max-width:1100px){.pv{grid-template-columns:minmax(0,1fr)}}
-.cam .cap{display:flex;min-width:0;align-items:center;gap:8px;padding:10px 12px;min-height:40px}
-.cam .cap .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-.cam.skel-t .cap .n{color:transparent;background:var(--muted);border-radius:6px;flex:0 1 60%}
+.cam .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.cam.skel-t .n{color:transparent;background:var(--muted);border-radius:6px;flex:0 1 60%}
 .switch{display:inline-flex;align-items:center;gap:10px;min-height:36px;padding:0;border:0;background:none;color:var(--fg);
   font:500 14px/20px inherit;font-family:inherit;cursor:pointer;text-align:left}
 .switch .tr{position:relative;flex:none;width:36px;height:20px;border-radius:999px;background:var(--input);transition:background-color .12s}
@@ -602,7 +598,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   .hk-pair{flex-direction:column;align-items:flex-start;padding:14px 16px}.hk-acc{padding:0 16px}.hk-sub{padding:14px 16px 4px}
   #hk-act .hint{flex:1 1 100%}
   .grid2,.grid3,.grid4{grid-template-columns:1fr}
-  .cams{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cam .cap{padding:8px 10px}
+  
   .group>summary{padding:14px 16px}.group .body{padding:4px 16px 16px}
   .group>summary .val{display:none}
   .savebar{padding:12px 16px;flex-wrap:wrap}.savebar .t{flex-basis:100%}
@@ -799,7 +795,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
   <section class="page hidden" id="p-cam" aria-labelledby="h-cam">
     <div class="page-h">
       <div class="t"><h1 id="h-cam">Camera</h1><p class="muted" id="cam-sub">Chọn camera để xem trên màn hình thiết bị</p></div>
-      <button id="cam-reload" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Tải lại ảnh</button>
+      <button id="cam-reload" class="btn" type="button"><svg class="i"><use href="#i-refresh"/></svg>Tải lại danh sách</button>
     </div>
     <div class="tabs" role="tablist" aria-label="Mục cài đặt" data-page="cam"><button type="button" role="tab" id="tab-cam-list" data-t="list" aria-selected="false" tabindex="-1">Camera<span class="dot hidden" id="tdot-cam-list"></span></button><button type="button" role="tab" id="tab-cam-sub" data-t="sub" aria-selected="false" tabindex="-1">Luồng phụ<span class="dot hidden" id="tdot-cam-sub"></span></button></div>
     <section data-t="list" class="card" aria-label="Danh sách camera">
@@ -2108,7 +2104,7 @@ let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
 const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
   clk: 'Giờ có giây, thứ, ngày và ngày âm lịch. Chạm để mở lịch tháng, ngày lễ và sự kiện.', dev: 'Mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ và độ ẩm.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
-  cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ảnh chụp của kênh khác cần bo P4; trước đó ô hiện số kênh.' };
+  cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ô hiện số kênh, chạm để xem kênh đó.' };
 // widgets of the same device: one Zigbee node or one Tuya device
 const gdDev = (w) => w.src === 'zgw' ? 'z' + w.thing.split('-')[0] : 't' + (w.cid || '');
 function gdDevs() {
@@ -4121,15 +4117,14 @@ $('pr-go').onclick = async () => {
   }
 };
 
-// ---------- cameras (thumbnails load one by one, only on open / "Tải lại ảnh")
+// ---------- cameras
 let cams = [], camRun = 0;
 function camTile(c) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'cam'; b.dataset.ch = c.ch;
-  const th = document.createElement('div'); th.className = 'thumb'; th.append(Object.assign(document.createElement('div'), { className: 'spin sm' }));
-  const cap = document.createElement('div'); cap.className = 'cap';
+  b.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-video"/></svg>';
   const n = document.createElement('span'); n.className = 'n'; n.textContent = c.name ? `${c.ch}. ${c.name}` : `Kênh ${c.ch}`; n.title = n.textContent;
-  cap.append(n); b.append(th, cap);
+  b.append(n);
   b.onclick = () => pickCamera(c.ch);
   return b;
 }
@@ -4138,30 +4133,10 @@ function markCamera() {
     const on = +b.dataset.ch === cfg.nvr_channel;
     b.setAttribute('aria-pressed', on);
     b.querySelector('.badge')?.remove();
-    if (on) b.querySelector('.thumb').append(badge('Đang xem', 'ok'));
+    if (on) b.append(badge('Đang xem', 'ok'));
   });
 }
-// fetched (not <img src>) so the reason the NVR gave is shown instead of a bare "failed"
-async function loadThumb(tile, ch, run, fresh) {
-  if (run !== camRun) return;
-  const th = tile.querySelector('.thumb'), badges = () => th.querySelectorAll('.badge');
-  try {
-    const r = await api(`/api/snapshot?ch=${ch}${fresh ? '&fresh=1' : ''}&t=${Date.now()}`);
-    if (!r.ok) throw new Error(await r.text());
-    const url = URL.createObjectURL(await r.blob()), img = new Image();
-    img.alt = `Ảnh camera kênh ${ch}`;
-    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('Đầu thu trả về ảnh hỏng')); img.src = url; });
-    const old = th.querySelector('img');
-    if (old) URL.revokeObjectURL(old.src);
-    th.replaceChildren(img, ...badges());
-  } catch (e) {
-    if (e.message === 'login') return;
-    const m = e.message || 'Không tải được ảnh';
-    th.title = m; th.replaceChildren(m.length > 90 ? m.slice(0, 88) + '…' : m, ...badges());
-  }
-}
-// fresh: ask the NVR again even for channels that just failed (the device remembers those 10 min)
-async function loadCameras(fresh = false) {
+async function loadCameras() {
   const run = ++camRun, grid = $('cam-grid'), btn = $('cam-reload');
   show('cam-err', false); show('cam-empty', !cfg.nvr_host); show('cam-grid', !!cfg.nvr_host); btn.disabled = !cfg.nvr_host;
   if (!cfg.nvr_host) return;
@@ -4174,7 +4149,6 @@ async function loadCameras(fresh = false) {
     cams = d.list; cfg.nvr_channel = d.current;
     $('cam-sub').textContent = `${cams.length} camera trên đầu thu. Chọn một camera để xem trên màn hình thiết bị.`;
     grid.replaceChildren(...cams.map(camTile)); markCamera();
-    for (const c of cams) await loadThumb(grid.querySelector(`[data-ch="${c.ch}"]`), c.ch, run, fresh);
   } catch (e) {
     if (e.message === 'login') return;
     cams = []; grid.replaceChildren(); show('cam-grid', false);
@@ -4197,7 +4171,7 @@ function fillShowCam() {
   const on = cfg.show_cam !== 0;
   $('show-cam').setAttribute('aria-checked', on); $('show-bat').setAttribute('aria-checked', cfg.show_bat !== 0);
   $('show-cam-h').textContent = on ? 'Tắt để thiết bị ngừng nhận hình (mát hơn), cả màn hình dành cho widget.'
-    : 'Camera đang tắt: thiết bị không nhận hình, màn hình hiện các widget. Ảnh dưới đây vẫn xem được.';
+    : 'Camera đang tắt: thiết bị không nhận hình, màn hình hiện các widget.';
 }
 $('show-cam').onclick = async () => {
   const b = $('show-cam'), v = cfg.show_cam !== 0 ? 0 : 1;
@@ -4241,7 +4215,7 @@ async function loadScreen() {
   } finally { btn.disabled = false; fr.removeAttribute('aria-busy'); }
 }
 $('scr-reload').onclick = loadScreen;
-$('cam-reload').onclick = () => loadCameras(true);
+$('cam-reload').onclick = loadCameras;
 $('cam-retry').onclick = loadCameras;
 
 // ---------- config form

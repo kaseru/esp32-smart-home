@@ -70,17 +70,15 @@ const STALL_MS: u32 = 20_000;
 /// flash log (like lcd::STAGE for the screen).
 static STEP: AtomicU8 = AtomicU8::new(0);
 static STEP_SINCE: AtomicU32 = AtomicU32::new(0);
-const STEPS: [&str; 10] = [
+const STEPS: [&str; 8] = [
     "nghỉ / chờ thử lại",
     "chờ gói RTSP từ đầu thu",
     "ráp gói RTP thành khung",
     "giải mã H.264 (esp_h264_dec_process)",
     "đổi màu và vẽ ra màn hình",
     "chuyển ảnh cho trang web",
-    "giải mã ảnh của kênh khác",
-    "chờ quyền dùng bộ giải mã",
-    "mở kết nối RTSP",
     "mở bộ giải mã",
+    "mở kết nối RTSP",
 ];
 fn step(s: u8) {
     if STEP.swap(s, Ordering::Relaxed) != s {
@@ -200,6 +198,13 @@ pub fn fps() -> f32 {
 pub fn dec_us() -> (u32, u32) {
     (DEC_US.load(Ordering::Relaxed), SHOW_US.load(Ordering::Relaxed))
 }
+/// What scales the camera picture: the P4's picture scaler or the CPU.
+pub fn scaler() -> &'static str {
+    #[cfg(esp32p4)]
+    return crate::ppa::label();
+    #[cfg(not(esp32p4))]
+    "cpu"
+}
 /// How far the picture is behind the NVR, ms.
 pub fn lag_ms() -> u32 {
     LAG_MS.load(Ordering::Relaxed)
@@ -249,45 +254,53 @@ fn yuv_px(y: u8, u: u8, v: u8) -> u16 {
 
 /// Scale an I420 picture to cover the whole screen (keeping aspect, cropping the overflow on one
 /// axis, centred) and push it.
-fn show_i420(buf: &[u8], sw: i32, sh: i32) {
-    if crate::sysui::owns_screen() || crate::touch::calibrating() {
-        return; // boot / OTA / touch calibration screen owns the display
-    }
-    if crate::tune::asleep() {
-        return; // screen resting: key frames are decoded (picture at once on wake) but not drawn
+/// False = not drawn: something else has the screen.
+fn show_i420(buf: &[u8], sw: i32, sh: i32) -> bool {
+    // boot / OTA / touch calibration, or the screen rests: key frames are decoded (picture at once on
+    // wake) but not drawn
+    if screen_taken() {
+        return false;
     }
     let (lw, lh) = (crate::board::w(), crate::board::h());
     if ui::grid_mode() {
         if crate::grid::animating() {
-            return offer(buf, sw, sh); // the zoom animation draws it
+            offer(buf, sw, sh); // the zoom animation draws it
+            return false;
         }
         // 7" tile grid: the picture goes into the camera tile (or the whole screen when zoomed)
-        let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return };
-        lcd::with(|s| {
+        let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return false };
+        return lcd::with(|s| {
             if crate::sysui::owns_screen() || crate::detail::is_open() || crate::grid::animating() {
-                return; // came up while this waited for the screen
+                return false; // came up while this waited for the screen
             }
             let full = (w, h) == (lw, lh);
             if full {
                 s.begin_back(); // takes ~50 ms: drawn in view, every picture would tear
             }
-            scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
+            #[cfg(esp32p4)]
+            let done = crate::ppa::draw(buf, sw, sh, s.fb(), (x, y, w, h));
+            #[cfg(not(esp32p4))]
+            let done = false;
+            if !done {
+                scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
+            }
             if full {
                 s.flush_all();
             } else {
                 s.flush(x, y, w, h);
             }
+            true
         });
-        return;
     }
     lcd::with(|s| {
         if crate::sysui::owns_screen() {
-            return;
+            return false;
         }
         scale_i420(buf, sw, sh, s.fb(), lw, lw, lh);
         ui::overlay(&mut s.canvas(), true);
         s.flush_all();
-    });
+        true
+    })
 }
 
 /// A picture at its own size, framebuffer pixels.
@@ -340,8 +353,15 @@ struct Pic {
     still: bool,
 }
 
-/// Tells whether anything moved since the last picture handed to camview. In a still scene, drawing
-/// 7 times a second only copied and compared unchanged memory: ~20 % of a core and a warmer chip.
+/// Set by the 7" grid when it painted over the camera tile: the next picture is drawn even if nothing moved.
+static REDRAW: AtomicBool = AtomicBool::new(false);
+pub fn redraw() {
+    REDRAW.store(true, Ordering::Release);
+}
+
+/// Tells whether anything moved since the last picture drawn (SPI panels: handed to camview). In a still
+/// scene, drawing 7 times a second only copied and compared unchanged memory: ~20 % of a core on the S3,
+/// ~35 % on the P4, and a warmer chip.
 struct Motion {
     /// Luma of every 4th pixel of every 4th row of the last picture handed over.
     seen: Vec<u8>,
@@ -353,6 +373,11 @@ struct Motion {
 impl Motion {
     fn new() -> Self {
         Motion { seen: Vec::new(), size: (0, 0), sec: 0 }
+    }
+
+    /// The last picture did not reach the screen: draw the next one.
+    fn forget(&mut self) {
+        self.size = (0, 0);
     }
 
     /// None = no need to draw this picture, Some(still) = draw it.
@@ -422,7 +447,7 @@ fn drop_pending() {
     PIC.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
-/// Pictures drawn per second x10, and the share of the screen sent per picture (%).
+/// Pictures drawn per second x10, and (SPI panels) the share of the screen sent per picture (%).
 static DRAWN_FPS10: AtomicU32 = AtomicU32::new(0);
 static DRAWN_PCT: AtomicU32 = AtomicU32::new(0);
 /// (pictures drawn per second, share of the screen sent for each, %); 0 when not measured.
@@ -571,7 +596,9 @@ fn view_task() {
             let t0 = Instant::now();
             match tiles.as_mut() {
                 Some(t) => t.show(&p),
-                None => show_i420(&p.buf, p.w, p.h),
+                None => {
+                    show_i420(&p.buf, p.w, p.h);
+                }
             }
             SHOW_US.store(t0.elapsed().as_micros() as u32, Ordering::Relaxed);
             n += 1;
@@ -730,34 +757,6 @@ impl Decoder {
         Some(Decoder { dec, have_sps: false, frames: 0, fps_t0: Instant::now(), fps_n: 0, last_show: None, skip_p: false, motion: Motion::new(), last_key: None, dec_t: Duration::ZERO, show_t: Duration::ZERO, show_n: 0 })
     }
 
-    /// Decode another channel's key frame for a thumbnail. Only one esp_h264 decoder may exist
-    /// at a time (a second one froze the live view), so the live one is closed, the picture
-    /// decoded, and the live one reopened; it then waits for the next key frame of its own
-    /// stream. False = the live decoder could not be reopened.
-    fn decode_foreign(&mut self, mut key: Vec<u8>) -> bool {
-        unsafe {
-            esp_h264_dec_close(self.dec);
-            esp_h264_dec_del(self.dec);
-        }
-        let r = decode_bmp(&mut key);
-        *FOREIGN_RES.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-        FOREIGN_CV.notify_all();
-        match Decoder::open() {
-            Some(mut d) => {
-                self.dec = d.dec;
-                d.dec = core::ptr::null_mut();
-                core::mem::forget(d);
-                self.have_sps = false;
-                self.skip_p = false;
-                true
-            }
-            None => {
-                self.dec = core::ptr::null_mut();
-                false
-            }
-        }
-    }
-
     fn resolution(&self) -> (i32, i32) {
         let mut ph: esp_h264_dec_param_sw_handle_t = core::ptr::null_mut();
         let mut res = esp_h264_resolution_t { width: 0, height: 0 };
@@ -771,15 +770,6 @@ impl Decoder {
 
     /// Returns false on a fatal stream problem (message already set).
     fn feed(&mut self, au: &mut [u8]) -> bool {
-        // (taken out first: the lock must not be held while decoding)
-        let foreign = FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(key) = foreign {
-            step(6);
-            if !self.decode_foreign(key) {
-                set_state(CamState::Error, "Không mở lại được bộ giải mã".into());
-                return false;
-            }
-        }
         // Find the first NAL; wait for an SPS before feeding anything.
         if !self.have_sps {
             match sps_profile(au) {
@@ -850,10 +840,24 @@ impl Decoder {
                         || crate::grid::animating()
                         || self.frames == 0
                         || self.last_show.map_or(true, |t| t.elapsed() >= Duration::from_micros((1_000_000 / cap as u64).saturating_sub(5_000)));
-                    if due && draws_async() {
+                    if due {
                         let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
+                        if REDRAW.swap(false, Ordering::AcqRel) {
+                            self.motion.forget();
+                        }
                         if let Some(still) = self.motion.check(pic, w, h) {
-                            submit(pic, w, h, still);
+                            if draws_async() {
+                                submit(pic, w, h, still);
+                            } else {
+                                step(4);
+                                let t0 = Instant::now();
+                                if show_i420(pic, w, h) {
+                                    self.show_t += t0.elapsed();
+                                    self.show_n += 1;
+                                } else {
+                                    self.motion.forget();
+                                }
+                            }
                         }
                         // Count from when it was due, not from now: 10 of 15 fps is then really 10
                         // (every 2nd / 1st picture in turn), not every 2nd = 7.5.
@@ -863,14 +867,6 @@ impl Decoder {
                             Some(t) if cap != 0 && now - t < period * 2 => t + period,
                             _ => now,
                         });
-                    } else if due {
-                        let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
-                        step(4);
-                        let t0 = Instant::now();
-                        show_i420(pic, w, h);
-                        self.show_t += t0.elapsed();
-                        self.show_n += 1;
-                        self.last_show = Some(Instant::now());
                     }
                     self.frames += 1;
                     self.fps_n += 1;
@@ -887,6 +883,9 @@ impl Decoder {
             set_fps(self.fps_n as f32 / el.as_secs_f32());
             if self.fps_n > 0 {
                 DEC_US.store((self.dec_t.as_micros() / self.fps_n as u128) as u32, Ordering::Relaxed);
+            }
+            if !draws_async() {
+                DRAWN_FPS10.store((self.show_n as f32 * 10.0 / el.as_secs_f32()) as u32, Ordering::Relaxed);
             }
             if self.show_n > 0 {
                 SHOW_US.store((self.show_t.as_micros() / self.show_n as u128) as u32, Ordering::Relaxed);
@@ -1026,7 +1025,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
     let path = format!("/cam/realmonitor?channel={}&subtype={}", cfg.nvr_channel, cfg.nvr_subtype);
     let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
     let (rb, au) = rx.split_at_mut(RTSP_RB);
-    step(8);
+    step(7);
     let mut sess = match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)) {
         Ok(s) => s,
         Err(rtsp::Error::Connect(e)) => {
@@ -1204,11 +1203,8 @@ fn task() {
             continue;
         }
         set_state(CamState::Connecting, "Đang kết nối camera…".into());
-        step(7);
-        let slot = DEC_SLOT.lock().unwrap_or_else(|e| e.into_inner());
-        step(9);
+        step(6);
         let Some(mut d) = Decoder::open() else {
-            drop(slot);
             set_state(CamState::Error, "Không mở được bộ giải mã".into());
             sleep_ms(5000);
             continue;
@@ -1216,7 +1212,6 @@ fn task() {
         let t0 = Instant::now();
         let again = stream_once(&mut d, &mut rx, &cfg);
         drop(d);
-        drop(slot);
         drop_pending();
         LAG_MS.store(0, Ordering::Relaxed);
         step(0);
@@ -1244,42 +1239,10 @@ fn task() {
     }
 }
 
-// ---------------------------------------------------------------- picture of a channel
-//
-// The NVR refuses snapshot.cgi to an account that may still watch the stream, so the web page's
-// camera thumbnails come from the stream itself:
-// - the channel on screen: the next picture the live decoder puts out (handed over like
-//   lcd::screenshot_bmp);
-// - any other channel: the first key frame of its sub-stream over RTSP. Only one esp_h264
-//   decoder may exist at a time (a second instance next to the live one froze the live view
-//   for good, v0.7.9), so whoever holds DEC_SLOT decodes it: the cam task between two of its
-//   own frames, or the grab thread itself when no live decoder is open.
-
-/// Held for as long as a decoder instance exists.
-static DEC_SLOT: Mutex<()> = Mutex::new(());
-/// Set by `grab_bmp`: the live decoder converts its next picture into GRAB.
-static GRAB_REQ: AtomicBool = AtomicBool::new(false);
-static GRAB: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-static GRAB_CV: std::sync::Condvar = std::sync::Condvar::new();
-/// Another channel's key frame waiting for the cam task, and the result.
-static FOREIGN: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-static FOREIGN_RES: Mutex<Option<Result<Vec<u8>, String>>> = Mutex::new(None);
-static FOREIGN_CV: std::sync::Condvar = std::sync::Condvar::new();
-/// One grab of another channel at a time (each holds an RTSP session and ~0.3 MB of PSRAM).
-static GRAB_BUSY: AtomicBool = AtomicBool::new(false);
-/// Access-unit buffer of a grab: a sub-stream key frame is well under this.
-const GRAB_AU: usize = 192 * 1024;
-/// Width of the picture returned (scaled down, aspect kept).
-const GRAB_W: usize = 320;
-/// Give up when no key frame has arrived by then (they come every 1-4 s).
-const GRAB_WAIT: Duration = Duration::from_secs(8);
+// ---------------------------------------------------------------- picture for the web preview
 
 /// Called by the live decoder for every picture.
 fn hand_over(pic: &[u8], w: i32, h: i32) {
-    if GRAB_REQ.swap(false, Ordering::AcqRel) {
-        *GRAB.lock().unwrap_or_else(|e| e.into_inner()) = Some(i420_to_bmp(pic, w as usize, h as usize));
-        GRAB_CV.notify_all();
-    }
     let size = PREV_REQ.swap(0, Ordering::AcqRel);
     if size != 0 {
         let (pw, ph) = ((size >> 16) as i32, (size & 0xFFFF) as i32);
@@ -1309,159 +1272,6 @@ pub fn frame_for(w: i32, h: i32) -> Option<Vec<u16>> {
         .unwrap_or_else(|e| e.into_inner());
     PREV_REQ.store(0, Ordering::Release);
     g.take()
-}
-
-/// A picture of channel `ch` (1-based) as a 24-bit BMP, at most GRAB_W wide.
-pub fn grab_bmp(ch: u8) -> Result<Vec<u8>, String> {
-    let cfg = config::get();
-    if ch == cfg.nvr_channel && cfg.show_cam != 0 {
-        if state() != CamState::Playing {
-            return Err(format!("Kênh {ch} đang xem nhưng chưa có hình ({})", message()));
-        }
-        let mut g = GRAB.lock().unwrap_or_else(|e| e.into_inner());
-        *g = None;
-        GRAB_REQ.store(true, Ordering::Release);
-        let (mut g, _) = GRAB_CV
-            .wait_timeout_while(g, Duration::from_secs(5), |b| b.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        GRAB_REQ.store(false, Ordering::Release);
-        return g.take().ok_or_else(|| "Không lấy được khung hình đang xem".into());
-    }
-    if GRAB_BUSY.swap(true, Ordering::Acquire) {
-        return Err("Đang chụp kênh khác".into());
-    }
-    let (tx, rx) = std::sync::mpsc::channel();
-    // own thread with a PSRAM stack: the RTSP client and the decoder are too deep for the web
-    // server's stack
-    crate::spawn_psram(c"grab", 12 * 1024, 4, None, move || {
-        let r = grab_other(&cfg, ch);
-        if let Err(e) = &r {
-            log::warn!("grab ch{ch}: {e}");
-        }
-        GRAB_BUSY.store(false, Ordering::Release);
-        let _ = tx.send(r);
-    });
-    rx.recv_timeout(GRAB_WAIT + Duration::from_secs(15))
-        .unwrap_or_else(|_| Err("Hết thời gian chờ ảnh".into()))
-}
-
-fn grab_other(cfg: &Config, ch: u8) -> Result<Vec<u8>, String> {
-    let key = key_frame(cfg, ch)?;
-    // No live decoder open: decode here.
-    if let Ok(_slot) = DEC_SLOT.try_lock() {
-        let mut key = key;
-        return decode_bmp(&mut key);
-    }
-    // The live decoder takes it between two of its own frames.
-    let mut res = FOREIGN_RES.lock().unwrap_or_else(|e| e.into_inner());
-    *res = None;
-    *FOREIGN.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
-    let (mut res, _) = FOREIGN_CV
-        .wait_timeout_while(res, Duration::from_secs(8), |r| r.is_none())
-        .unwrap_or_else(|e| e.into_inner());
-    FOREIGN.lock().unwrap_or_else(|e| e.into_inner()).take(); // not picked up: withdraw it
-    res.take().unwrap_or_else(|| Err("Bộ giải mã đang bận, thử lại sau".into()))
-}
-
-/// The first key frame (with SPS/PPS) of channel `ch`'s sub-stream, Annex-B.
-fn key_frame(cfg: &Config, ch: u8) -> Result<Vec<u8>, String> {
-    let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
-    let path = format!("/cam/realmonitor?channel={ch}&subtype=1");
-    let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
-    let mut buf = vec![0u8; RTSP_RB + GRAB_AU]; // PSRAM
-    let (rb, au) = buf.split_at_mut(RTSP_RB);
-    let mut sess = rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)).map_err(|e| match e {
-        rtsp::Error::Rtsp(_, 401) | rtsp::Error::Http(401) => "Sai tài khoản/mật khẩu đầu thu".to_string(),
-        rtsp::Error::Io(_) => format!("Đầu thu không trả lời luồng phụ kênh {ch} (camera mất kết nối?)"),
-        e => format!("Không mở được luồng phụ kênh {ch} ({e:?})"),
-    })?;
-    if let Some(Err(p)) = sps_profile(&sess.sps_pps) {
-        sess.close();
-        return Err(format!("Luồng phụ kênh {ch} là H.264 {p}; thiết bị chỉ giải mã được H.264B (đổi trên đầu thu)"));
-    }
-    let t0 = Instant::now();
-    let mut dep = rtsp::Depack::new();
-    let res = loop {
-        if t0.elapsed() > GRAB_WAIT {
-            break Err(format!("Kênh {ch}: không nhận được khung hình chính sau {} s", GRAB_WAIT.as_secs()));
-        }
-        let (at, len) = match sess.next_rtp() {
-            Ok(p) => p,
-            Err(e) => break Err(format!("Mất luồng phụ kênh {ch} ({e:?})")),
-        };
-        if dep.push(sess.packet(at, len), au, sess.pt, &sess.sps_pps) && first_slice(&au[..dep.len]) == Some(5) {
-            break Ok(au[..dep.len].to_vec());
-        }
-    };
-    sess.close();
-    res
-}
-
-/// Decode one key frame (the caller holds DEC_SLOT) and turn it into a BMP.
-fn decode_bmp(au: &mut [u8]) -> Result<Vec<u8>, String> {
-    if let Some(Err(p)) = sps_profile(au) {
-        return Err(format!("Luồng phụ là H.264 {p}; thiết bị chỉ giải mã được H.264B (đổi trên đầu thu)"));
-    }
-    let d = Decoder::open().ok_or("Không mở được bộ giải mã")?;
-    let mut inp = esp_h264_dec_in_frame_t {
-        raw_data: esp_h264_pkt_t { buffer: au.as_mut_ptr(), len: au.len() as u32 },
-        consume: 0,
-        dts: 0,
-        pts: 0,
-    };
-    while inp.raw_data.len > 0 {
-        let mut out: esp_h264_dec_out_frame_t = unsafe { core::mem::zeroed() };
-        if unsafe { esp_h264_dec_process(d.dec, &mut inp, &mut out) } != esp_h264_err_t_ESP_H264_ERR_OK {
-            return Err("Khung hình chính bị lỗi, không giải mã được".into());
-        }
-        if out.out_size > 0 {
-            let (w, h) = d.resolution();
-            if w >= 16 && h >= 16 && out.out_size as i32 >= w * h * 3 / 2 {
-                let pic = unsafe { core::slice::from_raw_parts(out.outbuf, out.out_size as usize) };
-                return Ok(i420_to_bmp(pic, w as usize, h as usize));
-            }
-        }
-        if inp.consume == 0 {
-            break;
-        }
-        unsafe { inp.raw_data.buffer = inp.raw_data.buffer.add(inp.consume as usize) };
-        inp.raw_data.len -= inp.consume;
-    }
-    Err("Bộ giải mã không trả ra hình".into())
-}
-
-/// I420 picture -> 24-bit top-down BMP, scaled (nearest) to at most GRAB_W wide.
-fn i420_to_bmp(pic: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let ow = w.min(GRAB_W);
-    let oh = (h * ow / w).max(1);
-    let stride = (ow * 3 + 3) & !3;
-    let data = stride * oh;
-    let mut b = Vec::with_capacity(54 + data);
-    b.extend_from_slice(b"BM");
-    for v in [(54 + data) as u32, 0, 54, 40, ow as u32] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    b.extend_from_slice(&(-(oh as i32)).to_le_bytes()); // negative height = top-down rows
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&24u16.to_le_bytes());
-    for v in [0u32, data as u32, 2835, 2835, 0, 0] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    let (y_pl, rest) = pic.split_at(w * h);
-    let (u_pl, v_pl) = rest.split_at((w / 2) * (h / 2));
-    let clamp = |v: i32| (v >> 8).clamp(0, 255) as u8;
-    for y in 0..oh {
-        let sy = y * h / oh;
-        for x in 0..ow {
-            let sx = x * w / ow;
-            let c = 298 * (y_pl[sy * w + sx] as i32 - 16) + 128;
-            let ci = (sy / 2) * (w / 2) + sx / 2;
-            let (u, v) = (u_pl[ci] as i32 - 128, v_pl[ci] as i32 - 128);
-            b.extend_from_slice(&[clamp(c + 516 * u), clamp(c - 100 * u - 208 * v), clamp(c + 409 * v)]);
-        }
-        b.resize(b.len() + stride - ow * 3, 0);
-    }
-    b
 }
 
 pub fn start() {

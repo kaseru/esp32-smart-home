@@ -311,9 +311,10 @@ fn status_json() -> String {
         "key_int": (cam::key_interval() * 10.0).round() / 10.0,
         "dec_us": cam::dec_us().0,
         "show_us": cam::dec_us().1,
+        "scaler": cam::scaler(),
         // how far the picture is behind the NVR
         "lag_ms": cam::lag_ms(),
-        // SPI panels: pictures drawn per second and the share of the screen sent for each, %
+        // pictures drawn per second; SPI panels: the share of the screen sent for each, %
         "drawn_fps": cam::drawn().0,
         "drawn_pct": cam::drawn().1,
         "draw_us": cam::draw_us(),
@@ -365,81 +366,6 @@ fn query_param<'a>(uri: &'a str, key: &str) -> Option<&'a str> {
         .filter_map(|kv| kv.split_once('='))
         .find(|(k, _)| *k == key)
         .map(|(_, v)| v)
-}
-
-/// One snapshot at a time: the NVR is slow to encode them and each one holds a socket.
-static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
-
-/// snapshot.cgi was refused and a frame grab worked instead: go straight to the grab until reboot.
-static SNAPSHOT_CGI_REFUSED: AtomicBool = AtomicBool::new(false);
-
-/// Channels whose snapshot failed because of the NVR (no answer, wrong codec...): (channel, when,
-/// message). Opening the page would otherwise wait ~6 s again for every dead camera; the
-/// "Tải lại ảnh" button (fresh=1) skips this.
-static GRAB_FAILS: Mutex<Vec<(u8, Instant, String)>> = Mutex::new(Vec::new());
-const GRAB_FAIL_KEEP: Duration = Duration::from_secs(600);
-
-/// Errors that come from the NVR or the camera, so asking again soon gives the same answer.
-fn lasting_grab_error(e: &str) -> bool {
-    e.starts_with("Đầu thu không trả lời")
-        || e.starts_with("Không mở được luồng phụ")
-        || e.starts_with("Luồng phụ kênh")
-        || e.contains("không nhận được khung hình chính")
-}
-
-fn snapshot(req: Req<'_, '_>, ch: u8, fresh: bool) -> HResult {
-    {
-        let mut f = GRAB_FAILS.lock().unwrap_or_else(|e| e.into_inner());
-        f.retain(|(c, t, _)| *c != ch || (!fresh && t.elapsed() < GRAB_FAIL_KEEP));
-        if let Some((_, _, e)) = f.iter().find(|(c, _, _)| *c == ch) {
-            return send(req, 502, "text/plain; charset=utf-8", e.as_bytes());
-        }
-    }
-    let mut cgi_err = None;
-    if !SNAPSHOT_CGI_REFUSED.load(Ordering::Relaxed) {
-        match nvr::snapshot(&config::get(), ch) {
-            Ok(r) => return snapshot_stream(req, r, ch),
-            Err(e) => {
-                log::warn!("snapshot ch{ch}: {e}; grabbing a frame of the stream instead");
-                cgi_err = Some(e);
-            }
-        }
-    }
-    // The NVR's own snapshot didn't work: take a key frame of the channel's sub-stream (RTSP).
-    match cam::grab_bmp(ch) {
-        Ok(bmp) => {
-            if cgi_err.is_some() {
-                SNAPSHOT_CGI_REFUSED.store(true, Ordering::Relaxed);
-            }
-            req.into_response(200, None, &[("Content-Type", "image/bmp"), ("Cache-Control", "no-store")])?.write_all(&bmp)?;
-            Ok(())
-        }
-        Err(e) => {
-            log::warn!("snapshot ch{ch}: grab: {e}");
-            if lasting_grab_error(&e) {
-                GRAB_FAILS.lock().unwrap_or_else(|e| e.into_inner()).push((ch, Instant::now(), e.clone()));
-            }
-            send(req, 502, "text/plain; charset=utf-8", e.as_bytes())
-        }
-    }
-}
-
-fn snapshot_stream(req: Req<'_, '_>, mut r: crate::http::Response, ch: u8) -> HResult {
-    let ctype = r.header("Content-Type").unwrap_or("image/jpeg").to_string();
-    let ctype = if ctype.starts_with("image/") { ctype } else { "image/jpeg".to_string() };
-    let mut resp = req.into_response(200, None, &[("Content-Type", &ctype), ("Cache-Control", "no-store")])?;
-    let mut buf = vec![0u8; 4096];
-    loop {
-        match std::io::Read::read(&mut r, &mut buf) {
-            Ok(0) => break,
-            Ok(n) => resp.write_all(&buf[..n])?,
-            Err(e) => {
-                log::warn!("snapshot ch{ch}: {e}");
-                break;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Settings sent by the page for a test / chat search: the saved ones overridden by the body,
@@ -850,22 +776,6 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             }
             Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
         }
-    })?;
-
-    // JPEG snapshot of one channel, streamed from the NVR in small chunks (never held in RAM).
-    s.fn_handler("/api/snapshot", Method::Get, |req| -> HResult {
-        let Some(req) = authorized(req)? else { return Ok(()) };
-        let ch = query_param(req.uri(), "ch").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
-        if !(1..=64).contains(&ch) {
-            return send(req, 400, "text/plain; charset=utf-8", "Kênh không hợp lệ".as_bytes());
-        }
-        if SNAPSHOT_BUSY.swap(true, Ordering::Acquire) {
-            return send(req, 429, "text/plain; charset=utf-8", "Đang chụp ảnh kênh khác".as_bytes());
-        }
-        let fresh = query_param(req.uri(), "fresh") == Some("1");
-        let res = snapshot(req, ch, fresh);
-        SNAPSHOT_BUSY.store(false, Ordering::Release);
-        res
     })?;
 
     // What the device screen shows right now (BMP of the framebuffer).

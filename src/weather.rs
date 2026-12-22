@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::http::client::{Configuration, EspHttpConnection};
 use esp_idf_svc::http::Method;
@@ -232,7 +232,7 @@ pub fn gen() -> u32 {
     GEN.load(Ordering::Relaxed)
 }
 
-/// The layout or the coordinates changed: ask again now.
+/// The layout or the coordinates changed, or Wi-Fi is back: look again whether a forecast is needed.
 pub fn kick() {
     if let Some(tx) = KICK.get() {
         let _ = tx.try_send(());
@@ -433,6 +433,8 @@ fn parse(body: &[u8]) -> Result<Wx, String> {
 
 /// `saved` = time and place of the forecast in NVS.
 fn task(rx: Receiver<()>, mut saved: Option<(i64, (i32, i32))>) {
+    // when and where the last good answer was fetched
+    let mut got: Option<(Instant, (i32, i32))> = None;
     loop {
         let want = crate::grid::coords().filter(|_| crate::grid::uses_weather());
         let Some((lat, lon)) = want else {
@@ -445,6 +447,13 @@ fn task(rx: Receiver<()>, mut saved: Option<(i64, (i32, i32))>) {
         if crate::net::sta_state() != crate::net::StaState::Connected {
             let _ = rx.recv(); // net.rs kicks once Wi-Fi has an address
             continue;
+        }
+        // woken by a layout change or by Wi-Fi coming back, and the forecast is still fresh: keep it
+        if let Some(left) = got.filter(|(_, p)| *p == place((lat, lon))).and_then(|(t, _)| EVERY.checked_sub(t.elapsed())) {
+            if !left.is_zero() {
+                let _ = rx.recv_timeout(left);
+                continue;
+            }
         }
         let wait = match fetch(lat, lon) {
             Ok(w) => {
@@ -461,11 +470,13 @@ fn task(rx: Receiver<()>, mut saved: Option<(i64, (i32, i32))>) {
                 }
                 *WX.lock().unwrap() = Some(w);
                 ERR.lock().unwrap().clear();
+                got = Some((Instant::now(), here));
                 EVERY
             }
             Err(e) => {
                 log::warn!("weather: {e}");
                 *ERR.lock().unwrap() = e;
+                got = None;
                 RETRY
             }
         };

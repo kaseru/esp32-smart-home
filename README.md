@@ -97,15 +97,14 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   Mạng đã từng nối được mà mất thì **không** phát (từ v0.7.91). Đổi bộ phát thì đổi Wi-Fi trên web trước; lỡ đổi rồi
   thì cắm cáp, gõ `cfg {"wifi_ssid":"…","wifi_pass":"…"}` ở console. mDNS `domus.local` (tên cũ `nvr-panel.local` vẫn dùng được).
 - **Trang quản trị web** (http://domus.local hoặc IP của thiết bị): tình trạng thiết bị, thẻ "Thiết bị Tuya"
-  (bấm widget), thẻ "Camera" (ảnh từng kênh, chọn kênh hiển thị), Cài đặt › Tuya (thêm / sửa / xoá / đổi thứ tự widget,
+  (bấm widget), thẻ "Camera" (danh sách kênh, chọn kênh hiển thị), Cài đặt › Tuya (thêm / sửa / xoá / đổi thứ tự widget,
   nhập `devices.json` của `python -m tinytuya wizard`), tối ưu nhiệt độ, cài đặt theo nhóm, cập nhật firmware ngay trên trình duyệt. Font Be Vietnam Pro
   nhúng trong firmware nên trang vẫn đúng font khi thiết bị đang phát Wi-Fi cài đặt (không có internet).
 - **Tài khoản quản trị**: tên đăng nhập (mặc định `admin`) + mật khẩu. Khi đã đặt mật khẩu, trang yêu cầu
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
   API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
-  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `GET /api/snapshot?ch=N` (ảnh JPEG từ `snapshot.cgi` của đầu thu, 1 lượt
-  một lúc, bận thì 429; đầu thu từ chối (403) thì kênh đang xem trả ảnh BMP lấy từ bộ giải mã đang chạy, kênh khác báo lý do; lỗi do đầu thu như không trả lời hay sai chuẩn nén được nhớ 10 phút và trả lại ngay, `&fresh=1` (nút "Tải lại ảnh") hỏi lại đầu thu), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
+  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
   áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}` hoặc `{"id":"<mã widget>",…}`; mỗi widget có
   `id` ngắn không đổi khi sửa hay đổi thứ tự, tự sinh khi tạo; `/api/door` gửi cho widget
   cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`, và `zgw` = `{cfg, up, error, things}`),

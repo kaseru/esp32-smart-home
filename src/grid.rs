@@ -1582,7 +1582,6 @@ fn paint_cam2(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, ch: u8) {
     c.disc(cx, cy, 6, PANEL2);
     c.text_center(&FONT_22, cx, cy + 26, &format!("Kênh {ch}"), WHITE);
     c.text_center(&FONT_16, cx, cy + 54, &fit(&FONT_16, "Chạm để xem kênh này", tw - 24), MUTED);
-    // the snapshot itself needs the P4's JPEG decoder (plans/P4_DASHBOARD_PLAN.md stage 6)
 }
 
 fn paint_cam(c: &mut Canvas, cells: (i32, i32, i32, i32), frame: Option<&[u16]>) {
@@ -1769,12 +1768,16 @@ pub fn draw() {
             } else {
                 paint_slot(&mut scr.canvas(), &l, i, sl, &list, None);
             }
+            if l.tiles[i].t == "cam" {
+                cam::redraw(); // the video may just have started: its next picture covers this again
+            }
             if !full {
                 scr.flush(x, y, w, h);
             }
         }
         if full {
             scr.flush_all();
+            cam::redraw(); // the camera tile was filled too
         }
     });
 }

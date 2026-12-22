@@ -230,6 +230,19 @@ tìm thấy chip ở 0x5D/0x14 thì reset một lần (INT thấp → 0x5D). Án
 - CPU lõi 1 dưới 80% (mục "Chẩn đoán").
 - Hình không vỡ, không rách khi xem 10 phút.
 
+**Đã làm (22/12/2026, v0.7.94):** `src/ppa.rs` + `components/ppa_shim`. PPA không nhận I420 của bộ giải mã, nên CPU xếp
+lại thành YUV420 xen kẽ (chỉ phần ảnh được hiện), PPA phóng và đổi màu. PPA chỉ phóng theo bước 1/16: ảnh cắt thêm vài
+phần trăm, mép phải / dưới thiếu tối đa vài điểm ảnh thì lặp lại mép. PPA lỗi hoặc không trả lời thì CPU vẽ như cũ (`scaler` trong
+/api/status: `ppa` / `cpu`). Cảnh đứng yên thì vẽ thưa đi (v0.7.93, `Motion` trong cam.rs, trước chỉ bo S3 có).
+
+| Giao diện lưới, mỗi lần ~1 phút | v0.7.92 | v0.7.93 | v0.7.94 |
+|---|---|---|---|
+| show_us | 49,8 ms | 48,8 ms | 18,6 ms |
+| CPU lõi 1, trung bình | 66–69 % | ~54 % (cảnh yên), 98 % (có chuyển động) | 43–45 % |
+| CPU lõi 1, cao nhất | 85–88 % | 98 % | 57 % |
+
+show_us chưa đạt mục tiêu < 10 ms. Không mất khung màn hình nào (`dsi`: late 0, lost 0).
+
 ### Giai đoạn 6 — Bố cục giao diện cho 1024×600
 
 Giai đoạn này đã chuyển sang plan riêng: plans/P4_DASHBOARD_PLAN.md (màn lưới kiểu thẻ: chọn mẫu bố cục, gán thẻ
