@@ -145,7 +145,7 @@ fn draw_stats(c: &mut Canvas) {
     let k = m();
     let m = sysmon::get();
     let mut lines = vec![
-        format!("CPU {}% · {}%", m.cpu[0], m.cpu[1]),
+        format!("CPU {}% / {}%", m.cpu[0], m.cpu[1]),
         format!("RAM {}K/{}K", m.ram_free >> 10, m.ram_total >> 10),
         format!("PSRAM {:.1}M trống", m.psram_free as f32 / 1_048_576.0),
         if m.temp_c.is_nan() { "Nhiệt độ –".to_string() } else { format!("Nhiệt độ {:.0}°C", m.temp_c) },
@@ -155,7 +155,7 @@ fn draw_stats(c: &mut Canvas) {
     let b = battery::get();
     if b.present {
         lines.push(match b.mv {
-            mv if mv > 0 => format!("Pin {}% · {:.2} V", b.level, mv as f32 / 1000.0),
+            mv if mv > 0 => format!("Pin {}%, {:.2} V", b.level, mv as f32 / 1000.0),
             _ => format!("Pin {}%", b.level),
         });
     }

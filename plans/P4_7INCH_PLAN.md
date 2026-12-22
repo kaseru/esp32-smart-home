@@ -146,6 +146,27 @@ Wi-Fi.
     | Lưới: CPU lõi 1 | ~58 % | ~55 % |
 
   - Còn ở RAM trong: tác vụ hệ thống IDF (tiT, main, esp_timer, ipc, IDLE) và h264FilterTask (thư viện đóng gói sẵn).
+- v0.7.68: bỏ `CONFIG_SPIRAM_XIP_FROM_PSRAM`. Khi code chạy từ PSRAM, màn thỉnh thoảng nháy cả màn: không báo
+  underrun, không vẽ lại toàn màn, đổi nguồn vẫn nháy, các bản trước v0.7.57 không bị.
+  - Ghi flash lại tắt cache, nên các luồng có ghi flash dùng ngăn xếp RAM trong: flog, touch, httpd. Các luồng
+    còn lại vẫn để ngăn xếp ở PSRAM (`spawn_psram`).
+  - v0.7.67 panic lúc khởi động và tự quay về bản cũ. Nguyên nhân: hàm `rom_putc2` (bắt chữ "underrun") nằm trên
+    flash. Bản v0.7.68 đặt hàm này vào IRAM.
+  - Đo trên giao diện lưới: show_us 43 ms (trước 40), giải mã 23 ms (trước 21), vẫn 15 khung/giây, CPU lõi 1
+    51–60 %. RAM trong còn 342 KB (min 308 KB), PSRAM còn trống thêm 4,9 MB.
+- v0.7.70–0.7.73: tìm ra nguyên nhân màn chớp. Mỗi khung hình cần một ngắt để nạp DMA cho khung sau; ngắt đến trễ
+  quá ~0,9 ms là màn mất khung. Đo bằng `dsi::on_frame` (xem mục `dsi` của /api/diag).
+  - Nguyên nhân chính: `sysmon::task_snapshot` chạy 5 giây một lần, tắt ngắt để đếm từng byte ngăn xếp còn trống
+    (~170 KB, phần lớn ở PSRAM từ v0.7.57). Mọi lần mất khung đều rơi đúng bội số của 5 giây. Sửa ở v0.7.73: chỉ
+    chạy khi mở mục tác vụ trên web (/api/diag?tasks=1), và chạy ngay sau khi một khung vừa bắt đầu.
+  - Nguyên nhân phụ: xoá flash tắt cache nên giữ luôn ngắt này. Sửa ở v0.7.71: `CONFIG_LCD_DSI_ISR_CACHE_SAFE=y`.
+    Lúc xoá phân vùng OTA: từ 80 lần hở (lâu nhất 163 ms) còn 1 lần.
+  - Kết luận của v0.7.68 (do chạy code từ PSRAM) là sai. Con số "0 underrun" của v0.7.64–0.7.69 cũng không có giá
+    trị: esp_lcd không báo gì kể cả khi mất 80 khung.
+  - Chốt ngày 22/12/2026: vẫn để code chạy từ flash, không bật lại `CONFIG_SPIRAM_XIP_FROM_PSRAM`. Thứ tự ưu tiên khi
+    tối ưu: CPU, rồi RAM trong, rồi PSRAM.
+- v0.7.74: trang web có số liệu bộ nhớ flash (chip, ngăn firmware, NVS), đọc một lần lúc khởi động
+  (`sysmon::read_flash`). Đo trên máy: firmware 4,8 / 6,0 MB, NVS 4,4 / 19,7 KB.
 
 **Cách kiểm tra:**
 - Bản P4 kết nối Wi-Fi nhà và mở được trang web.

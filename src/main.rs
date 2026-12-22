@@ -58,9 +58,9 @@ use buttons::{Btn, BtnEv, BTN_COUNT};
 
 /// Spawn a std thread with a FreeRTOS name, stack size, priority and optional core pinning.
 pub fn spawn(name: &'static CStr, stack: usize, prio: u8, core: Option<u8>, f: impl FnOnce() + Send + 'static) {
-    // P4: the code runs from PSRAM (CONFIG_SPIRAM_XIP_FROM_PSRAM) and flash writes keep the cache on,
-    // so every stack can live in PSRAM.
-    spawn_with(name, stack, prio, core, cfg!(esp32p4), f)
+    // Internal-RAM stack on both chips: code runs from flash, and a flash write (NVS, flash log, OTA)
+    // turns the cache off, which a PSRAM stack cannot survive.
+    spawn_with(name, stack, prio, core, false, f)
 }
 
 /// Like `spawn`, but the stack lives in PSRAM to keep internal RAM free. Only for threads that
@@ -248,6 +248,7 @@ fn main() -> anyhow::Result<()> {
     cam::start();
     tuya::start();
     zgw::start();
+    sysmon::read_flash();
     sysmon::start();
     battery::start();
     notify::start();

@@ -24,10 +24,16 @@ CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=y
 
 # ---- Internal RAM: everything that can live in PSRAM goes there (v0.7.57)
-# Code and rodata are copied from flash into PSRAM at boot and run from there (~4 MB of the 32 MB). PSRAM
-# (hex, 200 MHz) refills the cache faster than the quad flash, and flash writes (NVS, OTA, flash log) no longer
-# turn the cache off, so tasks with PSRAM stacks keep running through them.
-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Code runs from flash, NOT from PSRAM (CONFIG_SPIRAM_XIP_FROM_PSRAM, v0.7.57-0.7.66). It was dropped in v0.7.68
+# because it was blamed for the screen blinking; that was wrong (see sysmon.rs `task_snapshot`, fixed v0.7.73).
+# So a flash write turns the cache off again: threads that touch flash (flash log, touch calibration, httpd/OTA)
+# have internal stacks (main.rs `spawn`), the rest stay in PSRAM (`spawn_psram`), and interrupt code that runs
+# meanwhile must be in IRAM (dsi.rs `on_frame`).
+# Cost measured v0.7.68: grid show_us 40 -> 43 ms, decode 21 -> 23 ms, same 15 fps / CPU; PSRAM +4.9 MB free.
+# The screen must keep running through a flash erase: the interrupt that starts the next frame's DMA (and the
+# DW_GDMA driver under it) may run with the cache off. Erasing the OTA partition cost 80 gaps of up to 163 ms
+# without it (v0.7.70), 1 with it (v0.7.71).
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 # Any malloc over 16 B goes to PSRAM (the default 16 KB kept every Vec / String below that in internal RAM).
 # Same value as the S3; DMA / ISR buffers ask for internal RAM explicitly.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16

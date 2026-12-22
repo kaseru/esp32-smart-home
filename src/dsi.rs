@@ -122,6 +122,168 @@ unsafe extern "C" fn on_restart() {
     esp_rom_delay_us(60_000); // the panel needs a few frames to blank before the stream dies
 }
 
+// ---------------------------------------------------------------- frame watch
+//
+// The DPI DMA sends one frame and stops; an interrupt at its end starts the next one. When that interrupt
+// comes late, the panel gets no picture for a while and the whole screen blinks. Two things held it back:
+// the task list of sysmon.rs (interrupts off while it counts stack bytes, every 5 s; v0.7.73 only does it
+// for /api/diag), and flash erases (cache off; CONFIG_LCD_DSI_ISR_CACHE_SAFE since v0.7.71). esp_lcd says
+// nothing about it (its "underrun" message and the bridge's raw underrun flag both stayed silent through 80
+// lost frames), so `on_frame` measures the time between frame ends.
+
+/// Pixel clock (measured: a frame takes 16.4 ms, 61 Hz).
+#[cfg(esp32p4)]
+const PCLK_MHZ: u32 = 52;
+/// One frame with its blanking, us (16412).
+#[cfg(esp32p4)]
+const FRAME_US: u32 = (W as u32 + 24 + 136 + 160) * (H as u32 + 2 + 21 + 12) / PCLK_MHZ;
+/// The next frame started later than the vertical blanking (35 lines, ~900 us) can hide.
+#[cfg(esp32p4)]
+const LATE_US: u32 = FRAME_US + 800;
+/// At least one whole frame missing.
+#[cfg(esp32p4)]
+const LOST_US: u32 = FRAME_US * 3 / 2;
+
+#[cfg(esp32p4)]
+mod fw {
+    use core::sync::atomic::AtomicU32;
+    /// Written by the interrupt: end of the last frame (us), frames, longest gap since the last check,
+    /// gaps over LATE_US, gaps over LOST_US.
+    pub static LAST: AtomicU32 = AtomicU32::new(0);
+    pub static FRAMES: AtomicU32 = AtomicU32::new(0);
+    pub static MAX: AtomicU32 = AtomicU32::new(0);
+    pub static LATE: AtomicU32 = AtomicU32::new(0);
+    pub static LOST: AtomicU32 = AtomicU32::new(0);
+    /// Written by `check_frames`: longest gap since boot.
+    pub static MAX_EVER: AtomicU32 = AtomicU32::new(0);
+}
+
+/// End of a frame (DMA interrupt). In IRAM and touching nothing in flash: it also runs with the cache off.
+#[cfg(esp32p4)]
+#[link_section = ".iram1.dsi_on_frame"]
+#[inline(never)]
+unsafe extern "C" fn on_frame(_: esp_lcd_panel_handle_t, _: *mut esp_lcd_dpi_panel_event_data_t, _: *mut c_void) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let now = esp_timer_get_time() as u32;
+    let last = fw::LAST.load(Relaxed);
+    fw::LAST.store(now, Relaxed);
+    fw::FRAMES.fetch_add(1, Relaxed);
+    if last != 0 {
+        let gap = now.wrapping_sub(last);
+        fw::MAX.fetch_max(gap, Relaxed);
+        if gap > LOST_US {
+            fw::LOST.fetch_add(1, Relaxed);
+        } else if gap > LATE_US {
+            fw::LATE.fetch_add(1, Relaxed);
+        }
+    }
+    false
+}
+
+/// Wait (50 ms at most) until a frame has just started: whatever keeps interrupts off next has ~14 ms before
+/// the next frame end needs its interrupt. No-op without a DSI panel.
+pub fn wait_frame_start() {
+    #[cfg(esp32p4)]
+    if DSI_UP.load(core::sync::atomic::Ordering::Relaxed) {
+        for _ in 0..50 {
+            let now = unsafe { esp_timer_get_time() } as u32;
+            if now.wrapping_sub(fw::LAST.load(core::sync::atomic::Ordering::Relaxed)) < 2000 {
+                return;
+            }
+            ms(1);
+        }
+    }
+}
+
+/// Frame counters since boot for /api/diag (null without a DSI panel).
+pub fn stats() -> serde_json::Value {
+    #[cfg(esp32p4)]
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        if DSI_UP.load(Relaxed) {
+            return serde_json::json!({
+                "frames": fw::FRAMES.load(Relaxed),
+                "late": fw::LATE.load(Relaxed),
+                "lost": fw::LOST.load(Relaxed),
+                "max_gap_us": fw::MAX_EVER.load(Relaxed).max(fw::MAX.load(Relaxed)),
+                "frame_us": FRAME_US,
+            });
+        }
+    }
+    serde_json::Value::Null
+}
+
+/// Log missed frames and link errors (sysmon, once a second). At most one frame line per 10 s: a log line
+/// is itself a flash write.
+pub fn check_frames() {
+    #[cfg(esp32p4)]
+    {
+        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        if DSI_UP.load(Relaxed) {
+            static WAIT: AtomicU32 = AtomicU32::new(0);
+            static SEEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+            let wait = WAIT.load(Relaxed);
+            if wait > 0 {
+                WAIT.store(wait - 1, Relaxed);
+            } else {
+                let now = [fw::LOST.load(Relaxed), fw::LATE.load(Relaxed)];
+                let max = fw::MAX.swap(0, Relaxed);
+                fw::MAX_EVER.fetch_max(max, Relaxed);
+                let old = [0, 1].map(|i| SEEN[i].swap(now[i], Relaxed));
+                if now != old {
+                    log::warn!(
+                        "dsi: screen blinked: {} gaps with lost frames, {} late frames, longest gap {}.{} ms (a frame is {}.{} ms)",
+                        now[0] - old[0], now[1] - old[1],
+                        max / 1000, max / 100 % 10, FRAME_US / 1000, FRAME_US / 100 % 10
+                    );
+                    WAIT.store(9, Relaxed);
+                }
+            }
+        }
+        // DSI host error flags (read clears them; esp_lcd never reads them): link-level trouble the
+        // panel can show as a flash (lost HS sync, ECC / CRC errors, DPI payload FIFO under/overflow)
+        if DSI_UP.load(Relaxed) {
+            const HOST: usize = 0x500A_0000; // DR_REG_DSI_HOST_BASE
+            let st0 = unsafe { core::ptr::read_volatile((HOST + 0xbc) as *const u32) }; // INT_ST0: ack errors, D-PHY errors
+            let st1 = unsafe { core::ptr::read_volatile((HOST + 0xc0) as *const u32) }; // INT_ST1: timeouts, ECC/CRC, FIFO
+            if st0 != 0 || st1 != 0 {
+                let mut what = Vec::new();
+                if st0 & 0xFFFF != 0 {
+                    what.push("panel ack lỗi");
+                }
+                if st0 & 0x1F_0000 != 0 {
+                    what.push("D-PHY lỗi");
+                }
+                for (bit, name) in [
+                    (0, "hết giờ HS TX"),
+                    (1, "hết giờ LP RX"),
+                    (2, "ECC 1 bit"),
+                    (3, "ECC nhiều bit"),
+                    (4, "CRC"),
+                    (5, "sai cỡ gói"),
+                    (6, "EoTp"),
+                    (7, "tràn FIFO DPI"),
+                    (8, "tràn FIFO lệnh"),
+                    (9, "tràn FIFO dữ liệu lệnh"),
+                    (10, "gửi dữ liệu lệnh lỗi"),
+                    (11, "đọc FIFO lệnh lỗi"),
+                    (12, "nhận dữ liệu lệnh lỗi"),
+                    (19, "thiếu dữ liệu DPI"),
+                ] {
+                    if st1 & (1 << bit) != 0 {
+                        what.push(name);
+                    }
+                }
+                log::warn!("dsi: host error st0={st0:#x} st1={st1:#x} ({})", what.join(", "));
+            }
+        }
+    }
+}
+
+/// The DSI host is clocked and set up (its registers can be read).
+#[cfg(esp32p4)]
+static DSI_UP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 #[cfg(esp32p4)]
 fn ms(ms: u32) {
     unsafe { vTaskDelay((ms * configTICK_RATE_HZ / 1000).max(1)) };
@@ -178,9 +340,11 @@ pub fn init() -> Result<Dsi, EspError> {
         let mut pc: esp_lcd_dpi_panel_config_t = core::mem::zeroed();
         pc.virtual_channel = 0;
         pc.dpi_clk_src = soc_periph_mipi_dsi_dpi_clk_src_t_MIPI_DSI_DPI_CLK_SRC_DEFAULT;
-        pc.dpi_clock_freq_mhz = 52.0;
+        pc.dpi_clock_freq_mhz = PCLK_MHZ as f32;
         pc.pixel_format = lcd_color_rgb_pixel_format_t_LCD_COLOR_PIXEL_FORMAT_RGB565;
         pc.num_fbs = 1;
+        // Low-power entry in the blanking stays ON: with disable_lp the JD9165 shows a skewed,
+        // torn picture (tried v0.7.65 against an occasional whole-screen blink).
         pc.video_timing = esp_lcd_video_timing_t {
             h_size: W as u32,
             v_size: H as u32,
@@ -199,6 +363,17 @@ pub fn init() -> Result<Dsi, EspError> {
         core::ptr::write_bytes(fb as *mut u8, 0, (W * H * 2) as usize);
         esp_cache_msync(fb, (W * H * 2) as usize, MSYNC_C2M_UNALIGNED);
         esp!(esp_lcd_panel_init(panel))?; // starts the DPI stream
+        // host error flags left over from the init commands: read (clears), report once, then watch
+        let st1 = core::ptr::read_volatile(0x500A_00c0 as *const u32);
+        let st0 = core::ptr::read_volatile(0x500A_00bc as *const u32);
+        log::info!("dsi: host error flags after init st0={st0:#x} st1={st1:#x}");
+        DSI_UP.store(true, core::sync::atomic::Ordering::Relaxed);
+        // frame watch (see above)
+        let mut cb: esp_lcd_dpi_panel_event_callbacks_t = core::mem::zeroed();
+        cb.__bindgen_anon_1.on_frame_buf_complete = Some(on_frame);
+        if esp_lcd_dpi_panel_register_event_callbacks(panel, &cb, core::ptr::null_mut()) != ESP_OK {
+            log::error!("dsi: no frame watch");
+        }
         d.fb = fb.cast();
         d.cmd(0x29, &[]); // display on
         ms(20);
@@ -206,7 +381,7 @@ pub fn init() -> Result<Dsi, EspError> {
         if esp_register_shutdown_handler(Some(on_restart)) != ESP_OK {
             log::warn!("dsi: no shutdown handler, the panel will flash on reboot");
         }
-        log::warn!("dsi: JD9165 {W}x{H} on, 2 lanes 750 Mbps, pixel clock 52 MHz");
+        log::warn!("dsi: JD9165 {W}x{H} on, 2 lanes 750 Mbps, pixel clock {PCLK_MHZ} MHz");
         Ok(d)
     }
 }

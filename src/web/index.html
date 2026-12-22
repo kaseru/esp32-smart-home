@@ -90,6 +90,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .bars2{display:grid;gap:6px}
 .bars2 .b{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:16px 20px;border-top:1px solid var(--border)}
+.facts.five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .facts dt{color:var(--muted-fg);font-size:12px;line-height:16px}
 .facts dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}
 .facts+.card-b,.zs-note+.card-b{border-top:1px solid var(--border)}
@@ -578,7 +579,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 }
 @media (max-width:820px){
   .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .facts,.facts.five{grid-template-columns:repeat(2,minmax(0,1fr))}.facts.five>:last-child{grid-column:1/-1}
   .split{grid-template-columns:1fr}.split>section+section{border-left:0;border-top:1px solid var(--border)}
   .grid3,.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -751,10 +752,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="metric"><span class="l"><svg class="i"><use href="#i-video"/></svg>Video</span>
           <span class="v" id="m-fps"><span class="skel">00</span></span><span class="muted small" id="m-view"></span></div>
       </div>
-      <dl class="facts">
+      <dl class="facts five">
         <div><dt>Wi‑Fi</dt><dd class="num" id="f-rssi">–</dd></div>
         <div><dt>Địa chỉ IP</dt><dd class="num" id="f-ip">–</dd></div>
         <div><dt>PSRAM trống</dt><dd class="num" id="f-psram">–</dd></div>
+        <div><dt>Flash trống cho firmware</dt><dd class="num" id="f-flash">–</dd></div>
         <div><dt>Đã chạy</dt><dd class="num" id="f-up">–</dd><p class="small reset-note hidden" id="f-reset"></p></div>
       </dl>
       <div class="card-b hidden" id="bat-opt">
@@ -1850,7 +1852,7 @@ function route() {
   if (p === 'conn') { loadZgwSys(); loadHk(); diagTimer = setInterval(() => { if (!document.hidden && netOk()) { loadZgwSys(); loadHk(); } }, 5000); }
   if (p === 'sys' && !gd) loadGrid();
   if (p === 'sys') { loadUsers(); loadUHist(); }
-  if (p === 'sys') { loadPreview(); loadDiag(); diagTimer = setInterval(() => !document.hidden && netOk() && loadDiag(), 5000); }
+  if (p === 'sys') { loadPreview(); loadDiag(true); diagTimer = setInterval(() => !document.hidden && netOk() && loadDiag(true), 5000); }
 }
 window.addEventListener('hashchange', () => { if (cfg || !isAdmin()) route(); });
 // gateway health (RAM, CPU, temperature…), asked only while the Kết nối page is open
@@ -2261,6 +2263,7 @@ async function poll() {
   $('f-rssi').textContent = s.rssi ? `${s.rssi} dBm` : 'Chưa kết nối';
   $('f-ip').textContent = s.ip || '–';
   $('f-psram').textContent = `${(s.heap_psram / 1048576).toFixed(1)} / ${(s.heap_psram_total / 1048576).toFixed(1)} MB`;
+  $('f-flash').textContent = s.flash && s.flash.app ? `${((s.flash.slot - s.flash.app) / 1048576).toFixed(1)} / ${(s.flash.slot / 1048576).toFixed(1)} MB` : '–';
   $('f-up').textContent = fmtUp(s.uptime);
   $('f-reset').textContent = s.last_reset || ''; show('f-reset', !!s.last_reset);
   $('stuck-t').textContent = s.stuck || ''; show('stuck', !!s.stuck);
@@ -4510,11 +4513,12 @@ $('nvr-write').onclick = async () => {
 // ---------- history chart + diagnostics
 let hist = [], diagTimer = null, chartW = 0;
 const ago = (t, now) => { const m = Math.round((now - t) / 60); return m <= 0 ? 'bây giờ' : m < 60 ? `${m} phút trước` : `${Math.floor(m / 60)} giờ ${m % 60 ? (m % 60) + ' phút ' : ''}trước`; };
-async function loadDiag() {
+// tasks = also the task list (only the system page shows it; measuring it costs the panel a few ms)
+async function loadDiag(tasks) {
   let d;
-  try { d = await (await api('/api/diag')).json(); } catch (e) { return; }
+  try { d = await (await api('/api/diag' + (tasks ? '?tasks=1' : ''))).json(); } catch (e) { return; }
   hist = d.history.filter((h) => h[1] > 0);
-  drawChart(); fillHistTable(); fillDiag(d.tasks); fillLog(d.log || []);
+  drawChart(); fillHistTable(); if (tasks) fillDiag(d.tasks); fillLog(d.log || []);
 }
 function fillLog(lines) {
   const box = $('diag-log'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
@@ -4600,6 +4604,7 @@ function fillHistTable() {
 }
 function fillDiag(tasks) {
   const tb = $('diag-tb');
+  if (!tasks.length) { tb.innerHTML = '<tr><td colspan="4" class="muted">Đang đo, vài giây nữa có số liệu.</td></tr>'; return; }
   tb.replaceChildren(...tasks.map((t) => {
     const tr = document.createElement('tr');
     const low = t.stack_free < 512;
@@ -4616,9 +4621,14 @@ function fillDiag(tasks) {
   form.querySelector('[data-sum=diag]').replaceChildren(chip(`${tasks.length} tác vụ, ${internal} stack ở RAM nội`));
 }
 function fillRam(s) {
-  const kv = $('diag-ram'); kv.replaceChildren();
+  const kv = $('diag-ram'), f = s.flash; kv.replaceChildren();
+  const pct = (a, b) => b ? ` (${Math.round(a / b * 100)}%)` : '';
   [['RAM nội trống', `${(s.heap_int / 1024).toFixed(0)} KB`], ['Thấp nhất từng xuống', `${(s.heap_int_min / 1024).toFixed(0)} KB`],
-   ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`], ['Xung CPU', s.eff ? `${s.eff.cpu_mhz} MHz${s.eff.cpu_auto ? ', hạ về 80 MHz lúc rảnh' : ''}` : `${s.cpu_mhz} MHz`],
+   ['Khối liền lớn nhất', `${(s.heap_int_largest / 1024).toFixed(0)} KB`],
+   ...(f ? [['Chip flash', `${(f.chip / 1048576).toFixed(0)} MB, có 2 ngăn firmware ${(f.slot / 1048576).toFixed(0)} MB`],
+    ['Firmware đang chạy', f.app ? `${(f.app / 1048576).toFixed(1)} / ${(f.slot / 1048576).toFixed(1)} MB${pct(f.app, f.slot)}` : 'Không đọc được'],
+    ['Bộ nhớ cài đặt (NVS)', `${(f.nvs_used / 1024).toFixed(1)} / ${(f.nvs / 1024).toFixed(1)} KB${pct(f.nvs_used, f.nvs)}`]] : []),
+   ['Xung CPU', s.eff ? `${s.eff.cpu_mhz} MHz${s.eff.cpu_auto ? ', hạ về 80 MHz lúc rảnh' : ''}` : `${s.cpu_mhz} MHz`],
    ['Khoảng cách khung chính', s.key_int ? `${s.key_int.toLocaleString('vi-VN')} giây` : 'Chưa đo'],
    ['Màn hình', (s.scr_rest ? 'Đang nghỉ' : 'Sáng') + (s.wake_why ? `, lần sáng lại gần nhất do ${s.wake_why}` : '')]].forEach(([k, v]) => {
     kv.append(Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v }));

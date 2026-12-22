@@ -135,12 +135,17 @@ pub fn ap_url() -> String {
     format!("http://{}", if ip.is_empty() { "192.168.71.1" } else { ip.as_str() })
 }
 
-/// mDNS name. The 7" P4 panel is `domus7.local`, so it never takes `domus.local` from an S3 panel on the
-/// same network (OTA scripts and bookmarks point there).
+/// mDNS name. Since 2026-12-21 the 7" P4 panel is the main one and answers `domus.local` (bookmarks,
+/// OTA scripts); the S3 panels are `domus3.local`.
 #[cfg(not(esp32p4))]
-pub const HOST: &str = "domus";
+pub const HOST: &str = "domus3";
 #[cfg(esp32p4)]
-pub const HOST: &str = "domus7";
+pub const HOST: &str = "domus";
+/// Former names still answered: S3 was "NVR Panel" (`nvr-panel.local`), P4 was `domus7.local`.
+#[cfg(not(esp32p4))]
+const OLD_HOST: &core::ffi::CStr = c"nvr-panel";
+#[cfg(esp32p4)]
+const OLD_HOST: &core::ffi::CStr = c"domus7";
 
 fn stop_ap() {
     if !ap_active() {
@@ -243,7 +248,6 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             let ip: Ipv4Addr = a.ip();
             *IP.lock().unwrap() = ip.to_string();
             set_sta(StaState::Connected);
-            #[cfg(not(esp32p4))]
             old_host_alias(ip);
             crate::weather::kick();
             arm_ap_timer(false);
@@ -268,7 +272,6 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
         Ok(mut m) => {
             let _ = m.set_hostname(HOST);
             let _ = m.add_service(None, "_http", "_tcp", 80, &[]);
-            #[cfg(not(esp32p4))]
             if let Ok(ip) = IP.lock().unwrap().parse::<Ipv4Addr>() {
                 old_host_alias(ip);
             }
@@ -283,12 +286,11 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
     Ok(Net { _wifi: wifi, _subs: (wifi_sub, ip_sub), _mdns: mdns })
 }
 
-/// The device used to be called "NVR Panel" (`nvr-panel.local`): keep answering that name
-/// too, so old bookmarks, the Zigbee gateway setting and OTA scripts still find it. Called on every
-/// new IP and once mDNS is up (whichever comes last does the work; before mDNS starts it fails).
-#[cfg(not(esp32p4))]
+/// Keep answering the former name (OLD_HOST) too, so old bookmarks and OTA scripts still find it.
+/// Called on every new IP and once mDNS is up (whichever comes last does the work; before mDNS
+/// starts it fails).
 fn old_host_alias(ip: Ipv4Addr) {
-    const OLD: &core::ffi::CStr = c"nvr-panel";
+    const OLD: &core::ffi::CStr = OLD_HOST;
     let addr = mdns_ip_addr_t {
         addr: esp_ip_addr_t {
             u_addr: _ip_addr__bindgen_ty_1 { ip4: esp_ip4_addr_t { addr: u32::from_le_bytes(ip.octets()) } },

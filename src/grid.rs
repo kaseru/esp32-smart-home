@@ -469,20 +469,53 @@ fn up(w: &Widget) -> bool {
     widgets::link_up(w) && !widgets::zgw_offline(w)
 }
 
+// Type scale by tile height: a one-row tile (1x1, 2x1, 112 px) gets the small label font and values
+// up to FONT_30, a two-row tile the bigger label and values up to FONT_48, taller ones up to FONT_72.
+
+/// Font of a tile's label (widget name, shutter title) for a tile `h` high.
+fn label_font(h: i32) -> &'static Font {
+    if h < 150 {
+        &FONT_16
+    } else {
+        &FONT_22
+    }
+}
+
+/// Tallest value (digit ascent) a tile `h` high shows.
+fn value_max(h: i32) -> i32 {
+    if h < 150 {
+        FONT_30.ascent as i32
+    } else if h < 300 {
+        FONT_48.ascent as i32
+    } else {
+        FONT_72.ascent as i32
+    }
+}
+
+/// Font of a short word value ("Bật", "Mở") for a tile `h` high.
+fn word_font(h: i32) -> &'static Font {
+    if h < 150 {
+        &FONT_22
+    } else {
+        &FONT_30
+    }
+}
+
 /// Name of the widget in the top-left corner, up to `lines` lines. Returns the y under it.
 fn name(c: &mut Canvas, r: (i32, i32, i32, i32), t: &str, col: u16, lines: usize) -> i32 {
-    let (x, y, w, _) = r;
-    let mut ty = y + 8;
-    for l in wrap(&FONT_22, t, w - 24, lines) {
-        c.text(&FONT_22, x + 12, ty, &l, col);
-        ty += FONT_22.line_height as i32 - 2;
+    let (x, y, w, h) = r;
+    let f = label_font(h);
+    let mut ty = y + if h < 150 { 10 } else { 8 };
+    for l in wrap(f, t, w - 24, lines) {
+        c.text(f, x + 12, ty, &l, col);
+        ty += f.line_height as i32 - 2;
     }
     ty
 }
 
 /// Lines of the name that fit above a value of height `value_h` in a tile `h` high.
 fn name_lines(h: i32, value_h: i32) -> usize {
-    (((h - 16 - value_h) / (FONT_22.line_height as i32 - 2)).max(1) as usize).min(3)
+    (((h - 20 - value_h) / (label_font(h).line_height as i32 - 2)).max(1) as usize).min(3)
 }
 
 fn paint_empty(c: &mut Canvas, r: (i32, i32, i32, i32)) {
@@ -523,7 +556,7 @@ fn paint_switch(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, hl: bool, o
                 Some(false) => "Tắt",
                 None => "–",
             },
-            &FONT_30,
+            word_font(th),
         )
     };
     name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
@@ -537,7 +570,7 @@ fn paint_contact(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool
     card(c, r, if on { ALERT } else { PANEL }, over);
     let sub = if on { WHITE } else { MUTED };
     let t = widgets::text(w);
-    let f: &Font = if !ok || t.chars().count() > 10 { &FONT_22 } else { &FONT_30 };
+    let f: &Font = if !ok || t.chars().count() > 10 { label_font(th) } else { word_font(th) };
     name(c, r, &w.name, sub, name_lines(th, f.line_height as i32));
     c.text(f, x + 12, y + th - 10 - f.line_height as i32, &fit(f, &t, tw - 24), if ok { WHITE } else { MUTED });
 }
@@ -548,29 +581,32 @@ fn paint_sensor(c: &mut Canvas, r: (i32, i32, i32, i32), w: &Widget, over: bool)
     let num = widgets::number(w).filter(|_| up(w)).map(widgets::fmt_num);
     let Some(num) = num else {
         let t = widgets::text(w);
-        name(c, r, &w.name, MUTED, name_lines(th, FONT_30.line_height as i32));
-        c.text(&FONT_22, x + 12, y + th - 12 - FONT_22.line_height as i32, &fit(&FONT_22, &t, tw - 24), MUTED);
+        let f = word_font(th);
+        name(c, r, &w.name, MUTED, name_lines(th, f.line_height as i32));
+        c.text(f, x + 12, y + th - 12 - f.line_height as i32, &fit(f, &t, tw - 24), MUTED);
         return;
     };
     let unit = widgets::unit(w).to_string();
     // the unit in the digit font when it can, else in the normal font next to the number
     let joined = if unit.starts_with('°') || unit.starts_with('%') { format!("{num}{unit}") } else { num.clone() };
     let rest = if joined == num && !unit.is_empty() { unit.clone() } else { String::new() };
-    let rest_w = if rest.is_empty() { 0 } else { FONT_22.text_width(&rest) + 6 };
-    let max_h = (th - 16 - (FONT_22.line_height as i32 - 2)).min(if th > 200 { 72 } else { 48 });
+    let uf = label_font(th);
+    let rest_w = if rest.is_empty() { 0 } else { uf.text_width(&rest) + 6 };
+    let max_h = (th - 20 - (uf.line_height as i32 - 2)).min(value_max(th));
     let f = big_font(&joined, tw - 24 - rest_w, max_h);
     name(c, r, &w.name, MUTED, name_lines(th, f.ascent as i32));
-    let base = y + th - 14;
+    let base = y + th - 12;
     let wv = c.text(f, x + 12, top_for_baseline(f, base), &joined, WHITE);
     if !rest.is_empty() {
-        c.text(&FONT_22, x + 12 + wv + 6, top_for_baseline(&FONT_22, base), &fit(&FONT_22, &rest, tw - 30 - wv), MUTED);
+        c.text(uf, x + 12 + wv + 6, top_for_baseline(uf, base), &fit(uf, &rest, tw - 30 - wv), MUTED);
     }
 }
 
 /// Open / stop / close buttons of a shutter tile (x, y, w, h): they fill the tile under the name.
 fn shutter_btn(r: (i32, i32, i32, i32), i: usize) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = r;
-    let bh = (h - 52).max(40);
+    let head = 10 + label_font(h).line_height as i32 + 6;
+    let bh = (h - head - 10).max(36);
     let bw = (w - 24 - 2 * 8) / 3;
     (x + 12 + i as i32 * (bw + 8), y + h - 10 - bh, bw, bh)
 }
@@ -582,10 +618,11 @@ fn paint_shutter(c: &mut Canvas, r: (i32, i32, i32, i32), slot: usize, w: &Widge
     let ok = up(w);
     card(c, r, PANEL, over);
     let st = if ok { "" } else { "Mất kết nối" };
+    let lf = label_font(r.3);
     let stw = if st.is_empty() { 0 } else { FONT_16.text_width(st).min(tw / 2) + 12 };
-    c.text(&FONT_22, x + 12, y + 8, &fit(&FONT_22, &w.name, tw - 24 - stw), WHITE);
+    c.text(lf, x + 12, y + 10, &fit(lf, &w.name, tw - 24 - stw), WHITE);
     if !st.is_empty() {
-        c.text(&FONT_16, x + tw - stw, y + 12, &fit(&FONT_16, st, stw - 12), MUTED);
+        c.text(&FONT_16, x + tw - stw, y + 10 + lf.ascent as i32 - FONT_16.ascent as i32, &fit(&FONT_16, st, stw - 12), MUTED);
     }
     const LABEL: [&str; 3] = ["Mở", "Dừng", "Đóng"];
     let accent = [GREEN, AMBER, RED];
@@ -797,6 +834,19 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let stale = !weather::error().is_empty();
     let updated = format!("cập nhật {}", hhmm(w.at));
     let big = tw >= 360 && th >= 220;
+    if th < 150 {
+        // one row (2x1, 3x1): icon, temperature and sky on top, high / low under
+        let icon = 44;
+        wx_icon(c, x + 12 + icon / 2, y + 12 + icon / 2, icon, w.code, w.day, PANEL);
+        let tx = x + 12 + icon + 10;
+        let tf = &FONT_30;
+        let tww = c.text(tf, tx, y + 8, &deg(w.temp), WHITE);
+        let sx = tx + tww + 10;
+        c.text(&FONT_16, sx, y + 8 + tf.ascent as i32 - FONT_16.ascent as i32, &fit(&FONT_16, weather::describe(w.code), x + tw - 12 - sx), MUTED);
+        let line = if stale { updated } else { format!("Cao {}, thấp {}", deg(w.hi), deg(w.lo)) };
+        c.text(&FONT_16, x + 12, y + th - 10 - FONT_16.line_height as i32, &fit(&FONT_16, &line, tw - 24), if stale { AMBER } else { MUTED });
+        return;
+    }
     let icon = if big { 96 } else { 64 };
     wx_icon(c, x + 10 + icon / 2, y + if big { 12 + icon / 2 } else { th / 2 - 6 }, icon, w.code, w.day, PANEL);
     let tx = x + 20 + icon;
@@ -804,12 +854,12 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let temp = deg(w.temp);
     let top = if big { y + 4 } else { y + 2 };
     let tww = c.text(tf, tx, top - tf.ascent as i32 * 20 / 100, &temp, WHITE);
-    let hilo = format!("Cao {} · Thấp {}", deg(w.hi), deg(w.lo));
+    let hilo = format!("Cao {}, thấp {}", deg(w.hi), deg(w.lo));
     let line2 = top + tf.ascent as i32 * 82 / 100;
     if big {
         c.text(&FONT_22, tx + tww + 12, top + 18, &fit(&FONT_22, weather::describe(w.code), x + tw - 12 - tx - tww - 12), WHITE);
         c.text(&FONT_16, tx + tww + 12, top + 50, &fit(&FONT_16, &hilo, x + tw - 12 - tx - tww - 12), MUTED);
-        let line = format!("Độ ẩm {}% · Gió {} km/h", w.hum, w.wind.round() as i32);
+        let line = format!("Độ ẩm {}%, gió {} km/h", w.hum, w.wind.round() as i32);
         c.text(&FONT_16, x + 12, y + 12 + icon + 6, &fit(&FONT_16, &line, tw - 24), WHITE);
         // rain chance for the next hours: a bar per hour
         let n = w.rain.len().max(1) as i32;
@@ -866,7 +916,7 @@ fn paint_clock(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
         c.text(tf, x + 12, ty, &time, WHITE);
         let l1 = y + th - 8 - 2 * FONT_16.line_height as i32;
         c.text(&FONT_16, x + 12, l1, &fit(&FONT_16, &date, tw - 24), WHITE);
-        let lt = if let Some(m) = mark { format!("{m} · {lunar_short}") } else { lunar_short };
+        let lt = if let Some(m) = mark { format!("{m}, {lunar_short}") } else { lunar_short };
         c.text(&FONT_16, x + 12, l1 + FONT_16.line_height as i32, &fit(&FONT_16, &lt, tw - 24), lunar_col);
         return;
     }
@@ -894,7 +944,7 @@ fn paint_system(c: &mut Canvas, r: (i32, i32, i32, i32), over: bool) {
     let rssi = net::rssi();
     let rows: [(&str, String, bool); 5] = [
         ("Wi-Fi", if rssi == 0 { "mất kết nối".into() } else { format!("{rssi} dBm") }, rssi == 0 || rssi < -75),
-        ("CPU", format!("{}% · {}%", m.cpu[0], m.cpu[1]), m.cpu[0] > 90 || m.cpu[1] > 90),
+        ("CPU", format!("{}% / {}%", m.cpu[0], m.cpu[1]), m.cpu[0] > 90 || m.cpu[1] > 90),
         ("RAM", format!("{} KB trống", m.ram_free >> 10), m.ram_free < 20 * 1024),
         ("Chip", if m.temp_c.is_nan() { "–".into() } else { format!("{:.0}°C", m.temp_c) }, !m.temp_c.is_nan() && m.temp_c > 70.0),
         ("Camera", format!("{} fps", widgets::fmt_num(cam::fps() as f64)), false),

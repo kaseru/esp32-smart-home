@@ -191,6 +191,15 @@ fn is_remote(req: &Req<'_, '_>) -> bool {
 }
 const REMOTE_HEADER: &str = "X-Domus-Remote";
 
+/// NVS strings carried by /api/backup and /api/restore next to "cfg". Not the board's own: "hw",
+/// "touch_cal", and "hk" (Apple Home pairings live in the HAP namespace, a new board pairs again).
+const BACKUP_KEYS: &[&str] = &["tunnel", "users", "sess_key", "widgets", "rules", "notify", "printer", "grid"];
+/// Config keys a restore leaves alone: this board's Wi-Fi and hardware / power tuning.
+const LOCAL_CFG: &[&str] = &[
+    "wifi_ssid", "wifi_pass", "wifi_ps", "wifi_txp", "wifi_roam", "admin_user", "admin_pass", "bl_level", "view_fps",
+    "heat_auto", "view_mode", "cpu_mhz", "show_bat", "lcd_rot",
+];
+
 /// What the "user" role may do: read the widgets and their state, and press them. No settings,
 /// widget editing, rules, camera, printing, diagnostics, OTA or reboot.
 fn user_allowed(method: Method, path: &str) -> bool {
@@ -281,6 +290,7 @@ fn status_json() -> String {
         "heap_int_min": m.ram_min,
         "heap_int_total": m.ram_total,
         "heap_psram_total": m.psram_total,
+        "flash": sysmon::flash_json(),
         "bl_level": c.bl_level,
         "wifi_ps": c.wifi_ps,
         "wifi_ps_label": tune::wifi_ps_label(c.wifi_ps),
@@ -566,10 +576,9 @@ fn print_data(mut req: Req<'_, '_>) -> HResult {
 pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     let mut s = EspHttpServer::new(&Configuration {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
-        // P4: stack in PSRAM (code runs from PSRAM there, so NVS / OTA writes do not turn the cache off)
-        #[cfg(esp32p4)]
-        task_caps: esp_idf_svc::sys::MALLOC_CAP_SPIRAM | esp_idf_svc::sys::MALLOC_CAP_8BIT,
-        max_uri_handlers: 64, // 62 used (v0.7.50: + users, history); over the limit start() fails and the panel stays offline
+        // Stack in internal RAM on both chips: OTA and settings write flash, which turns the cache off, and a
+        // PSRAM stack cannot survive that (OTA panicked with one, v0.7.58).
+        max_uri_handlers: 68, // 64 used (v0.7.62: + backup, restore); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -617,10 +626,11 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         Ok(())
     })?;
 
-    // Diagnostics: per-task CPU / stack and the 2-hour history.
+    // Diagnostics: the 2-hour history, log, screen frame counters; with ?tasks=1 also per-task CPU / stack
+    // (measured only while asked for, so the list is empty for the first ~6 s: sysmon::tasks).
     s.fn_handler("/api/diag", Method::Get, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
-        let tasks: Vec<_> = sysmon::tasks()
+        let tasks: Vec<_> = if query_param(req.uri(), "tasks") == Some("1") { sysmon::tasks() } else { Vec::new() }
             .iter()
             .map(|t| json!({ "name": t.name, "cpu": (t.cpu * 10.0).round() / 10.0, "prio": t.prio,
                              "stack_free": t.stack_free, "psram": t.stack_psram }))
@@ -629,7 +639,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             .iter()
             .map(|h| json!([h.t, if h.temp.is_nan() { -1.0 } else { (h.temp * 10.0).round() / 10.0 }, h.cpu[0], h.cpu[1], h.ram_min_kb, h.level]))
             .collect();
-        let body = json!({ "tasks": tasks, "history": hist, "log": crate::weblog::lines() }).to_string();
+        let body = json!({ "tasks": tasks, "history": hist, "dsi": crate::dsi::stats(), "log": crate::weblog::lines() }).to_string();
         send(req, 200, "application/json", body.as_bytes())
     })?;
 
@@ -1213,6 +1223,59 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
     s.fn_handler("/api/reboot", Method::Post, |req| -> HResult {
         let Some(req) = authorized(req)? else { return Ok(()) };
         send(req, 200, "text/plain", b"rebooting\n")?;
+        request_reboot();
+        Ok(())
+    })?;
+
+    // Move a panel's data to another one (S3 -> P4): GET = everything saved, secrets in clear
+    // (tunnel token, password hashes, keys), POST = write it here and reboot. Admin, LAN only.
+    s.fn_handler("/api/backup", Method::Get, |req| -> HResult {
+        let Some((req, _)) = admin_who(req)? else { return Ok(()) };
+        if is_remote(&req) {
+            return send(req, 403, "text/plain; charset=utf-8", "Chỉ dùng được trong mạng nhà.".as_bytes());
+        }
+        let mut keys = serde_json::Map::new();
+        keys.insert("cfg".into(), config::get().to_json(false));
+        for k in BACKUP_KEYS {
+            if let Some(v) = config::load_str(k) {
+                keys.insert((*k).into(), v.into());
+            }
+        }
+        let body = json!({ "app": "domus", "version": env!("CARGO_PKG_VERSION"), "chip": if cfg!(esp32p4) { "esp32p4" } else { "esp32s3" }, "keys": keys });
+        send(req, 200, "application/json", body.to_string().as_bytes())
+    })?;
+
+    s.fn_handler("/api/restore", Method::Post, |req| -> HResult {
+        let Some((mut req, _)) = admin_who(req)? else { return Ok(()) };
+        if is_remote(&req) {
+            return send(req, 403, "text/plain; charset=utf-8", "Chỉ dùng được trong mạng nhà.".as_bytes());
+        }
+        let Some(body) = read_body(&mut req, 64 * 1024)? else {
+            return send(req, 400, "text/plain", b"too large");
+        };
+        let j: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let Some(keys) = j["keys"].as_object().filter(|_| j["app"] == "domus") else {
+            return send(req, 400, "text/plain; charset=utf-8", "Không phải bản sao lưu Domus".as_bytes());
+        };
+        let mut done = Vec::new();
+        if let Some(mut c) = keys.get("cfg").and_then(|v| v.as_object()).cloned() {
+            // this board's own Wi-Fi and hardware tuning stay as they are
+            c.retain(|k, _| !LOCAL_CFG.contains(&k.as_str()));
+            config::update(|cfg| cfg.apply_json(&serde_json::Value::Object(c)));
+            if !config::save() {
+                return send(req, 500, "text/plain; charset=utf-8", "Lỗi lưu NVS".as_bytes());
+            }
+            done.push("cfg");
+        }
+        for k in BACKUP_KEYS {
+            let Some(v) = keys.get(*k).and_then(|v| v.as_str()) else { continue };
+            if !config::save_str(k, v) {
+                return send(req, 500, "text/plain; charset=utf-8", format!("Lỗi lưu {k}").as_bytes());
+            }
+            done.push(k);
+        }
+        log::warn!("restore: {done:?}, rebooting");
+        send(req, 200, "application/json", json!({ "restored": done, "reboot": true }).to_string().as_bytes())?;
         request_reboot();
         Ok(())
     })?;

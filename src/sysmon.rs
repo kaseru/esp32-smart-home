@@ -1,9 +1,10 @@
 //! System monitor: CPU load per core (idle-task run time), heap and chip temperature,
-//! refreshed every second; per-task CPU / stack every 5 s; a 2-hour history (1 sample/min).
+//! refreshed every second; a 2-hour history (1 sample/min); per-task CPU / stack every 5 s, only while
+//! somebody reads /api/diag?tasks=1 (see `task_snapshot`).
 
 use std::collections::VecDeque;
 use std::ffi::CStr;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use esp_idf_svc::sys::*;
@@ -55,9 +56,50 @@ const HISTORY: usize = 120;
 static TASKS: Mutex<Vec<TaskInfo>> = Mutex::new(Vec::new());
 static HIST: Mutex<VecDeque<Sample>> = Mutex::new(VecDeque::new());
 
+/// Someone wants the task list until this time (cam::now_ms).
+static WANTED: Mutex<Option<u32>> = Mutex::new(None);
+const WANTED_MS: u32 = 15_000;
+
+/// The task list, for /api/diag?tasks=1. Asking starts the measurement: empty at first, there after ~6 s, and kept
+/// up to date while the calls go on (the page polls).
 pub fn tasks() -> Vec<TaskInfo> {
+    *WANTED.lock().unwrap() = Some(crate::cam::now_ms());
     TASKS.lock().unwrap().clone()
 }
+
+fn wanted() -> bool {
+    WANTED.lock().unwrap().is_some_and(|t| crate::cam::now_ms().wrapping_sub(t) < WANTED_MS)
+}
+
+/// Flash, bytes: whole chip, one firmware slot, the running firmware. Set once by `read_flash`.
+static FLASH: OnceLock<(u32, u32, u32)> = OnceLock::new();
+
+/// Read the flash sizes. Reads flash, so only from a task with an internal-RAM stack (main, at boot).
+pub fn read_flash() {
+    unsafe {
+        let mut chip = 0u32;
+        esp_flash_get_size(core::ptr::addr_of!(esp_flash_default_chip).read(), &mut chip);
+        let p = esp_ota_get_running_partition();
+        if p.is_null() {
+            return;
+        }
+        let pos = esp_partition_pos_t { offset: (*p).address, size: (*p).size };
+        let mut meta = esp_image_metadata_t::default();
+        let app = if esp_image_get_metadata(&pos, &mut meta) == ESP_OK { meta.image_len } else { 0 };
+        let _ = FLASH.set((chip, (*p).size, app));
+    }
+}
+
+/// {"chip", "slot", "app", "nvs", "nvs_used"} in bytes, for /api/status (null before `read_flash`).
+/// NVS = the saved settings; counted from its page tables in RAM, 32 bytes an entry.
+pub fn flash_json() -> serde_json::Value {
+    let Some(&(chip, slot, app)) = FLASH.get() else { return serde_json::Value::Null };
+    let mut n = nvs_stats_t::default();
+    unsafe { nvs_get_stats(core::ptr::null(), &mut n) };
+    serde_json::json!({ "chip": chip, "slot": slot, "app": app,
+        "nvs": (n.used_entries + n.available_entries) * 32, "nvs_used": n.used_entries * 32 })
+}
+
 pub fn history() -> Vec<Sample> {
     HIST.lock().unwrap().iter().copied().collect()
 }
@@ -74,10 +116,16 @@ pub fn is_internal(p: usize) -> bool {
 /// Snapshot of all tasks: (task number, name, run-time counter, prio, stack free, stack in PSRAM).
 /// Matched between snapshots by task number, not name: two tasks are called "httpd" (web page
 /// and HomeKit), and matching by name subtracted one's counter from the other's.
+///
+/// Expensive: uxTaskGetSystemState counts the unused bytes of every stack one by one (~170 KB, most of it in
+/// PSRAM) with interrupts off on this core. On the P4 that held back the interrupt that starts the next
+/// screen frame: run every 5 s, it made the whole 7" screen blink a few times a minute (v0.7.57-0.7.72).
+/// So: only on request, and right after a frame has started.
 fn task_snapshot() -> (Vec<(u32, String, u32, u32, u32, bool)>, u32) {
     let n = unsafe { uxTaskGetNumberOfTasks() } as usize + 4;
     let mut v: Vec<TaskStatus_t> = vec![Default::default(); n];
     let mut total = 0u32;
+    crate::dsi::wait_frame_start();
     let got = unsafe { uxTaskGetSystemState(v.as_mut_ptr(), n as _, &mut total) } as usize;
     let out = v[..got]
         .iter()
@@ -126,7 +174,7 @@ fn task() {
     }
 
     let mut prev_idle = [idle(0), idle(1)];
-    let (mut prev_tasks, mut prev_tt) = task_snapshot();
+    let mut prev: Option<(Vec<_>, u32, u32)> = None; // last task snapshot, its counter, its tick
     let mut tick = 0u32;
     let mut prev_t = unsafe { esp_timer_get_time() };
     loop {
@@ -158,31 +206,37 @@ fn task() {
         *MON.lock().unwrap() = m;
         crate::tune::on_temp(m.temp_c); // heat governor runs on this same 1 s sample
         crate::cam::unstick_decoder();
+        crate::dsi::check_frames();
         crate::check_stuck();
         crate::net::roam_check(); // may block ~2 s while it scans (rarely)
 
         tick += 1;
-        if tick % 5 == 0 {
+        if !wanted() {
+            if prev.take().is_some() {
+                TASKS.lock().unwrap().clear();
+            }
+        } else if prev.as_ref().map_or(true, |p| tick.wrapping_sub(p.2) >= 5) {
             // Per-task CPU over the last 5 s (run-time counter is in us; 2 cores).
             let (cur, tt) = task_snapshot();
-            let span = tt.wrapping_sub(prev_tt).max(1) as f32;
-            let mut list: Vec<TaskInfo> = cur
-                .iter()
-                .map(|(num, name, rt, prio, free, psram)| {
-                    let before = prev_tasks.iter().find(|p| p.0 == *num).map(|p| p.2).unwrap_or(*rt);
-                    TaskInfo {
-                        name: name.clone(),
-                        cpu: rt.wrapping_sub(before) as f32 * 100.0 / span,
-                        prio: *prio,
-                        stack_free: *free,
-                        stack_psram: *psram,
-                    }
-                })
-                .collect();
-            list.sort_unstable_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
-            *TASKS.lock().unwrap() = list;
-            prev_tasks = cur;
-            prev_tt = tt;
+            if let Some((prev_tasks, prev_tt, _)) = &prev {
+                let span = tt.wrapping_sub(*prev_tt).max(1) as f32;
+                let mut list: Vec<TaskInfo> = cur
+                    .iter()
+                    .map(|(num, name, rt, prio, free, psram)| {
+                        let before = prev_tasks.iter().find(|p: &&(u32, String, u32, u32, u32, bool)| p.0 == *num).map(|p| p.2).unwrap_or(*rt);
+                        TaskInfo {
+                            name: name.clone(),
+                            cpu: rt.wrapping_sub(before) as f32 * 100.0 / span,
+                            prio: *prio,
+                            stack_free: *free,
+                            stack_psram: *psram,
+                        }
+                    })
+                    .collect();
+                list.sort_unstable_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+                *TASKS.lock().unwrap() = list;
+            }
+            prev = Some((cur, tt, tick));
         }
         if tick % 60 == 0 {
             let mut h = HIST.lock().unwrap();

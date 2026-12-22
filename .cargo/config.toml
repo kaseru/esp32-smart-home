@@ -28,3 +28,9 @@ CC_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-gcc"
 AR_xtensa_esp32s3_espidf = "xtensa-esp32s3-elf-ar"
 # Like ESP-IDF's own C: without long calls the linker stops at "call8: call target out of range".
 CFLAGS_xtensa_esp32s3_espidf = "-mlongcalls"
+# P4: without these cc-rs falls back to the host "cc", which does not know -mabi=ilp32.
+CC_riscv32imafc_esp_espidf = "riscv32-esp-elf-gcc"
+AR_riscv32imafc_esp_espidf = "riscv32-esp-elf-ar"
+# ring picks the word size from __ILP32__, which this gcc does not define; cc-rs asks for the
+# soft-float ABI, the rest of the P4 image is single-float (ilp32f)
+CFLAGS_riscv32imafc_esp_espidf = "-D__ILP32__ -mabi=ilp32f"
