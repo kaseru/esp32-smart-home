@@ -1,11 +1,12 @@
 //! 7" screen (1024x600 and wider): a grid of tiles like the Windows Start screen, 8 columns x 5
-//! rows of 128x120 cells. The user picks a layout template (A, E, F) on the web page, may merge
+//! rows of 128x120 cells. The user picks a layout template (F, G) on the web page, may merge
 //! neighbouring slots into a bigger one, and puts a tile in each slot: camera (5x3 = 640x360, the
 //! sub-stream at its own size), widget tiles (switch, shutter, button group, sensor, contact, indoor), outdoor weather, clock with the lunar date,
 //! system, automations, extra camera. Tiles point at widgets by their fixed id, like the rules.
 //!
 //! Stored as one JSON string in NVS ("app"/"grid"), applied live. The tiles of the templates not in
-//! use are kept too ("grid_A", "grid_E", "grid_F"), so going back to a template brings its tiles back. Nothing saved yet = template A
+//! use are kept too ("grid_F", "grid_G"), so going back to a template brings its tiles back. Layouts of
+//! the old templates A and E are turned into G and F when read (`upgrade`). Nothing saved yet = template G
 //! filled with the widgets there are. The code does not depend on the chip: the S3 build draws it
 //! off-screen for the preview on the web page (board "p4_7").
 
@@ -40,7 +41,9 @@ const GAP: i32 = 4;
 const R: i32 = 14;
 const NVS_KEY: &str = "grid";
 /// Tiles of each template when it was last used, in the order of `TPLS`.
-pub const KEPT_KEYS: [&str; 3] = ["grid_A", "grid_E", "grid_F"];
+const KEPT_KEYS: [&str; 2] = ["grid_F", "grid_G"];
+/// The same of the old templates: only read, for a template with nothing kept of its own.
+const OLD_KEYS: [(&str, &str); 2] = [("E", "grid_E"), ("A", "grid_A")];
 /// Buttons inside a tile, a little lighter than the tile.
 pub const PANEL2: u16 = rgb(48, 56, 70);
 /// Open door / motion: darker amber so white text stays readable.
@@ -63,12 +66,7 @@ const fn s(c: u8, r: u8, w: u8, h: u8) -> Slot {
     Slot { c, r, w, h }
 }
 
-/// A: camera, right column (3x1 + 3x2), a row of 8 tall buttons.
-const TPL_A: [Slot; 11] =
-    [s(0, 0, 5, 3), s(5, 0, 3, 1), s(5, 1, 3, 2), s(0, 3, 1, 2), s(1, 3, 1, 2), s(2, 3, 1, 2), s(3, 3, 1, 2), s(4, 3, 1, 2), s(5, 3, 1, 2), s(6, 3, 1, 2), s(7, 3, 1, 2)];
-/// E: big camera (6x4 = 768x480), two shutters 2x2 on the right, a row of 8 square buttons.
-const TPL_E: [Slot; 11] = [s(0, 0, 6, 4), s(6, 0, 2, 2), s(6, 2, 2, 2), s(0, 4, 1, 1), s(1, 4, 1, 1), s(2, 4, 1, 1), s(3, 4, 1, 1), s(4, 4, 1, 1), s(5, 4, 1, 1), s(6, 4, 1, 1), s(7, 4, 1, 1)];
-/// F: big camera, four 2x1 tiles on the right (clock + three shutters), a row of 8 square buttons.
+/// F: big camera (6x4 = 768x480), four 2x1 tiles on the right, a row of 8 square buttons.
 const TPL_F: [Slot; 13] = [
     s(0, 0, 6, 4),
     s(6, 0, 2, 1),
@@ -84,15 +82,57 @@ const TPL_F: [Slot; 13] = [
     s(6, 4, 1, 1),
     s(7, 4, 1, 1),
 ];
+/// G: small camera (5x3 = 640x360), single cells everywhere else: 3 columns on its right, 2 rows below.
+const TPL_G: [Slot; 26] = {
+    let mut t = [s(0, 0, 5, 3); 26];
+    let mut i = 0;
+    while i < 9 {
+        t[1 + i] = s(5 + i as u8 % 3, i as u8 / 3, 1, 1);
+        i += 1;
+    }
+    i = 0;
+    while i < 16 {
+        t[10 + i] = s(i as u8 % 8, 3 + i as u8 / 8, 1, 1);
+        i += 1;
+    }
+    t
+};
 
-pub const TPLS: [&str; 3] = ["A", "E", "F"];
+pub const TPLS: [&str; 2] = ["F", "G"];
 
 fn slots(tpl: &str) -> &'static [Slot] {
     match tpl {
-        "E" => &TPL_E,
-        "F" => &TPL_F,
-        _ => &TPL_A,
+        "G" => &TPL_G,
+        _ => &TPL_F,
     }
+}
+
+/// Templates there were up to v0.8.3. A: small camera, 3x1 and 3x2 on the right, 8 tall buttons.
+const OLD_A: [Slot; 11] =
+    [s(0, 0, 5, 3), s(5, 0, 3, 1), s(5, 1, 3, 2), s(0, 3, 1, 2), s(1, 3, 1, 2), s(2, 3, 1, 2), s(3, 3, 1, 2), s(4, 3, 1, 2), s(5, 3, 1, 2), s(6, 3, 1, 2), s(7, 3, 1, 2)];
+/// E: big camera, two 2x2 on the right, 8 square buttons.
+const OLD_E: [Slot; 11] = [s(0, 0, 6, 4), s(6, 0, 2, 2), s(6, 2, 2, 2), s(0, 4, 1, 1), s(1, 4, 1, 1), s(2, 4, 1, 1), s(3, 4, 1, 1), s(4, 4, 1, 1), s(5, 4, 1, 1), s(6, 4, 1, 1), s(7, 4, 1, 1)];
+
+/// A layout stored with an old template looks the same in G or F with merged slots.
+fn upgrade(l: &mut Layout) -> Result<(), String> {
+    let (old, tpl): (&[Slot], _) = match l.tpl.as_str() {
+        "A" => (&OLD_A, "G"),
+        "E" => (&OLD_E, "F"),
+        _ => return Ok(()),
+    };
+    let mut from = std::mem::take(&mut l.tiles);
+    from.resize(old.len(), Tile::default());
+    let placed = place(old, &from)?;
+    let base = slots(tpl);
+    l.tiles = vec![Tile::default(); base.len()];
+    for ((mut t, o), p) in from.into_iter().zip(old).zip(placed) {
+        // every old slot starts where a new one does
+        let Some(i) = base.iter().position(|b| (b.c, b.r) == (o.c, o.r)) else { continue };
+        t.s = p.map(|p| [p.w, p.h]).filter(|s| *s != [base[i].w, base[i].h]);
+        l.tiles[i] = t;
+    }
+    l.tpl = tpl.into();
+    Ok(())
 }
 
 /// Where the tiles go. A tile with a size of its own (`Tile::s`) takes the slots under it: they must
@@ -301,11 +341,11 @@ fn tile(t: &str, w: Option<&Widget>) -> Tile {
     Tile { t: t.into(), w: w.map(|w| vec![w.id.clone()]).unwrap_or_default(), ..Tile::default() }
 }
 
-/// Nothing saved yet: template A with the camera, the clock, the first shutter (else the
+/// Nothing saved yet: template G, merged like the old A, with the camera, the clock, the first shutter (else the
 /// weather) and the other widgets on the bottom row.
 fn default_layout() -> Layout {
     let list = widgets::get();
-    let mut tiles = vec![Tile::default(); TPL_A.len()];
+    let mut tiles = vec![Tile::default(); OLD_A.len()];
     tiles[0] = tile("cam", None);
     tiles[1] = tile("clk", None);
     let shutter = list.iter().find(|w| w.kind == Kind::Shutter);
@@ -327,7 +367,11 @@ fn default_layout() -> Layout {
         tiles[n] = tile(t, Some(w));
         n += 1;
     }
-    Layout { tpl: "A".into(), tiles, lat: None, lon: None, look: None }
+    let mut l = Layout { tpl: "A".into(), tiles, lat: None, lon: None, look: None };
+    if let Err(e) = upgrade(&mut l) {
+        log::error!("default grid layout: {e}");
+    }
+    l
 }
 
 /// Layout in force.
@@ -383,10 +427,15 @@ pub fn load() {
     log::info!("grid layout: {}", l.as_ref().map_or("default".to_string(), |l| l.tpl.clone()));
     *LAYOUT.lock().unwrap() = l;
     let mut kept = KEPT.lock().unwrap();
-    for (tpl, key) in TPLS.into_iter().zip(KEPT_KEYS) {
+    kept.clear();
+    for (tpl, key) in TPLS.into_iter().zip(KEPT_KEYS).chain(OLD_KEYS) {
         let Some(s) = config::load_str(key) else { continue };
         match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|t| parse_stored(&json!({ "tpl": tpl, "tiles": t }))) {
-            Ok(l) => drop(kept.insert(tpl, l.tiles)),
+            Ok(l) => {
+                if let Some(t) = TPLS.into_iter().find(|t| *t == l.tpl) {
+                    kept.entry(t).or_insert(l.tiles);
+                }
+            }
             Err(e) => log::error!("stored tiles of template {tpl} invalid: {e}"),
         }
     }
@@ -467,6 +516,7 @@ fn check_tile(i: usize, t: &mut Tile, s: Slot, list: Option<&Vec<Widget>>) -> Re
 
 fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
     let mut l: Layout = serde_json::from_value(j.clone()).map_err(|e| format!("Bố cục không hợp lệ: {e}"))?;
+    upgrade(&mut l)?;
     if !TPLS.contains(&l.tpl.as_str()) {
         return Err("Mẫu bố cục không hợp lệ".into());
     }

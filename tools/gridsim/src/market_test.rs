@@ -244,6 +244,29 @@ fn run_all(t: &mut T) {
     grid::save(&old).unwrap();
     let saved = STATE.lock().unwrap().nvs["grid"].clone();
     t.eq("an old layout gets no new fields", saved.contains("\"c\"") || saved.contains("\"tr\""), false);
+    let sizes = |j: Value| {
+        grid::save(&j).unwrap();
+        let l = grid::get();
+        let used = l.tiles.iter().enumerate().filter(|(_, t)| !t.t.is_empty()).map(|(i, t)| (i, t.t.clone(), t.s)).collect::<Vec<_>>();
+        (l.tpl, used)
+    };
+    let s = |i: usize, t: &str, s: Option<[u8; 2]>| (i, t.to_string(), s);
+    let a = json!({ "tpl": "A", "tiles": [{ "t": "cam" }, { "t": "clk" }, { "t": "wx" }, { "t": "fx" }, {}, {}, {}, {}, {}, {}, { "t": "stk" }] });
+    t.eq("template A becomes G", sizes(a), ("G".into(), vec![s(0, "cam", None), s(1, "clk", Some([3, 1])), s(4, "wx", Some([3, 2])), s(10, "fx", Some([1, 2])), s(17, "stk", Some([1, 2]))]));
+    let e = json!({ "tpl": "E", "tiles": [{ "t": "cam" }, { "t": "clk", "s": [2, 4] }, { "t": "wx" }, { "t": "fx", "s": [2, 1] }, { "t": "stk" }] });
+    t.eq("template E becomes F", sizes(e), ("F".into(), vec![s(0, "cam", None), s(1, "clk", Some([2, 4])), s(3, "wx", None), s(5, "fx", Some([2, 1])), s(6, "stk", None)]));
+    {
+        let mut st = STATE.lock().unwrap();
+        ["grid_F", "grid_G"].map(|k| st.nvs.remove(k));
+        for (k, v) in [("grid", old.to_string()), ("grid_A", json!([{ "t": "cam" }, { "t": "clk" }]).to_string()), ("grid_E", json!([{ "t": "cam" }, { "t": "wx" }]).to_string())] {
+            st.nvs.insert(k.into(), v);
+        }
+    }
+    grid::load();
+    let kept = grid::status_json()["kept"].clone();
+    t.eq("tiles kept for A", (&kept["G"][1]["t"], &kept["G"][1]["s"]), (&json!("clk"), &json!([3, 1])));
+    t.eq("tiles kept for E", (&kept["F"][1]["t"], &kept["F"][1]["s"]), (&json!("wx"), &json!([2, 2])));
+    ["grid_A", "grid_E"].map(|k| STATE.lock().unwrap().nvs.remove(k));
     t.eq("nothing shown, nothing asked", sim::Panel::new().run(at(2, 10, 0)), false);
     let one = |tile: Value| grid::save(&json!({ "tpl": "F", "tiles": [{ "t": "cam" }, tile] })).map(|_| (grid::codes("fx"), grid::codes("stk")));
     t.eq("default rate", one(json!({ "t": "fx" })), Ok((codes(&["USD"]), vec![])));

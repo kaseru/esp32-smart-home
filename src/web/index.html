@@ -397,7 +397,7 @@ dialog.rule .df{margin-top:0}
 .pv-frame img{user-select:none;-webkit-user-drag:none;pointer-events:none}
 .pv-frame.live{cursor:pointer;touch-action:none;border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
 /* 7" tile grid editor: the tiles are drawn dark like the panel itself */
-.gd-tpls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.gd-tpls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .gd-tpl{display:grid;gap:4px;align-content:start;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--fg);
   font:500 14px/20px inherit;font-family:inherit;text-align:left;cursor:pointer}
 .gd-tpl:hover{background:var(--hover)}
@@ -405,9 +405,9 @@ dialog.rule .df{margin-top:0}
 .gd-tpl .muted{font-weight:400;font-size:12px;line-height:16px}
 /* wide enough: mini picture on the left, names beside it */
 @media (min-width:641px){.gd-tpl{grid-template-columns:120px minmax(0,1fr);column-gap:12px;align-items:center}.gd-tpl .gd-mini{grid-row:span 2;margin:0}}
-.gd-mini{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(5,1fr);gap:2px;aspect-ratio:1024/600;margin-bottom:4px;
+.gd-mini{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:2px;aspect-ratio:1024/600;margin-bottom:4px;
   padding:3px;border-radius:6px;background:#0E1116}
-.gd-mini i{border-radius:2px;background:#2A303C}.gd-mini i.cam{background:#3898FF;opacity:.55}
+.gd-mini i{border-radius:2px;background:#2A303C}.gd-mini i.cam{min-height:0;padding:0;background:#3898FF;opacity:.55}
 /* styles of the 7" screen: a small screen in the style's own colours, its name under it */
 .gd-stys{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
 .gd-stys .gd-tpl{grid-template-columns:minmax(0,1fr);align-content:start}
@@ -461,7 +461,7 @@ dialog.rule .df{margin-top:0}
 #g-q{margin-bottom:4px}#g-none{overflow-wrap:anywhere}
 /* the error sits in the footer: seen even when the long widget list is scrolled */
 #g-err{margin-right:auto;align-self:center;min-width:0;color:var(--destructive);font-size:12px;line-height:16px}
-@media (max-width:640px){.gd-tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-ed{min-width:720px}}
+@media (max-width:640px){.gd-ed{min-width:720px}}
 .pv-frame .mark{position:absolute;z-index:2;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;
   border:2px solid #fff;background:rgb(255 255 255/.25);pointer-events:none}
 @media (max-width:1100px){.pv{grid-template-columns:minmax(0,1fr)}}
@@ -1497,7 +1497,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
               <button id="gd-mg-no" class="btn hidden" type="button">Huỷ</button>
               <p class="hint" id="gd-mg-h" aria-live="polite"></p>
             </div>
-            <p class="hint">Ô camera là luồng phụ ở đúng kích thước 640×360. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
+            <p class="hint">Ô camera ở mẫu G đúng 640×360 của luồng phụ, ở mẫu F phóng lên 768×480. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
           </section>
           <div class="stack">
             <section class="stack hidden" id="gd-look" aria-labelledby="gd-l-k">
@@ -2153,7 +2153,7 @@ $('pv-live').onclick = () => {
 // ---------- 7" tile grid (grid.rs): edited here, saved in one go
 // gdK: tiles of every template (kept on the device or edited here), gdDirty: templates edited since the last save
 let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
-const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
+const GD_TPLN = { F: 'Camera lớn, 4 ô bên phải, hàng 8 nút', G: 'Camera nhỏ, 3 cột bên phải, 2 hàng bên dưới' };
 const GD_KH = { fx: 'Giá bán của Vietcombank và mức thay đổi so với hôm trước. Chạm để xem cả bảng tỷ giá.',
   stk: 'Giá hoặc điểm, mức thay đổi so với tham chiếu. Chạm để xem giá trần, giá sàn và biểu đồ 30 phiên.',
   wx: 'Nhiệt độ, trời, cao và thấp trong ngày, chất lượng không khí (AQI). Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
@@ -2337,13 +2337,35 @@ function gdScroll() {
 $('gd-wrap').onscroll = gdScroll;
 window.addEventListener('resize', () => gd && gdScroll());
 function gdChanged() { $('gd-state').replaceChildren(chip('Chưa lưu')); }
+// tiles for a template used for the first time: each keeps its size (slots are merged for it), else gets
+// the smallest it works in; those with no room left are dropped
+function gdMove(t, list) {
+  const base = gd.tpls[t], n = base.map(() => ({})), free = new Set(base.keys());
+  n[0] = { t: 'cam' }; free.delete(0);
+  const put = (x, size) => {
+    for (const i of free) {
+      const m = [base[i][0], base[i][1], ...size], under = [...free].filter((j) => gdIn(base[j], m));
+      if (under.reduce((a, j) => a + base[j][2] * base[j][3], 0) !== size[0] * size[1]) continue;
+      under.forEach((j) => free.delete(j));
+      n[i] = under.length > 1 ? { ...x, s: size } : x;
+      return true;
+    }
+    return false;
+  };
+  list.filter((o) => o.x.t && o.x.t !== 'cam').sort((a, b) => b.size[0] * b.size[1] - a.size[0] * a.size[1]).forEach(({ x, size }) => {
+    const k = gdKind(x.t);
+    if (put(x, size) || put(x, k.min)) return;
+    const i = [...free].find((j) => gdFits(k, base[j]));
+    if (i !== undefined) { n[i] = x; free.delete(i); }
+  });
+  return n;
+}
 function gdTpl(t) {
   if (t === gdL.tpl) return;
-  const now = gdSlots(gdL.tpl, gdL.tiles), old = gdL.tiles.map((x, i) => { const { s, ...rest } = x || {}; return now[i] ? rest : {}; });
+  const old = gdSlots(gdL.tpl, gdL.tiles).flatMap((o, i) => { if (!o) return []; const { s, ...x } = structuredClone(gdL.tiles[i] || {}); return [{ x, size: [o[2], o[3]] }]; });
   gdPick = null;
-  // tiles placed on that template before come back; the first time, take over the ones that fit
-  const n = gdK[t] || gd.tpls[t].map((s, i) => { const k = old[i]?.t && gdKind(old[i].t); return k && gdFits(k, s) ? old[i] : {}; });
-  if (!gdK[t] && !n.some((x) => x.t === 'cam') && !n[0].t) n[0] = { t: 'cam' };
+  // tiles placed on that template before come back
+  const n = gdK[t] || gdMove(t, old);
   gdL.tpl = t; gdL.tiles = n; renderGrid(); gdChanged();
 }
 function gdEdit(i) {
