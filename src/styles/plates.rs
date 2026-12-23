@@ -47,7 +47,7 @@ pub static A2: Style = Style {
         pair: PairAt { icon: (31, 29), name: (110, 35, A::R), values: [(17, 71), (17, 101)], font: F::Value },
         pair_mark: no_pair,
         room: tiles,
-        wx: WxAt { icon: (62, 60, Icons::SkyBig), temp: (144, 55, A::L, F::Big), words: (144, 80, A::L, F::Label, false), range: (144, 102, A::L), air: (62, 111, A::M) },
+        wx: WxAt { icon: (62, 42, Icons::SkyBig), temp: (144, 55, A::L, F::Big), words: (144, 80, A::L, F::Label, false), range: (144, 102, A::L), air: (62, 101, A::M) },
         wx_mark: no_wx,
         clock: clock_tiles,
         shut: ShutAt { x: [12, 91, 170], y: 42, w: 74, h: 66, r: 20, line: 0, ink: on_btn, name: (18, 29, A::L, false) },
@@ -109,7 +109,7 @@ pub static A4: Style = Style {
                 p.fit(x, 106, A::M, &[F::Label], 116, &s.label, p.k.btn[1]);
             }
         },
-        wx: WxAt { icon: (76, 42, Icons::SkyBig), temp: (134, 59, A::L, F::Big), words: (18, 106, A::L, F::Label, false), range: (238, 106, A::R), air: (172, 77, A::M) },
+        wx: WxAt { icon: (46, 42, Icons::SkyBig), temp: (90, 59, A::L, F::Big), words: (18, 106, A::L, F::Label, false), range: (238, 106, A::R), air: (234, 48, A::R) },
         wx_mark: |p, _| plate(p, 81, p.k.btn[0]),
         clock: |p, n| {
             p.surface(Tone::Plain, false);
@@ -235,7 +235,7 @@ pub static B1: Style = Style {
                 p.fit(49, y + 6, A::L, &[F::Label], 180 - w, &s.label, col[2]);
             }
         },
-        wx: WxAt { icon: (206, 36, Icons::SkyBig), temp: (15, 63, A::L, F::Big), words: (17, 99, A::L, F::Label, true), range: (238, 99, A::R), air: (238, 78, A::R) },
+        wx: WxAt { icon: (140, 42, Icons::SkyBig), temp: (15, 63, A::L, F::Big), words: (17, 99, A::L, F::Label, true), range: (238, 99, A::R), air: (238, 48, A::R) },
         wx_mark: no_wx,
         clock: |p, n| {
             p.surface(Tone::Plain, false);
@@ -389,7 +389,7 @@ pub static C2: Style = Style {
         pair: PairAt { icon: AT0, name: (18, 101, A::L), values: [(18, 42), (18, 73)], font: F::Value },
         pair_mark: no_pair,
         room: side_by_side,
-        wx: WxAt { icon: (192, 60, Icons::SkyBig), temp: (16, 55, A::L, F::Big), words: (18, 82, A::L, F::Label, false), range: (18, 101, A::L), air: (192, 110, A::M) },
+        wx: WxAt { icon: (192, 42, Icons::SkyBig), temp: (16, 55, A::L, F::Big), words: (18, 82, A::L, F::Label, false), range: (18, 101, A::L), air: (192, 101, A::M) },
         wx_mark: no_wx,
         clock: |p, n| {
             p.surface(Tone::Plain, false);

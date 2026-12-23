@@ -88,10 +88,78 @@ fn air_page(v: Value) -> Value {
     json!({ "hourly": { "time": (0..48).map(|h| format!("2026-12-{}T{:02}:00", 21 + h / 24, h % 24)).collect::<Vec<_>>(), "us_aqi": (0..48).map(|_| v.clone()).collect::<Vec<_>>(), "pm2_5": vec![47.4; 48] } })
 }
 
+/// The page of the gold shop, as it is on the web.
+fn pq(when: &str, sjc: &str, silver: &str) -> Value {
+    let row = |n: &str, b: &str, s: &str| format!("<tr>\r\n <td class=\"text-center\">{n}</td>\r\n <td class=\"buy-price\">{b}</td>\r\n <td class=\"sell-price\">{s}</td>\r\n</tr>");
+    let rows = [row("Vàng miếng SJC", "13,000,000", sjc), row("Nhẫn tròn Phú Quý 999.9", "13,000,000", "13,350,000"), row("Phú Quý 1 Lượng 999.9", "1", "1"), row("Vàng trang sức 999.9", "12,700,000", "13,200,000"), row("Vàng trang sức 999", "1", "1"), row("Vàng 999.9 phi SJC", "11,650,000", ""), row("Bạc thỏi Phú Quý 999 (1Kilo, 10 lượng)", "151,200", silver), row("Đồng bạc mỹ nghệ 999", "1", "1")];
+    json!(format!("<p class=\"update-time\">Giá vàng cập nhật lần cuối lúc {when}</p><table><thead><tr><th>Loại</th></tr></thead><tbody>{}</tbody></table>", rows.concat()))
+}
+
+fn metals(t: &mut T) {
+    let m = |c: &str| market::lines("fx", &codes(&[c]), false).remove(0);
+    let good = json!({ "pq": pq("08:15 23/12/2026", "13,450,000", "155,900"), "pq_before": pq("", "13,500,000", "154,900"),
+        "XAU": { "name": "Gold", "price": 3577.8, "symbol": "XAU" }, "XAG": { "price": 40.893 },
+        "xau0": { "date": "2026-12-23", "xau": { "usdc": 1.0, "usd": 3589.8 } }, "xag0": { "xag": { "usd": 40.5 } },
+        "pnj": { "data": [{ "masp": "SJC", "giaban": 13460, "giamua": 13050 }, { "masp": "N24K", "giaban": 12900, "giamua": 12450 }, { "masp": "RAW", "giaban": "", "giamua": 1 }] } });
+    layout(&["SJC"], &[], false);
+    let mut p = sim::Panel::new();
+    web(good.clone());
+    let asked = run(&mut p, at(2, 9, 5));
+    t.eq("no bank for gold", count(&asked, "vietcombank"), 0);
+    t.eq("the day before the page's", count(&asked, "XemLai?date=2026-12-22"), 1);
+    t.eq("0:00 UTC", count(&asked, "@2026-12-23/"), 2);
+    let l = m("SJC");
+    t.eq("gold bar", (l.name, l.price, l.buy, l.diff, l.pct, l.trend), ("Vàng SJC".into(), "134.500".into(), "130.000".into(), "-500".into(), "-0,37%".into(), Trend::Down));
+    t.eq("ring, jewellery", (m("NHAN").price, m("24K").price), ("133.500".into(), "132.000".into()));
+    let l = m("BAC");
+    t.eq("silver", (l.price, l.buy, l.diff), ("1.559".into(), "1.512".into(), "+10".into()));
+    let l = m("XAU");
+    t.eq("world gold", (l.price, l.buy, l.diff, l.pct), ("3.578".into(), "–".into(), "-12".into(), "-0,33%".into()));
+    t.eq("world silver", (m("XAG").price, m("XAG").diff), ("40,89".into(), "+0,39".into()));
+    t.eq("9:30", run(&mut p, at(2, 9, 30)).len(), 3);
+    t.eq("19:30", run(&mut p, at(2, 19, 30)).len(), 3);
+    t.eq("20:00, then 23:00", (run(&mut p, at(2, 20, 0)).len(), run(&mut p, at(2, 22, 59)).len(), run(&mut p, at(2, 23, 0)).len()), (3, 0, 3));
+    // the page is still yesterday's in the morning
+    let mut p = sim::Panel::new();
+    let asked = run(&mut p, at(3, 5, 0));
+    t.eq("5:00: the day before the page's", count(&asked, "XemLai?date=2026-12-22"), 1);
+    t.eq("5:00: the day in UTC", count(&asked, "@2026-12-23/"), 2);
+    // the shop fails: PNJ, without silver and change
+    for broken in [json!(503), json!("<html>"), Value::Null] {
+        let mut p = sim::Panel::new();
+        let mut w = good.clone();
+        w["pq"] = broken;
+        web(w);
+        run(&mut p, at(2, 9, 5));
+        t.eq("from PNJ", (m("SJC").price, m("NHAN").buy, m("SJC").pct, m("BAC").price), ("134.600".into(), "124.500".into(), String::new(), "–".into()));
+    }
+    // one source fails: only its tile says so
+    layout(&["USD", "SJC", "XAU"], &[], false);
+    let mut p = sim::Panel::new();
+    let mut w = good.clone();
+    (w["vcb"], w["vcb_before"]) = (vcb(26250.0), vcb(26270.0));
+    web(w.clone());
+    run(&mut p, at(2, 9, 5));
+    t.eq("all three", (m("USD").known, m("SJC").known, m("XAU").known), (true, true, true));
+    w["XAU"] = json!(500);
+    web(w);
+    run(&mut p, at(2, 9, 31));
+    let of = |c: &str| market::note("fx", &codes(&[c])).map(|n| n.0);
+    t.eq("only the world's is old", (of("USD"), of("SJC"), of("XAU"), m("XAU").price), (None, None, Some("lúc 09:05".into()), "3.578".into()));
+    t.eq("said for the mixed tile", market::note("fx", &codes(&["USD", "XAU"])).map(|n| n.0), Some("lúc 09:05".into()));
+    // no price at 0:00 UTC: no change
+    let mut p = sim::Panel::new();
+    let mut w = good.clone();
+    w["xau0"] = json!(404);
+    web(w);
+    run(&mut p, at(2, 9, 5));
+    t.eq("without a change", (m("XAU").price, m("XAU").pct), ("3.578".into(), String::new()));
+}
+
 fn run_all(t: &mut T) {
     let fx = |tr| market::lines("fx", &codes(&["USD"]), tr).remove(0);
     let stk = |c: &str| market::lines("stk", &codes(&[c]), false).remove(0);
-    let note = |k: &str| market::note(k).map(|n| n.0).unwrap_or_default();
+    let note = |k: &str| market::note(k, &grid::codes(k)).map(|n| n.0).unwrap_or_default();
 
     // figures
     for (v, d, s) in [(26250.0, 0, "26.250"), (1605.59, 2, "1.605,59"), (47.35, 2, "47,35"), (-0.004, 2, "0,00"), (-1234567.0, 0, "-1.234.567"), (999.6, 0, "1.000"), (87634.41, 2, "87.634,41")] {
@@ -144,7 +212,9 @@ fn run_all(t: &mut T) {
     web(json!({ "vcb": vcb(26251.0), "vcb_before": vcb(26270.0) }));
     p.retry();
     run(&mut p, at(2, 9, 37));
-    t.eq("back", (fx(false).price, note("fx"), market::error("fx")), ("26.251".into(), String::new(), String::new()));
+    t.eq("back", (fx(false).price, note("fx"), market::error("fx", &grid::codes("fx"))), ("26.251".into(), String::new(), String::new()));
+
+    metals(t);
 
     // prices
     layout(&[], &["VNINDEX", "AAA", "ZZZ"], false);
@@ -272,7 +342,7 @@ fn run_all(t: &mut T) {
     t.eq("default rate", one(json!({ "t": "fx" })), Ok((codes(&["USD"]), vec![])));
     t.eq("default index", one(json!({ "t": "stk", "c": [] })), Ok((vec![], codes(&["VNINDEX"]))));
     t.eq("small letters, twice", one(json!({ "t": "stk", "c": ["fpt", "FPT", "vn30"] })), Ok((vec![], codes(&["FPT", "VN30"]))));
-    for bad in [json!({ "t": "fx", "c": ["VND"] }), json!({ "t": "stk", "c": ["A/B?x=1"] }), json!({ "t": "stk", "c": ["AB"] }), json!({ "t": "fx", "c": ["USD", "EUR", "GBP", "JPY", "AUD", "SGD", "THB"] })] {
+    for bad in [json!({ "t": "fx", "c": ["VND"] }), json!({ "t": "stk", "c": ["A/B?x=1"] }), json!({ "t": "stk", "c": ["AB"] }), json!({ "t": "fx", "c": ["USD", "EUR", "GBP", "JPY", "AUD", "SGD", "THB", "CAD", "CHF", "HKD", "CNY", "SJC", "XAU"] })] {
         t.eq("refused", one(bad).is_err(), true);
     }
     let many = json!({ "tpl": "F", "tiles": [{ "t": "cam" }, { "t": "stk", "c": ["AAA", "AAB", "AAC", "AAD", "AAE", "AAF"] }, { "t": "stk", "c": ["BAA", "BAB", "BAC", "BAD", "BAE"] }] });
@@ -282,14 +352,14 @@ fn run_all(t: &mut T) {
 /// The real services, at the time of this computer.
 fn live() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 7 * 3600;
-    layout(&["USD", "EUR", "JPY", "KRW"], &["VNINDEX", "VN30", "HNX", "UPCOM", "FPT", "SHS", "ACV", "E1VFVN30", "ZZZQ"], true);
+    layout(&["USD", "EUR", "JPY", "KRW", "SJC", "NHAN", "24K", "BAC", "XAU", "XAG"], &["VNINDEX", "VN30", "HNX", "UPCOM", "FPT", "SHS", "ACV", "E1VFVN30", "ZZZQ"], true);
     STATE.lock().unwrap().live = true;
     let mut p = sim::Panel::new();
     for a in run(&mut p, now) {
         println!("  {}", a.split('&').next().unwrap());
     }
     for k in ["fx", "stk"] {
-        println!("{k}: taken {:?} note {:?} error {:?}", market::taken(k), market::note(k), market::error(k));
+        println!("{k}: taken {:?} note {:?} error {:?}", market::taken(k, &grid::codes(k)), market::note(k, &grid::codes(k)), market::error(k, &grid::codes(k)));
         for l in market::lines(k, &grid::codes(k), false) {
             println!("  {} {} buy {} {} {} {:?} closes {:?}", l.code, l.price, l.buy, l.diff, l.pct, l.trend, market::hist(&l.code).map(|h| (h.close.len(), h.close[0], h.close[h.close.len() - 1])));
         }

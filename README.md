@@ -167,10 +167,12 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
   thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số
   lẻ) là thứ duy nhất được gửi đi. Cùng toạ độ đó, mỗi giờ hỏi thêm AQI (thang Mỹ) và PM2.5: số tính từ mô hình CAMS, ô
-  khoảng 40 km, không phải trạm đo gần nhà; số cũ hơn 3 giờ thì ẩn. Mặt cười tới mặt mếu cạnh số cho biết mức (6 mức).
-- **Tỷ giá và chứng khoán trên màn 7"** (`src/market.rs`): mỗi thẻ có danh sách riêng, sửa ở chỗ chọn thẻ của ô (tối đa 6 ngoại
-  tệ, 10 mã cho cả màn), mặc định USD và VN-Index. Chạm thẻ thì mở trang chi tiết: bảng tỷ giá, hoặc danh sách mã kèm biểu đồ 30 phiên.
-  Tỷ giá lấy từ Vietcombank (30 phút một lần từ 8:00 đến 17:00, ngoài giờ 3 giờ một lần), giá cổ phiếu và chỉ số từ VPS (3 phút một
+  khoảng 40 km, không phải trạm đo gần nhà; số cũ hơn 3 giờ thì ẩn. Trên thẻ chỉ có mặt cười tới mặt mếu (6 mức) và chỉ số; trang chi tiết ghi đủ chữ.
+- **Tỷ giá, giá vàng, bạc và chứng khoán trên màn 7"** (`src/market.rs`): mỗi thẻ có danh sách riêng, sửa ở chỗ chọn thẻ của ô (tối đa 12 loại
+  tiền, vàng, bạc và 10 mã cho cả màn), mặc định USD và VN-Index. Chạm thẻ thì mở trang chi tiết: bảng tỷ giá, bảng giá vàng, bạc, hoặc danh sách mã kèm biểu đồ 30 phiên.
+  Tỷ giá lấy từ Vietcombank (30 phút một lần từ 8:00 đến 17:00, ngoài giờ 3 giờ một lần). Vàng miếng SJC,
+  nhẫn, vàng trang sức, bạc lấy từ trang giá của Phú Quý (nghìn đồng một lượng, so với hôm trước; lỗi thì hỏi PNJ, chỉ có vàng),
+  giá thế giới từ gold-api.com (USD/ounce, so với 7:00 sáng), 30 phút một lần từ 8:00 đến 20:00. Giá cổ phiếu và chỉ số từ VPS (3 phút một
   lần trong phiên), lịch sử và nguồn dự phòng từ VNDirect. Đây là các địa chỉ không có tài liệu công khai, có thể đổi bất cứ
   lúc nào. Mã đã chọn được gửi tới VPS và VNDirect. Lỗi thì thẻ giữ số cũ kèm giờ lấy, thử lại sau 5 phút rồi giãn dần tới 1 giờ.
   `GET /api/market/check?s=FPT` hỏi xem mã có thật không, trả `{"ok": true|false}`, 502 khi không hỏi được.
@@ -276,7 +278,7 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/detail.rs` | màn 7": trang toàn màn mở từ thẻ: lịch tháng (âm lịch, ngày lễ), thời tiết hôm nay + 7 ngày tới, chứng khoán và tỷ giá; tự đóng sau 2 phút |
 | `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
 | `src/weather.rs`, `src/air.rs` | thời tiết ngoài trời, AQI và PM2.5 từ Open-Meteo cho thẻ thời tiết |
-| `src/market.rs`, `src/quotes.rs` | tỷ giá và giá chứng khoán: hỏi nguồn theo giờ giao dịch; vẽ thẻ và trang chi tiết |
+| `src/market.rs`, `src/quotes.rs` | tỷ giá, giá vàng, bạc và chứng khoán: hỏi nguồn theo giờ giao dịch; vẽ thẻ và trang chi tiết |
 | `src/https.rs` | hỏi HTTPS có giới hạn cỡ, giữ kết nối trong một lượt hỏi |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
 | `src/config.rs` | cấu hình + NVS |

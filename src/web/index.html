@@ -1693,7 +1693,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <span class="lbl" id="g-ml-l" tabindex="-1"></span>
         <ul class="gd-codes" id="g-ml" aria-labelledby="g-ml-l"></ul>
         <div class="gd-idx" id="g-idx" role="group" aria-label="Thêm chỉ số"></div>
-        <div class="gd-add"><select id="g-cur" aria-label="Ngoại tệ cần thêm"></select><input id="g-code" aria-label="Mã cổ phiếu cần thêm" placeholder="Mã cổ phiếu, ví dụ FPT" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn" type="button" id="g-add"><svg class="i"><use href="#i-plus"/></svg><span>Thêm</span></button></div>
+        <div class="gd-add"><select id="g-cur" aria-label="Ngoại tệ, vàng hoặc bạc cần thêm"></select><input id="g-code" aria-label="Mã cổ phiếu cần thêm" placeholder="Mã cổ phiếu, ví dụ FPT" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn" type="button" id="g-add"><svg class="i"><use href="#i-plus"/></svg><span>Thêm</span></button></div>
         <p class="err hidden" id="g-merr" role="alert"></p>
         <p class="hint" id="g-mh"></p>
       </div>
@@ -2154,9 +2154,9 @@ $('pv-live').onclick = () => {
 // gdK: tiles of every template (kept on the device or edited here), gdDirty: templates edited since the last save
 let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { F: 'Camera lớn, 4 ô bên phải, hàng 8 nút', G: 'Camera nhỏ, 3 cột bên phải, 2 hàng bên dưới' };
-const GD_KH = { fx: 'Giá bán của Vietcombank và mức thay đổi so với hôm trước. Chạm để xem cả bảng tỷ giá.',
+const GD_KH = { fx: 'Giá bán ngoại tệ, vàng, bạc và mức thay đổi so với hôm trước. Chạm để xem cả bảng giá.',
   stk: 'Giá hoặc điểm, mức thay đổi so với tham chiếu. Chạm để xem giá trần, giá sàn và biểu đồ 30 phiên.',
-  wx: 'Nhiệt độ, trời, cao và thấp trong ngày, chất lượng không khí (AQI). Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
+  wx: 'Nhiệt độ, trời, cao và thấp trong ngày, chất lượng không khí (mặt cười đến mặt mếu kèm chỉ số AQI). Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
   clk: 'Giờ có giây, thứ, ngày và ngày âm lịch. Chạm để mở lịch tháng, ngày lễ và sự kiện.', dev: 'Mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ và độ ẩm.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
   cam: 'Luồng phụ của kênh đang xem. Vuốt ngang trên màn hoặc chạm mũi tên cạnh tên camera để xem camera khác.', cam2: 'Ô hiện số kênh, chạm để xem kênh đó.' };
 // widgets of the same device: one Zigbee node or one Tuya device
@@ -2409,7 +2409,8 @@ $('g-q').oninput = () => {
 };
 // ---- exchange rates and shares: the codes of the tile that is open (market.rs)
 let mkC = [], mkTr = false, mkT = '', mkAsk = 0;
-const mkName = (c) => gd.market.indexes.find((x) => x[0] === c)?.[1] || c;
+const mkMetal = (c) => mkT === 'fx' && gd.market.metals.find((x) => x[0] === c);
+const mkName = (c) => (mkMetal(c) || gd.market.indexes.find((x) => x[0] === c))?.[1] || c;
 // how many codes a tile of this size shows (quotes.rs, `shown`)
 const mkShown = ([, , w, h]) => w * h === 1 ? 1 : w === 1 || h === 1 ? 3 : 6;
 function mkErr(m) { $('g-merr').textContent = m; show('g-merr', !!m); if (m) $('g-merr').scrollIntoView({ block: 'nearest' }); $('g-code').setAttribute('aria-invalid', !!m && mkT === 'stk'); }
@@ -2430,27 +2431,29 @@ function mkList() {
   const btn = (ic, name, off, fn) => { const b = el('button', 'btn ghost icon'); b.type = 'button'; b.append(icon(ic)); b.setAttribute('aria-label', name); b.title = name; b.disabled = off; b.onclick = fn; return b; };
   // the lines are made again: the focus stays on the same button, or the one next to it
   const move = (i, d) => { [mkC[i], mkC[i + d]] = [mkC[i + d], mkC[i]]; mkList(); const a = $('g-ml').querySelectorAll('.acts')[i + d].children; (a[d < 0 ? 0 : 1].disabled ? a[d < 0 ? 1 : 0] : a[d < 0 ? 0 : 1]).focus(); };
-  $('g-ml-l').textContent = `${fx ? 'Ngoại tệ' : 'Chỉ số và cổ phiếu'} (${mkC.length}/${max})`;
+  $('g-ml-l').textContent = `${fx ? 'Ngoại tệ, vàng, bạc' : 'Chỉ số và cổ phiếu'} (${mkC.length}/${max})`;
   $('g-ml').replaceChildren(...mkC.flatMap((c, i) => {
     const li = el('li'), nm = el('span', 'n'), now = m[mkT].now.find((x) => x.code === c), acts = el('span', 'acts');
     nm.append(el('b', '', mkName(c)));
-    if (fx) nm.append(el('span', 'muted small', m.currencies.find((x) => x[0] === c)?.[1] || ''));
+    if (fx) nm.append(el('span', 'muted small', mkMetal(c)?.[3] || m.currencies.find((x) => x[0] === c)?.[1] || ''));
     acts.append(btn('i-up', `Đưa ${mkName(c)} lên`, !i, () => move(i, -1)), btn('i-down', `Đưa ${mkName(c)} xuống`, i === mkC.length - 1, () => move(i, 1)),
       btn('i-x', `Bỏ ${mkName(c)}`, mkC.length === 1, () => { mkC.splice(i, 1); mkErr(''); mkList(); $('g-ml-l').focus(); }));
     li.append(nm); if (now) li.append(el('span', 'p muted small', [now.price, now.pct].filter(Boolean).join(' · '))); li.append(acts);
     return i === n ? [el('li', 'more', 'Từ đây trở xuống chỉ hiện ở trang chi tiết'), li] : [li];
   }));
-  $('g-cur').replaceChildren(...m.currencies.filter((x) => !mkC.includes(x[0])).map((x) => new Option(`${x[0]} · ${x[1]}`, x[0])));
+  $('g-cur').replaceChildren(...[['Vàng, bạc', m.metals.map((x) => [x[0], `${x[2]} (${x[3]})`])], ['Ngoại tệ', m.currencies.map((x) => [x[0], `${x[0]} · ${x[1]}`])]].map(([name, l]) => {
+    const g = el('optgroup'); g.label = name; g.append(...l.filter((x) => !mkC.includes(x[0])).map((x) => new Option(x[1], x[0]))); return g;
+  }).filter((g) => g.children.length));
   $('g-idx').replaceChildren(...m.indexes.filter((x) => !mkC.includes(x[0])).map((x) => { const b = el('button', 'btn'); b.type = 'button'; b.append(icon('i-plus'), x[1]); b.disabled = full; b.onclick = () => { mkPut(x[0]); $('g-ml-l').focus(); }; return b; }));
   ['g-cur', 'g-code', 'g-add'].forEach((id) => ($(id).disabled = full));
   const err = m[mkT].error;
-  $('g-mh').textContent = `Ô này hiện ${n === 1 ? 'mã đầu tiên' : `tối đa ${n} mã đầu`}. ` + (fx ? 'Tỷ giá lấy từ Vietcombank.' : 'Mã được gửi tới VPS và VNDirect để lấy giá.') + (err ? ` Lần lấy gần nhất bị lỗi: ${err}` : '');
+  $('g-mh').textContent = `Ô này hiện ${n === 1 ? 'mã đầu tiên' : `tối đa ${n} mã đầu`}. ` + (fx ? 'Tỷ giá lấy từ Vietcombank, vàng và bạc trong nước từ Phú Quý, giá thế giới từ gold-api.com.' : 'Mã được gửi tới VPS và VNDirect để lấy giá.') + (err ? ` Lần lấy gần nhất bị lỗi: ${err}` : '');
 }
 // false = refused: too many codes on the whole screen
 function mkPut(c) {
   const slots = gdSlots(gdL.tpl, gdL.tiles), max = gd.market.max[mkT];
   const all = new Set([...mkC, c, ...gdL.tiles.flatMap((x, i) => i !== gdI && slots[i] && x?.t === mkT ? x.c || [] : [])]);
-  if (all.size > max) { mkErr(`Cả màn chỉ theo dõi tối đa ${max} ${mkT === 'fx' ? 'ngoại tệ' : 'mã'}, tính cả các ô khác. Bỏ bớt một mã rồi thêm lại.`); return false; }
+  if (all.size > max) { mkErr(`Cả màn chỉ theo dõi tối đa ${max} ${mkT === 'fx' ? 'loại tiền, vàng, bạc' : 'mã'}, tính cả các ô khác. Bỏ bớt một mã rồi thêm lại.`); return false; }
   mkC.push(c); mkErr(''); mkList();
   return true;
 }

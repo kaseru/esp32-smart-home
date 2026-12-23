@@ -1077,7 +1077,7 @@ fn weather_tile(p: &mut Pen) {
         put(c, &f, sx, y + at[0], &fit(&f, sky_text, max), k.text);
         put(c, &small, sx, y + at[1], &fit(&small, &line, max), line_col);
         if let Some(q) = q {
-            quotes::air(c, &small, sx, y + at[2], q.level(), &q.fitting(|t| small.text_width(t) <= max - quotes::FACE), k.air[q.level()]);
+            quotes::air(c, &small, sx, y + at[2], q.level(), &q.short(), k.air[q.level()]);
         }
         return;
     }
@@ -1097,7 +1097,7 @@ fn weather_tile(p: &mut Pen) {
         put(c, &small, x + 18, y + 124, &fit(&small, &air, w / 2 - 20), k.label);
         let max = w / 2 - 20;
         if let Some(q) = q {
-            let t = q.fitting(|t| small.text_width(t) <= max - quotes::FACE);
+            let t = q.short();
             quotes::air(c, &small, x + w - 18 - small.text_width(&t) - quotes::FACE, y + 124, q.level(), &t, old_col);
         } else {
             put_right(c, &small, x + w - 18, y + 124, &fit(&small, &updated, max), old_col);
@@ -1110,9 +1110,10 @@ fn weather_tile(p: &mut Pen) {
             ly += 24;
             put(c, &small, x + 18, ly, &fit(&small, l, w - 32), col);
         }
-        ly += 24;
+        // the face is higher than a line
+        ly += if q.is_some() { 30 } else { 24 };
         if let Some(q) = q {
-            quotes::air(c, &small, x + 18, ly, q.level(), &q.fitting(|t| small.text_width(t) <= w - 32 - quotes::FACE), old_col);
+            quotes::air(c, &small, x + 18, ly, q.level(), &q.short(), old_col);
         } else {
             put(c, &small, x + 18, ly, &fit(&small, &updated, w - 32), old_col);
         }

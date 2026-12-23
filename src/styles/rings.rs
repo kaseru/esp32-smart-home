@@ -76,7 +76,7 @@ pub static A5: Style = Style {
                 p.fit(x, 111, A::M, &[F::Label], 122, if s.blank() { &s.value } else { &s.label }, col[2]);
             }
         },
-        wx: WxAt { icon: (64, 56, Icons::SkyBig), temp: (192, 52, A::M, F::Big), words: (192, 78, A::M, F::Label, false), range: (192, 100, A::M), air: (64, 107, A::M) },
+        wx: WxAt { icon: (64, 48, Icons::SkyBig), temp: (192, 52, A::M, F::Big), words: (192, 78, A::M, F::Label, false), range: (192, 100, A::M), air: (64, 103, A::M) },
         wx_mark: no_wx,
         clock: |p, n| {
             let k = p.k;
@@ -160,7 +160,7 @@ pub static B4: Style = Style {
                 p.fit(66, y + 5, A::L, &[F::Label], 162 - w, &s.label, col[2]);
             }
         },
-        wx: WxAt { icon: (55, 60, Icons::SkyBig), temp: (107, 57, A::L, F::Big), words: (108, 81, A::L, F::Text, true), range: (108, 102, A::L), air: (60, 111, A::M) },
+        wx: WxAt { icon: (55, 60, Icons::SkyBig), temp: (98, 57, A::L, F::Big), words: (99, 81, A::L, F::Text, true), range: (99, 102, A::L), air: (240, 48, A::R) },
         wx_mark: |p, _| p.disc(55, 60, 35, p.k.btn[0]),
         clock: |p, n| {
             p.surface(Tone::Plain, false);
@@ -255,7 +255,7 @@ pub static E2: Style = Style {
                 p.fit(x, 109, A::M, &[F::Label], 120, if s.blank() { &s.value } else { &s.label }, col[2]);
             }
         },
-        wx: WxAt { icon: (154, 24, Icons::Sky), temp: (68, 74, A::M, F::Big), words: (136, 78, A::L, F::Text, true), range: (136, 101, A::L), air: (136, 55, A::L) },
+        wx: WxAt { icon: (154, 24, Icons::Sky), temp: (68, 74, A::M, F::Big), words: (136, 78, A::L, F::Text, true), range: (136, 101, A::L), air: (180, 30, A::L) },
         wx_mark: |p, v| {
             gauge(p, 66, 62, 46.0, 7.0, 1.0, p.k.fill[0]);
             knob(p, 66.0, 62.0, 46.0, FROM + OPEN * v.level);

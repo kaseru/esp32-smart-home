@@ -55,40 +55,41 @@ fn arrow(c: &mut Canvas, x: i32, y: i32, t: Trend, col: u16) {
 }
 const ARROW: i32 = 18;
 
-/// Air quality: the face and what `long`, `fitting` or `short` says, from `x` on with the baseline at `y`.
+/// Air quality: the face and `t`, from `x` on with the baseline at `y`.
 pub fn air(c: &mut Canvas, f: &FontOf, x: i32, y: i32, level: usize, t: &str, col: u16) {
-    face(c, x as f32 + 8.5, y as f32 - f.ascent as f32 * 0.36, level, col);
+    face(c, x as f32 + 13.0, y as f32 - f.ascent as f32 * 0.36, level, col);
     put(c, f, x + FACE, y, t, col);
 }
 
 /// Room for the face left of the text.
-pub const FACE: i32 = 22;
+pub const FACE: i32 = 32;
 
-/// How the air is, 17 px wide, in lines of one colour so that it needs no ground of its own: smile, straight
+/// How the air is, 26 px wide, in lines of one colour so that it needs no ground of its own: smile, straight
 /// mouth, frown, frown and slanted brows, open mouth and slanted brows, crosses for eyes.
 fn face(c: &mut Canvas, x: f32, y: f32, level: usize, col: u16) {
-    const W: f32 = 1.6;
-    c.arc(x, y, 7.6, W, 0.0, 1.0, false, col);
+    const W: f32 = 2.2;
+    const THIN: f32 = 1.9;
+    c.arc(x, y, 11.8, W, 0.0, 1.0, false, col);
     for side in [-1.0, 1.0] {
-        let ex = x + side * 2.8;
+        let ex = x + side * 4.4;
         if level == 5 {
-            c.line(ex - 1.3, y - 3.2, ex + 1.3, y - 0.6, 1.3, col);
-            c.line(ex - 1.3, y - 0.6, ex + 1.3, y - 3.2, 1.3, col);
+            c.line(ex - 2.0, y - 4.9, ex + 2.0, y - 0.9, THIN, col);
+            c.line(ex - 2.0, y - 0.9, ex + 2.0, y - 4.9, THIN, col);
         } else {
-            let ey = if level >= 3 { y - 1.0 } else { y - 1.8 };
-            c.line(ex, ey, ex, ey, 2.2, col);
+            let ey = if level >= 3 { y - 1.4 } else { y - 2.8 };
+            c.line(ex, ey, ex, ey, 3.3, col);
         }
         if level == 3 || level == 4 {
             // high in the middle: worried
-            c.line(ex - side * 1.2, y - 4.6, ex + side * 1.6, y - 3.4, 1.3, col);
+            c.line(ex - side * 1.9, y - 7.0, ex + side * 2.3, y - 5.2, THIN, col);
         }
     }
     match level {
-        0 => c.arc(x, y - 0.4, 4.2, W, 0.31, 0.38, true, col),
-        1 => c.line(x - 2.8, y + 3.0, x + 2.8, y + 3.0, W, col),
+        0 => c.arc(x, y - 0.6, 6.5, W, 0.31, 0.38, true, col),
+        1 => c.line(x - 4.3, y + 4.7, x + 4.3, y + 4.7, W, col),
         // open mouth
-        4 => c.arc(x, y + 3.2, 1.7, 1.5, 0.0, 1.0, false, col),
-        _ => c.arc(x, y + 6.0, 3.6, W, 0.87, 0.26, true, col),
+        4 => c.arc(x, y + 5.0, 2.6, W, 0.0, 1.0, false, col),
+        _ => c.arc(x, y + 9.3, 5.6, W, 0.87, 0.26, true, col),
     }
 }
 
@@ -115,20 +116,30 @@ fn short_note(f: &FontOf, t: &str, max: i32) -> String {
 }
 
 fn title(kind: &str) -> &'static str {
-    if kind == "fx" { "Tỷ giá" } else { "Chứng khoán" }
+    match kind {
+        "fx" => "Tỷ giá",
+        "metal" => "Vàng, bạc",
+        _ => "Chứng khoán",
+    }
+}
+
+/// The tile's own: the metals alone are no exchange rates.
+fn tile_title(kind: &str, lines: &[Line]) -> &'static str {
+    title(if kind == "fx" && lines.iter().all(|l| market::metal(&l.code).is_some()) { "metal" } else { kind })
 }
 
 /// The tile on `r`, whose surface is there already. `cells` = its size in cells.
 pub fn tile(c: &mut Canvas, k: &Face, r: Rect, cells: (i32, i32), kind: &str, codes: &[String], transfer: bool) {
     let n = shown(cells.0, cells.1);
-    let lines = market::lines(kind, &codes[..codes.len().min(n)], transfer);
-    let note = market::note(kind);
+    let codes = &codes[..codes.len().min(n)];
+    let lines = market::lines(kind, codes, transfer);
+    let note = market::note(kind, codes);
     let (x, y, w, h) = r;
     if !lines.iter().any(|l| l.known) && note.is_none() {
-        let e = market::error(kind);
+        let e = market::error(kind, codes);
         // the code in brackets is for the web page
         let msg = if e.is_empty() { "Đang lấy số liệu…" } else { e.split(" (").next().unwrap_or(&e) };
-        put(c, &k.small, x + 12, y + 26, title(kind), k.muted);
+        put(c, &k.small, x + 12, y + 26, tile_title(kind, &lines), k.muted);
         for (i, l) in wrap(&k.small, msg, w - 14, ((h - 42) / 20).max(1) as usize).iter().enumerate() {
             put(c, &k.small, x + 12, y + 50 + i as i32 * 20, l, k.fg);
         }
@@ -180,7 +191,14 @@ fn one(c: &mut Canvas, k: &Face, r: Rect, kind: &str, l: &Line, transfer: bool, 
         }
         return;
     }
-    let name = if kind == "fx" { format!("{}, giá bán", l.name) } else { l.name.clone() };
+    let metal = market::metal(&l.code).filter(|_| kind == "fx");
+    let name = match metal {
+        // the time of an old price needs the room
+        Some(m) if note.is_none() => format!("{}, {}", l.name, m.3.replace("nghìn đồng", "nghìn")),
+        Some(_) => l.name.clone(),
+        None if kind == "fx" => format!("{}, giá bán", l.name),
+        None => l.name.clone(),
+    };
     let mut max = right - tx;
     if let Some((t, col)) = &note {
         let t = short_note(&k.small, t, max - 10 - k.small.text_width(&name));
@@ -201,7 +219,22 @@ fn one(c: &mut Canvas, k: &Face, r: Rect, kind: &str, l: &Line, transfer: bool, 
     }
     let (top, bottom) = (y + 108, y + h - 16);
     if kind == "fx" {
-        let Some(r) = market::rates().into_iter().find(|r| r.code == l.code) else { return };
+        let Some(r) = market::rate_of(&l.code) else { return };
+        if metal.is_some() {
+            // the world's price has no other side
+            let rows = match r.change {
+                _ if r.cash > 0.0 => vec![("Mua vào", r.cash), ("Bán ra", r.sell)],
+                Some(c) => vec![("7:00 sáng", r.sell - c)],
+                None => vec![],
+            };
+            let step = ((bottom - top) / 2).min(44);
+            for (i, (label, v)) in rows.into_iter().enumerate() {
+                let by = top + i as i32 * step + step / 2 + 7;
+                put_right(c, &k.text, right, by, &market::rate_full(v), k.fg);
+                put(c, &k.small, tx, by - 1, label, k.muted);
+            }
+            return;
+        }
         // the way of buying that was picked comes first
         let mut buy = [("Mua tiền mặt", r.cash), ("Chuyển khoản", r.transfer)];
         if transfer {
@@ -242,8 +275,9 @@ fn rows(c: &mut Canvas, k: &Face, r: Rect, kind: &str, lines: &[Line], note: Opt
     let tall = h >= 150;
     let pad = if tall { 18 } else { 16 };
     let (tx, right) = (x + pad, x + w - pad);
-    // with room: what the bank pays for it too
-    let buys = tall && kind == "fx";
+    // with room: what the bank or the shop pays for it too, else the percent
+    let small = |t: fn(&Line) -> &str| lines.iter().map(|l| k.small.text_width(t(l))).max().unwrap_or(0);
+    let buys = tall && kind == "fx" && small(|l| &l.name) + small(|l| &l.buy) + small(|l| &l.price) + ARROW + 34 <= right - tx;
     let head = if tall { 36 } else { 6 };
     let foot = if note.is_some() && (buys || !tall) { 24 } else { 6 };
     let step = ((h - head - foot) / lines.len() as i32).min(52);
@@ -252,9 +286,16 @@ fn rows(c: &mut Canvas, k: &Face, r: Rect, kind: &str, lines: &[Line], note: Opt
     let mut lines = lines.to_vec();
     let tight = !buys && lines.iter().filter(|l| l.known).any(|l| narrow(&l));
     if tight {
-        // no room for "VN-Index 1.605,59 ▲ +0,86%": no arrows, and the thousands go without decimals
+        // no room for "VN-Index 1.605,59 ▲ +0,86%": no arrows, the thousands go without decimals, gold has its short name
         for l in &mut lines {
-            if let Some(v) = market::quote(&l.code).map(|q| q.price).filter(|v| *v >= 1000.0) {
+            if kind == "fx" {
+                l.name = match l.code.as_str() {
+                    "SJC" => "SJC".into(),
+                    "NHAN" => "Nhẫn".into(),
+                    "24K" => "24K".into(),
+                    _ => continue,
+                };
+            } else if let Some(v) = market::quote(&l.code).map(|q| q.price).filter(|v| *v >= 1000.0) {
                 l.price = market::figure(v, 0);
             }
         }
@@ -263,10 +304,10 @@ fn rows(c: &mut Canvas, k: &Face, r: Rect, kind: &str, lines: &[Line], note: Opt
     // all lines in the bigger font, or none
     let need = widest(f, |l| &l.name) + widest(f, |l| &l.price) + if buys { ARROW + widest(f, |l| &l.buy) } else { ARROW + widest(&k.small, |l| &l.pct) } + 26;
     let f = if need <= right - tx { f } else { &k.small };
-    let pct = right - widest(&k.small, |l| &l.pct) - if tight { 14 } else { ARROW + 12 };
+    let pct = right - widest(&k.small, |l| &l.pct) - if tight { 10 } else { ARROW + 12 };
     let buy = right - widest(f, |l| &l.price).max(k.small.text_width("Bán")) - 16;
     if tall {
-        put(c, &k.small, tx, y + 28, title(kind), k.muted);
+        put(c, &k.small, tx, y + 28, tile_title(kind, &lines), k.muted);
         if buys {
             put_right(c, &k.small, buy, y + 28, "Mua", k.muted);
             put_right(c, &k.small, right, y + 28, "Bán", k.muted);
@@ -274,7 +315,7 @@ fn rows(c: &mut Canvas, k: &Face, r: Rect, kind: &str, lines: &[Line], note: Opt
     }
     if let Some((t, col)) = &note {
         if tall && !buys {
-            let t = short_note(&k.small, t, right - tx - 12 - k.small.text_width(title(kind)));
+            let t = short_note(&k.small, t, right - tx - 12 - k.small.text_width(tile_title(kind, &lines)));
             put_right(c, &k.small, right, y + 28, &t, *col);
         } else {
             put(c, &k.small, tx, y + h - 9, t, *col);
@@ -332,8 +373,8 @@ fn chart(c: &mut Canvas, r: Rect, pts: &[f32], re: Option<f32>, col: u16, line: 
 
 // ---------------------------------------------------------------- full-screen pages
 
-/// Buttons in the header: prices, rates.
-pub const TABS: [Rect; 2] = [(16, 10, 162, 44), (186, 10, 110, 44)];
+/// Buttons in the header: prices, rates, metals.
+pub const TABS: [Rect; 3] = [(16, 10, 150, 44), (174, 10, 94, 44), (276, 10, 122, 44)];
 const LEFT: Rect = (16, 66, 392, 526);
 const RIGHT: Rect = (420, 66, SW - 420 - 16, 526);
 
@@ -343,28 +384,38 @@ pub fn share_row(i: usize) -> Rect {
     (LEFT.0 + 6, LEFT.1 + 6 + i as i32 * h, LEFT.2 - 12, h)
 }
 
-fn header(c: &mut Canvas, k: &Skin, kind: &str) {
-    for (r, (t, name)) in TABS.into_iter().zip([("stk", title("stk")), ("fx", title("fx"))]) {
+fn header(c: &mut Canvas, k: &Skin, kind: &str, codes: &[String]) {
+    for (r, (t, name)) in TABS.into_iter().zip(["stk", "fx", "metal"].map(|k| (k, title(k)))) {
         let (bg, fg) = if t == kind { (k.today[0], k.today[1]) } else { (k.btn, k.fg) };
         c.round_rect(r.0, r.1, r.2, r.3, k.radius * 5 / 7, bg);
         c.text_center(&k.text, r.0 + r.2 / 2, r.1 + (r.3 - k.text.line_height as i32) / 2, name, fg);
     }
-    let Some(at) = market::taken(kind) else { return };
-    let from = if kind == "fx" { "nguồn Vietcombank" } else { "nguồn VPS, VNDirect" };
-    let note = market::note(kind);
+    let from = match kind {
+        "fx" => "nguồn Vietcombank",
+        "metal" => "nguồn Phú Quý, PNJ",
+        _ => "nguồn VPS, VNDirect",
+    };
+    let kind = if kind == "metal" { "fx" } else { kind };
+    let Some(at) = market::taken(kind, codes) else { return };
+    let note = market::note(kind, codes);
     let old = note.as_ref().is_some_and(|n| n.1);
     let mut t = format!("Cập nhật {at}, {from}");
     if let Some((n, false)) = note {
         t = format!("{n}, {from}");
     }
-    c.text(&k.small, 312, 25, &fit(&k.small, &t, 388), if old { k.stale } else { k.muted });
+    c.text(&k.small, 412, 25, &fit(&k.small, &t, 288), if old { k.stale } else { k.muted });
 }
 
 /// Said instead of the values.
-fn empty(c: &mut Canvas, k: &Skin, kind: &str, on_screen: bool) {
-    let e = market::error(kind);
-    let msg = if !on_screen {
-        format!("Chưa có thẻ {} trên màn. Thêm ở trang web, mục Màn hình 7\".", title(kind))
+fn empty(c: &mut Canvas, k: &Skin, kind: &str, codes: &[String]) {
+    let e = market::error(if kind == "metal" { "fx" } else { kind }, codes);
+    let msg = if codes.is_empty() {
+        match kind {
+            "stk" => "Chưa có thẻ Chứng khoán trên màn. Thêm ở trang web, mục Màn hình 7\".",
+            "fx" => "Chưa có ngoại tệ nào trên màn. Thêm vào thẻ Tỷ giá, giá vàng ở trang web, mục Màn hình 7\".",
+            _ => "Chưa có vàng, bạc trên màn. Thêm vào thẻ Tỷ giá, giá vàng ở trang web, mục Màn hình 7\".",
+        }
+        .into()
     } else if e.is_empty() {
         "Đang lấy số liệu…".into()
     } else {
@@ -376,10 +427,10 @@ fn empty(c: &mut Canvas, k: &Skin, kind: &str, on_screen: bool) {
 }
 
 pub fn paint_shares(c: &mut Canvas, k: &Skin, codes: &[String], sel: usize) {
-    header(c, k, "stk");
+    header(c, k, "stk", codes);
     let lines = market::lines("stk", codes, false);
     if !lines.iter().any(|l| l.known) {
-        return empty(c, k, "stk", !codes.is_empty());
+        return empty(c, k, "stk", codes);
     }
     let sel = sel.min(lines.len() - 1);
     c.round_rect(LEFT.0, LEFT.1, LEFT.2, LEFT.3, k.radius, k.card);
@@ -443,10 +494,11 @@ pub fn paint_shares(c: &mut Canvas, k: &Skin, codes: &[String], sel: usize) {
 
 /// The bank's whole table, the picked currencies first.
 pub fn paint_rates(c: &mut Canvas, k: &Skin, codes: &[String]) {
-    header(c, k, "fx");
+    let codes: Vec<String> = codes.iter().filter(|c| market::metal(c).is_none()).cloned().collect();
+    header(c, k, "fx", &codes);
     let mut all = market::rates();
     if all.is_empty() || codes.is_empty() {
-        return empty(c, k, "fx", !codes.is_empty());
+        return empty(c, k, "fx", &codes);
     }
     // stable: the others stay in the bank's order
     all.sort_by_key(|r| codes.iter().position(|c| *c == r.code).unwrap_or(usize::MAX));
@@ -475,4 +527,45 @@ pub fn paint_rates(c: &mut Canvas, k: &Skin, codes: &[String]) {
             }
         }
     }
+}
+
+/// All gold and silver prices, the picked ones brighter.
+pub fn paint_metals(c: &mut Canvas, k: &Skin, codes: &[String]) {
+    let codes: Vec<String> = codes.iter().filter(|c| market::metal(c).is_some()).cloned().collect();
+    header(c, k, "metal", &codes);
+    let all = market::METALS.map(|m| m.0.to_string());
+    let lines = market::lines("fx", &all, false);
+    if codes.is_empty() || !lines.iter().any(|l| l.known) {
+        return empty(c, k, "metal", &codes);
+    }
+    let (x, y, w, h) = (LEFT.0, LEFT.1, SW - 2 * LEFT.0, LEFT.3);
+    c.round_rect(x, y, w, h, k.radius, k.card);
+    let (tx, right) = (x + 22, x + w - 22);
+    let cols = [right - 350, right - 180, right];
+    for (cx, t) in cols.into_iter().zip(["Mua vào", "Bán ra", "Thay đổi"]) {
+        put_right(c, &k.small, cx, y + 30, t, k.muted);
+    }
+    let step = (h - 42 - 38) / lines.len() as i32;
+    for (i, (l, m)) in lines.iter().zip(&market::METALS).enumerate() {
+        let top = y + 42 + i as i32 * step;
+        let base = top + step / 2 + 8;
+        c.fill(tx, top, right - tx, 1, k.btn);
+        put(c, &k.text, tx, base - 11, m.2, if codes.contains(&l.code) { k.fg } else { k.muted });
+        put(c, &k.small, tx, base + 13, m.3, k.muted);
+        let Some(r) = market::rate_of(&l.code) else {
+            put_right(c, &k.text, cols[1], base, &l.price, k.muted);
+            continue;
+        };
+        if r.cash > 0.0 {
+            put_right(c, &k.text, cols[0], base, &market::rate_full(r.cash), k.fg);
+        }
+        put_right(c, &k.text, cols[1], base, &market::rate_full(r.sell), k.fg);
+        if !l.pct.is_empty() {
+            let col = k.trend[l.trend as usize];
+            put_right(c, &k.text, right, base - 11, &l.diff, col);
+            change_right(c, &k.small, right, base + 13, l, col);
+        }
+    }
+    let foot = "Trong nước so với hôm trước. Thế giới theo gold-api.com, so với 7:00 sáng.";
+    put(c, &k.small, tx, y + h - 14, &fit(&k.small, foot, right - tx), k.muted);
 }

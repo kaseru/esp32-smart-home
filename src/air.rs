@@ -76,9 +76,9 @@ impl Air {
         ["tốt", "trung bình", "kém", "xấu", "rất xấu", "nguy hại"][self.level()]
     }
 
-    /// "AQI 153"
+    /// "153": beside the face on a tile.
     pub fn short(&self) -> String {
-        format!("AQI {}", self.aqi)
+        self.aqi.to_string()
     }
 
     /// "AQI 153 (xấu), PM2.5 47"
@@ -87,10 +87,10 @@ impl Air {
         format!("AQI {} ({}){pm}", self.aqi, self.word())
     }
 
-    /// The most of it that has room.
+    /// The most of it that has room, on the page of the weather.
     pub fn fitting(&self, fits: impl Fn(&str) -> bool) -> String {
         let mid = format!("AQI {} ({})", self.aqi, self.word());
-        [self.long(), mid].into_iter().find(|t| fits(t)).unwrap_or_else(|| self.short())
+        [self.long(), mid].into_iter().find(|t| fits(t)).unwrap_or_else(|| format!("AQI {}", self.aqi))
     }
 }
 

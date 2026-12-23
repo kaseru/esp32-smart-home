@@ -224,7 +224,7 @@ const KINDS: [KindInfo; 15] = [
     k("in", "Trong nhà", (2, 1), "sensor", (1, 4)),
     k("wx", "Thời tiết ngoài trời", (2, 1), "", (0, 0)),
     k("clk", "Giờ và lịch", (2, 1), "", (0, 0)),
-    k("fx", "Tỷ giá", (1, 1), "", (0, 0)),
+    k("fx", "Tỷ giá, giá vàng", (1, 1), "", (0, 0)),
     k("stk", "Chứng khoán", (1, 1), "", (0, 0)),
     k("sys", "Hệ thống", (2, 1), "", (0, 0)),
     k("rule", "Tự động", (2, 2), "", (0, 0)),
@@ -548,7 +548,7 @@ fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
         }
         _ => return Err("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180".into()),
     }
-    for (t, name, max) in [("fx", "ngoại tệ", market::MAX_FX), ("stk", "mã chứng khoán", market::MAX_STK)] {
+    for (t, name, max) in [("fx", "loại tiền, vàng, bạc", market::MAX_FX), ("stk", "mã chứng khoán", market::MAX_STK)] {
         let n = shown_codes(&l, t).len();
         if widgets_exist && n > max {
             return Err(format!("Cả màn tối đa {max} {name}, đang chọn {n}"));
@@ -1482,7 +1482,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
                 ly += f(t).line_height as i32 + 2;
             }
             if let Some(q) = q {
-                quotes::air(c, &FONT_16, sx, ly + asc, q.level(), &q.fitting(|t| FONT_16.text_width(t) <= sw - quotes::FACE), air_col(q));
+                quotes::air(c, &FONT_16, sx, ly + asc, q.level(), &q.short(), air_col(q));
             }
         } else {
             let tf = &FONT_48;
@@ -1513,6 +1513,13 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
     };
     let air = format!("Độ ẩm {}%, gió {} km/h", w.hum, w.wind.round() as i32);
     let tf = &FONT_72;
+    // over the hours of the rain there is no line for the air quality: it goes right of another one
+    let right = |c: &mut Canvas, ly: i32| {
+        if let Some(q) = q {
+            let t = q.short();
+            quotes::air(c, &FONT_16, x + tw - 12 - FONT_16.text_width(&t) - quotes::FACE, ly + asc, q.level(), &t, air_col(q));
+        }
+    };
     if big {
         let icon = 96;
         wx_icon(c, x + 10 + icon / 2, y + 12 + icon / 2, icon, w.code, w.day, PANEL);
@@ -1524,6 +1531,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
         c.text(&FONT_22, sx, top + 18, &fit(&FONT_22, weather::describe(w.code), sw), WHITE);
         c.text(&FONT_16, sx, top + 50, &fit(&FONT_16, &hilo, sw), MUTED);
         c.text(&FONT_16, x + 12, y + 12 + icon + 6, &fit(&FONT_16, &air, tw - 24), WHITE);
+        right(c, y + 12 + icon + 6);
         rain(c, y + 12 + icon + 34);
     } else {
         // 2 columns, 2 rows or more: icon and temperature side by side, the rest in lines under them
@@ -1538,11 +1546,14 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
         ly += lh;
         c.text(&FONT_16, x + 12, ly, &fit(&FONT_16, &air, tw - 24), MUTED);
         if th >= 330 {
+            right(c, ly - lh);
             rain(c, ly + lh + 14);
         }
     }
     if let Some(q) = q {
-        quotes::air(c, &FONT_16, x + 12, foot + asc, q.level(), &q.fitting(|t| FONT_16.text_width(t) <= tw - 24 - quotes::FACE), air_col(q));
+        if !big && th < 330 {
+            quotes::air(c, &FONT_16, x + 12, foot + asc - 4, q.level(), &q.short(), air_col(q));
+        }
     } else {
         c.text(&FONT_16, x + 12, foot, &fit(&FONT_16, &old, tw - 24), if stale { AMBER } else { MUTED });
     }
@@ -2109,7 +2120,8 @@ pub fn tap(x: i32, y: i32) {
         }
         "clk" => detail::open(detail::Page::Calendar),
         "wx" => detail::open(detail::Page::Weather),
-        "fx" => detail::open(detail::Page::Rates),
+        // what the tile shows first
+        "fx" => detail::open(if t.c.first().is_some_and(|c| market::metal(c).is_some()) { detail::Page::Metals } else { detail::Page::Rates }),
         "stk" => detail::open(detail::Page::Shares),
         _ => {}
     }

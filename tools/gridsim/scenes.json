@@ -1,6 +1,12 @@
 {
  "home": {
   "web": {
+   "pq": "<p>Giá vàng cập nhật lần cuối lúc 15:15 22/12/2026</p><table><tr><td class=\"text-center\">Vàng miếng SJC</td><td>13,000,000</td><td>13,450,000</td></tr><tr><td class=\"text-center\">Nhẫn tròn Phú Quý 999.9</td><td>13,000,000</td><td>13,350,000</td></tr><tr><td class=\"text-center\">Vàng trang sức 999.9</td><td>12,700,000</td><td>13,200,000</td></tr><tr><td class=\"text-center\">Bạc thỏi Phú Quý 999</td><td>151,200</td><td>155,900</td></tr></table>",
+   "pq_before": "<p>Giá vàng cập nhật lần cuối lúc </p><table><tr><td class=\"text-center\">Vàng miếng SJC</td><td>13,000,000</td><td>13,500,000</td></tr><tr><td class=\"text-center\">Nhẫn tròn Phú Quý 999.9</td><td>13,000,000</td><td>13,350,000</td></tr><tr><td class=\"text-center\">Vàng trang sức 999.9</td><td>12,700,000</td><td>13,150,000</td></tr><tr><td class=\"text-center\">Bạc thỏi Phú Quý 999</td><td>150,300</td><td>154,900</td></tr></table>",
+   "XAU": {"price": 3577.800049},
+   "XAG": {"price": 40.893002},
+   "xau0": {"xau": {"usd": 3589.83416402}},
+   "xag0": {"xag": {"usd": 41.04393273}},
    "vcb": {
     "Count": 20,
     "Data": [
@@ -2563,5 +2569,13 @@
     }
    }
   }
- }
+ },
+ "mtF": {"grid": {"tpl": "F", "tiles": [{"t": "cam"}, {"t": "fx", "c": ["SJC", "NHAN", "BAC"]}, {"t": "fx", "c": ["USD", "SJC", "XAU"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["NHAN"]}, {"t": "fx", "c": ["BAC"]}, {"t": "fx", "c": ["XAU"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "s": [2, 1], "c": ["24K", "BAC"]}, {"t": ""}, {"t": "sen", "w": ["tmp"]}], "lat": 21.03, "lon": 105.85}, "now": 1797936100},
+ "mtG": {"grid": {"tpl": "G", "tiles": [{"t": "cam"}, {"t": "fx", "s": [3, 2], "c": ["SJC", "NHAN", "24K", "BAC", "XAU", "XAG"]}, {}, {}, {}, {}, {}, {"t": "fx", "s": [1, 2], "c": ["SJC", "XAU"]}, {"t": "fx", "s": [2, 2], "c": ["XAU"]}, {}, {"t": "fx", "s": [2, 2], "c": ["USD", "SJC", "XAU", "BAC"]}, {}, {"t": "fx", "s": [2, 2], "c": ["SJC"]}, {}, {"t": "fx", "c": ["BAC"]}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}], "lat": 21.03, "lon": 105.85}, "now": 1797936100},
+ "mtFold": {"grid": {"tpl": "F", "tiles": [{"t": "cam"}, {"t": "fx", "c": ["SJC", "NHAN", "BAC"]}, {"t": "fx", "c": ["USD", "SJC", "XAU"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["NHAN"]}, {"t": "fx", "c": ["BAC"]}, {"t": "fx", "c": ["XAU"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "s": [2, 1], "c": ["24K", "BAC"]}, {"t": ""}, {"t": "sen", "w": ["tmp"]}], "lat": 21.03, "lon": 105.85}, "later": 104400, "now": 1797936100},
+ "mtGold": {"grid": {"tpl": "G", "tiles": [{"t": "cam"}, {"t": "fx", "s": [3, 2], "c": ["SJC", "NHAN", "24K", "BAC", "XAU", "XAG"]}, {}, {}, {}, {}, {}, {"t": "fx", "s": [1, 2], "c": ["SJC", "XAU"]}, {"t": "fx", "s": [2, 2], "c": ["XAU"]}, {}, {"t": "fx", "s": [2, 2], "c": ["USD", "SJC", "XAU", "BAC"]}, {}, {"t": "fx", "s": [2, 2], "c": ["SJC"]}, {}, {"t": "fx", "c": ["BAC"]}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}], "lat": 21.03, "lon": 105.85}, "later": 104400, "now": 1797936100},
+ "mtFerr": {"grid": {"tpl": "F", "tiles": [{"t": "cam"}, {"t": "fx", "c": ["SJC", "NHAN", "BAC"]}, {"t": "fx", "c": ["USD", "SJC", "XAU"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "c": ["SJC"]}, {"t": "fx", "c": ["NHAN"]}, {"t": "fx", "c": ["BAC"]}, {"t": "fx", "c": ["XAU"]}, {"t": "fx", "c": ["XAG"]}, {"t": "fx", "s": [2, 1], "c": ["24K", "BAC"]}, {"t": ""}, {"t": "sen", "w": ["tmp"]}], "lat": 21.03, "lon": 105.85}, "web": {"pq": null, "pq_before": null, "XAU": null, "XAG": null, "xau0": null, "xag0": null, "vcb": null, "vcb_before": null}, "now": 1797936100},
+ "pgMetals": {"page": "metals", "looks": ["", "A2", "A2+light"], "grid": {"tpl": "G", "tiles": [{"t": "cam"}, {"t": "fx", "s": [3, 2], "c": ["SJC", "NHAN", "24K", "BAC", "XAU", "XAG"]}, {}, {}, {}, {}, {}, {"t": "fx", "s": [1, 2], "c": ["SJC", "XAU"]}, {"t": "fx", "s": [2, 2], "c": ["XAU"]}, {}, {"t": "fx", "s": [2, 2], "c": ["USD", "SJC", "XAU", "BAC"]}, {}, {"t": "fx", "s": [2, 2], "c": ["SJC"]}, {}, {"t": "fx", "c": ["BAC"]}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}], "lat": 21.03, "lon": 105.85}, "now": 1797936100},
+ "pgMetalsOld": {"page": "metals", "grid": {"tpl": "G", "tiles": [{"t": "cam"}, {"t": "fx", "s": [3, 2], "c": ["SJC", "NHAN", "24K", "BAC", "XAU", "XAG"]}, {}, {}, {}, {}, {}, {"t": "fx", "s": [1, 2], "c": ["SJC", "XAU"]}, {"t": "fx", "s": [2, 2], "c": ["XAU"]}, {}, {"t": "fx", "s": [2, 2], "c": ["USD", "SJC", "XAU", "BAC"]}, {}, {"t": "fx", "s": [2, 2], "c": ["SJC"]}, {}, {"t": "fx", "c": ["BAC"]}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}], "lat": 21.03, "lon": 105.85}, "later": 104400, "now": 1797936100},
+ "pgMetalsNone": {"page": "metals", "now": 1797936100}
 }

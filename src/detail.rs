@@ -27,9 +27,10 @@ const IDLE: Duration = Duration::from_secs(120);
 pub enum Page {
     Calendar,
     Weather,
-    /// Stock prices, exchange rates (quotes.rs).
+    /// Stock prices, exchange rates, gold and silver (quotes.rs).
     Shares,
     Rates,
+    Metals,
 }
 
 #[derive(Clone, Copy)]
@@ -455,7 +456,7 @@ fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: 
     }
     if let Some(q) = air::now().filter(|_| is_today) {
         let t = q.fitting(|t| k.small.text_width(t) <= x + cw - tx - quotes::FACE);
-        quotes::air(c, &k.small, tx, y + 142 + k.small.ascent as i32, q.level(), &t, k.air[q.level()]);
+        quotes::air(c, &k.small, tx, y + 146 + k.small.ascent as i32, q.level(), &t, k.air[q.level()]);
     }
 
     let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
@@ -527,6 +528,7 @@ pub fn paint(c: &mut Canvas) {
             Page::Weather => paint_weather(c, k, &s),
             Page::Shares => quotes::paint_shares(c, k, &grid::codes("stk"), s.sel as usize),
             Page::Rates => quotes::paint_rates(c, k, &grid::codes("fx")),
+            Page::Metals => quotes::paint_metals(c, k, &grid::codes("fx")),
         }
         paint_header_clock(c, k, 0, 0);
         button(c, k, CLOSE, "Đóng");
@@ -556,7 +558,7 @@ pub fn draw() -> bool {
     }
     match s.page {
         Page::Shares => market::key("stk").hash(&mut h),
-        Page::Rates => market::key("fx").hash(&mut h),
+        Page::Rates | Page::Metals => market::key("fx").hash(&mut h),
         _ => {}
     }
     let key = h.finish();
@@ -615,11 +617,13 @@ pub fn tap(x: i32, y: i32) -> bool {
                 }
             }
         }
-        Page::Shares | Page::Rates => {
+        Page::Shares | Page::Rates | Page::Metals => {
             if hit(quotes::TABS[0]) {
                 (s.page, s.sel) = (Page::Shares, 0);
             } else if hit(quotes::TABS[1]) {
                 s.page = Page::Rates;
+            } else if hit(quotes::TABS[2]) {
+                s.page = Page::Metals;
             } else if s.page == Page::Shares {
                 if let Some(i) = (0..grid::codes("stk").len()).find(|i| inside(x, y, quotes::share_row(*i))) {
                     s.sel = i as i64;
