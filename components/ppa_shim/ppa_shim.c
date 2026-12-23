@@ -33,19 +33,20 @@ esp_err_t ppa_shim_open(void)
     return ppa_client_register_event_callbacks(s_ppa, &cb);
 }
 
-// Picture `in` (iw x ih, packed YUV420: lines of U Y Y, then V Y Y) enlarged sx/16 x sy/16 to (x, y) of the
+// Block (bx, by, bw x bh; all even) of the picture `in` (iw x ih, packed YUV420: lines of U Y Y, then V Y Y) enlarged sx/16 x sy/16 to (x, y) of the
 // RGB565 framebuffer `fb` (fw x fh). `fb` starts on a cache line and is a whole number of them long.
 // ESP_ERR_TIMEOUT: the PPA may still be writing, do not use it again.
-esp_err_t ppa_shim_draw(const void *in, uint32_t iw, uint32_t ih, void *fb, uint32_t fw, uint32_t fh,
+esp_err_t ppa_shim_draw(const void *in, uint32_t iw, uint32_t ih, uint32_t bx, uint32_t by, uint32_t bw, uint32_t bh, void *fb, uint32_t fw, uint32_t fh,
                         uint32_t x, uint32_t y, uint32_t sx, uint32_t sy)
 {
     // The driver drops what the cache holds of every whole row it writes to, also beside the picture.
     // Whatever was drawn there must be in memory first.
-    esp_cache_msync((uint16_t *)fb + y * fw, (size_t)(ih * sy / 16) * fw * 2,
+    esp_cache_msync((uint16_t *)fb + y * fw, (size_t)(bh * sy / 16) * fw * 2,
                     ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     ppa_srm_oper_config_t c = {
         .in = {
-            .buffer = in, .pic_w = iw, .pic_h = ih, .block_w = iw, .block_h = ih,
+            .buffer = in, .pic_w = iw, .pic_h = ih, .block_w = bw, .block_h = bh,
+            .block_offset_x = bx, .block_offset_y = by,
             .srm_cm = PPA_SRM_COLOR_MODE_YUV420,
             .yuv_range = PPA_COLOR_RANGE_LIMIT,
             .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601,

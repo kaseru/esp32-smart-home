@@ -183,6 +183,7 @@ pub mod config {
     use serde_json::Value;
     #[derive(Default)]
     pub struct Config {
+        pub nvr_channel: u8,
         pub tuya_ip: String,
         pub tuya_cid: String,
         pub tuya_dp: u8,
@@ -192,7 +193,7 @@ pub mod config {
         pub tuya_door_cid: String,
     }
     pub fn get() -> Config {
-        Config::default()
+        Config { nvr_channel: 1, ..Config::default() }
     }
     pub fn load_str(k: &str) -> Option<String> {
         super::STATE.lock().unwrap().nvs.get(k).cloned()
@@ -233,6 +234,13 @@ pub mod cam {
         0
     }
     pub fn restart() {}
+    pub fn video() -> bool {
+        false
+    }
+    pub fn view(ch: u8) {
+        super::STATE.lock().unwrap().sent.push(format!("view:{ch}"));
+        crate::cambar::set_view(ch);
+    }
     pub fn redraw() {}
     pub fn native_done() {}
     pub fn native(_: u64) -> Option<Native> {

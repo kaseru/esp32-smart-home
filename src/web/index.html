@@ -2134,7 +2134,7 @@ let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { A: 'Camera, cột phải, hàng 8 nút', E: 'Camera lớn, 2 cửa cuốn, hàng 8 nút', F: 'Camera lớn, 4 ô bên phải, hàng 8 nút' };
 const GD_KH = { wx: 'Nhiệt độ, trời, cao và thấp trong ngày. Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
   clk: 'Giờ có giây, thứ, ngày và ngày âm lịch. Chạm để mở lịch tháng, ngày lễ và sự kiện.', dev: 'Mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ và độ ẩm.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',
-  cam: 'Luồng phụ của kênh đang xem.', cam2: 'Ô hiện số kênh, chạm để xem kênh đó.' };
+  cam: 'Luồng phụ của kênh đang xem. Vuốt ngang trên màn hoặc chạm mũi tên cạnh tên camera để xem camera khác.', cam2: 'Ô hiện số kênh, chạm để xem kênh đó.' };
 // widgets of the same device: one Zigbee node or one Tuya device
 const gdDev = (w) => w.src === 'zgw' ? 'z' + w.thing.split('-')[0] : 't' + (w.cid || '');
 function gdDevs() {
@@ -4188,7 +4188,7 @@ $('pr-go').onclick = async () => {
 };
 
 // ---------- cameras
-let cams = [], camRun = 0;
+let cams = [], camRun = 0, camNow = 0; // camNow: on the screen, a swipe there changes it
 function camTile(c) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'cam'; b.dataset.ch = c.ch;
@@ -4200,7 +4200,7 @@ function camTile(c) {
 }
 function markCamera() {
   document.querySelectorAll('#cam-grid .cam').forEach((b) => {
-    const on = +b.dataset.ch === cfg.nvr_channel;
+    const on = +b.dataset.ch === (camNow || cfg.nvr_channel);
     b.setAttribute('aria-pressed', on);
     b.querySelector('.badge')?.remove();
     if (on) b.append(badge('Đang xem', 'ok'));
@@ -4216,7 +4216,7 @@ async function loadCameras() {
     const r = await api('/api/cameras'), t = await r.text();
     if (!r.ok) throw new Error(t);
     const d = JSON.parse(t);
-    cams = d.list; cfg.nvr_channel = d.current;
+    cams = d.list; cfg.nvr_channel = d.home; camNow = d.current;
     $('cam-sub').textContent = `${cams.length} camera trên đầu thu. Chọn một camera để xem trên màn hình thiết bị.`;
     grid.replaceChildren(...cams.map(camTile)); markCamera();
   } catch (e) {
@@ -4227,13 +4227,13 @@ async function loadCameras() {
   } finally { if (run === camRun) { btn.disabled = false; grid.removeAttribute('aria-busy'); } }
 }
 async function pickCamera(ch) {
-  if (ch === cfg.nvr_channel) return;
+  if (ch === cfg.nvr_channel && ch === camNow) return;
   const tiles = [...document.querySelectorAll('#cam-grid .cam')];
   tiles.forEach((b) => (b.disabled = true));
   try {
     const r = await postJSON('/api/camera', { ch }), t = await r.text();
     if (!r.ok) throw new Error(t);
-    cfg.nvr_channel = ch; $('nvr_channel').value = ch; markCamera(); summaries(); dirty(); toast(t);
+    cfg.nvr_channel = camNow = ch; $('nvr_channel').value = ch; markCamera(); summaries(); dirty(); toast(t);
   } catch (e) { if (e.message !== 'login') toast(e.message || 'Không đổi được camera, thử lại.', true); }
   tiles.forEach((b) => (b.disabled = false));
 }

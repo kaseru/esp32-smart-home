@@ -9,6 +9,7 @@ mod battery;
 mod board;
 mod buttons;
 mod cam;
+mod cambar;
 mod config;
 mod dsi;
 mod console;

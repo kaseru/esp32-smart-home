@@ -8,6 +8,8 @@
 
 #[path = "../../../src/detail.rs"]
 mod detail;
+#[path = "../../../src/cambar.rs"]
+mod cambar;
 #[path = "../../../src/font.rs"]
 mod font;
 #[path = "../../../src/gfx.rs"]
@@ -60,6 +62,11 @@ fn set_up(all: &Value, name: &str) {
     drop(st);
     widgets::load();
     grid::load();
+    // four cameras, two of them can be shown
+    cambar::set_view(0);
+    cambar::set_names(vec![(1, "Cổng".into()), (2, "Sân".into()), (3, "Bếp".into()), (4, "Gara".into())]);
+    cambar::set_ok(1, true);
+    cambar::set_ok(4, true);
 }
 
 fn draw(w: i32, h: i32, f: impl FnOnce(&mut gfx::Canvas)) -> Vec<u16> {
@@ -78,7 +85,8 @@ fn draw_scene(s: &Value) -> Vec<u16> {
     for t in s["tap"].as_array().into_iter().flatten() {
         grid::tap(t[0].as_i64().unwrap() as i32, t[1].as_i64().unwrap() as i32);
     }
-    let px = draw(W, H, |c| grid::paint(c, None, false));
+    cambar::tick();
+    let px = draw(W, H, |c| grid::paint(c, None, s["zoom"] == true));
     if detail::is_open() {
         grid::tap(940, 20); // the close button
     }
@@ -228,6 +236,7 @@ fn check_taps(all: &Value) -> bool {
                 set_up(all, scene);
                 let at = &t["at"][if name.is_empty() { 0 } else { 1 }];
                 let at = theme::with_look(look(name).as_ref(), || {
+                    cambar::tick();
                     // button `shutter` of the tile in these cells: every style has it elsewhere
                     let at = match (theme::current(), at["cells"].as_array()) {
                         (Some(th), Some(c)) => {

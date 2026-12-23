@@ -23,7 +23,7 @@ use crate::font::{Font, FontOf, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
 use crate::theme::{self, Skin, Theme};
-use crate::{cam, config, detail, icons, lcd, lunar, net, rules, sysmon, weather};
+use crate::{cam, cambar, config, detail, icons, lcd, lunar, net, rules, sysmon, weather};
 
 /// The tiles in a style.
 #[path = "cards.rs"]
@@ -582,6 +582,9 @@ struct Step<'a> {
     behind: &'a [u16],
     pic: &'a cam::Native,
     r: Rect,
+    /// The step that stays on view. The others may smear what is beside the picture where a picture row
+    /// repeats: reading it for every row makes a step miss the panel's frame.
+    last: bool,
 }
 
 /// Draw rows `y0..y1` of a step.
@@ -601,14 +604,18 @@ fn paint_rows(st: &mut crate::dsi::Strips, fb: &mut [u16], s: Step, y0: usize, y
                 continue;
             }
             let sy = cover.src_row(y - r.1 as usize);
-            if sy == last {
+            if sy == last && !s.last {
                 row.copy_from_slice(&done[(k - 1) * W..]);
                 continue;
             }
-            last = sy;
             row[..x0].copy_from_slice(&back[..x0]);
-            cover.row(&s.pic.px, sy, &mut row[x0..x1]);
             row[x1..].copy_from_slice(&back[x1..]);
+            if sy == last {
+                row[x0..x1].copy_from_slice(&done[(k - 1) * W..][x0..x1]);
+            } else {
+                cover.row(&s.pic.px, sy, &mut row[x0..x1]);
+            }
+            last = sy;
         }
     });
 }
@@ -626,6 +633,7 @@ struct Half {
     behind: (*const u16, usize),
     pic: *const cam::Native,
     r: Rect,
+    last: bool,
     y: (usize, usize),
 }
 unsafe impl Send for Half {}
@@ -641,7 +649,7 @@ impl Helper {
                 // SAFETY: see `Half`; this half's rows are not touched by the main thread
                 unsafe {
                     let fb = core::slice::from_raw_parts_mut(h.fb, (SW * SH) as usize);
-                    let s = Step { behind: core::slice::from_raw_parts(h.behind.0, h.behind.1), pic: &*h.pic, r: h.r };
+                    let s = Step { behind: core::slice::from_raw_parts(h.behind.0, h.behind.1), pic: &*h.pic, r: h.r, last: h.last };
                     paint_rows(&mut st, fb, s, h.y.0, h.y.1);
                 }
                 let _ = tx.send(());
@@ -659,7 +667,7 @@ const ANIM_PRIO: u8 = 6;
 fn paint_step(st: &mut crate::dsi::Strips, help: &Helper, fb: &mut [u16], s: Step, old: Rect) {
     let (y0, y1) = (old.1.min(s.r.1) as usize, (old.1 + old.3).max(s.r.1 + s.r.3) as usize);
     let mid = (y0 + y1) / 2;
-    let half = Half { fb: fb.as_mut_ptr(), behind: (s.behind.as_ptr(), s.behind.len()), pic: s.pic, r: s.r, y: (y0, mid) };
+    let half = Half { fb: fb.as_mut_ptr(), behind: (s.behind.as_ptr(), s.behind.len()), pic: s.pic, r: s.r, last: s.last, y: (y0, mid) };
     let sent = help.jobs.send(half).is_ok();
     paint_rows(st, fb, s, mid, y1);
     if sent {
@@ -675,7 +683,7 @@ fn animate(open: bool) {
     let tile = cam_rect(false).filter(|r| *r != FULL);
     let mut behind = BEHIND.lock().unwrap();
     let ready = open || behind.len() == (SW * SH) as usize;
-    let ready = ready && cam::state() == cam::CamState::Playing;
+    let ready = ready && cam::video();
     // no memory for the strips: the picture just jumps
     let strips = if ready { crate::dsi::Strips::new().zip(Helper::start()) } else { None };
     if let (Some(tile), Some((mut strips, help))) = (tile, strips) {
@@ -709,7 +717,7 @@ fn animate(open: bool) {
                 s.begin_back(); // paces the loop
                 let t = t0.elapsed().as_secs_f32() * 1000.0 / len;
                 let r = between(from, to, ease(t));
-                paint_step(&mut strips, &help, s.fb(), Step { behind: &behind, pic: &pic, r }, lies[0]);
+                paint_step(&mut strips, &help, s.fb(), Step { behind: &behind, pic: &pic, r, last: t >= 1.0 }, lies[0]);
                 s.flush_all();
                 lies = [lies[1], r];
                 t >= 1.0
@@ -729,6 +737,7 @@ fn animate(open: bool) {
     }
     ZOOM.store(open, Ordering::Relaxed);
     ANIM.store(false, Ordering::Release);
+    cam::redraw(); // the camera area is as the animation left it
     cam::native_done();
 }
 
@@ -1659,6 +1668,13 @@ fn paint_cam(c: &mut Canvas, cells: (i32, i32, i32, i32), frame: Option<&[u16]>)
     }
 }
 
+/// The bar with the camera's name on the camera at `r`.
+fn paint_bar(c: &mut Canvas, r: Rect) {
+    if let Some(b) = cambar::bar() {
+        b.draw(c, r);
+    }
+}
+
 /// Colour between the tiles.
 fn ground(th: Option<&Theme>) -> u16 {
     th.map_or(BG, |t| t.pal.bg)
@@ -1671,11 +1687,18 @@ fn paint_slot(c: &mut Canvas, th: Option<&Theme>, l: &Layout, i: usize, sl: Slot
     let first = t.w.first().and_then(|id| widget(list, id));
     let kname = kind_info(&t.t).map_or("", |k| k.name);
     if let Some(th) = th {
-        return cards::paint(c, th, l, kname, i, sl.cells(), list, frame);
+        cards::paint(c, th, l, kname, i, sl.cells(), list, frame);
+        if t.t == "cam" {
+            paint_bar(c, sl.cells());
+        }
+        return;
     }
     match t.t.as_str() {
         "" => paint_empty(c, r),
-        "cam" => paint_cam(c, sl.cells(), frame),
+        "cam" => {
+            paint_cam(c, sl.cells(), frame);
+            paint_bar(c, sl.cells());
+        }
         "sw" => match first {
             Some(w) => paint_switch(c, r, w, pressed(i, 0)),
             None => paint_unset(c, r, kname),
@@ -1715,6 +1738,7 @@ pub fn paint(c: &mut Canvas, frame: Option<&[u16]>, zoom: bool) {
     }
     if zoom {
         paint_cam(c, (0, 0, w, h), frame);
+        paint_bar(c, (0, 0, w, h));
         return;
     }
     let th = theme::current();
@@ -1749,7 +1773,7 @@ fn content_key(th: Option<&Theme>, l: &Layout, i: usize, list: &[Widget]) -> u64
         "wx" => (weather::gen(), rules::local_now().map(|t| t / 3600), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
         "sys" => (cam::now_ms() / 5000).hash(&mut h),
         "rule" => rules::get().iter().for_each(|r| (&r.name, r.on).hash(&mut h)),
-        "cam" => (cam::state() as u8, cam::message(), net::ap_active()).hash(&mut h),
+        "cam" => (cam::state() as u8, cam::message(), net::ap_active(), cambar::bar().map(|b| b.gen)).hash(&mut h),
         _ => {}
     }
     h.finish()
@@ -1781,12 +1805,13 @@ pub fn draw() {
     if detail::draw() {
         return; // a full-screen page covers the grid
     }
+    cambar::tick();
     match ZOOM_REQ.swap(0, Ordering::Relaxed) {
         1 if !zoomed() => animate(true),
         2 if zoomed() => animate(false),
         _ => {}
     }
-    let video = cam::state() == cam::CamState::Playing;
+    let video = cam::video();
     if zoomed() {
         if video {
             return; // the camera task owns the whole screen
@@ -1862,10 +1887,20 @@ fn run(list: &[Widget], id: &str, a: Act) {
     }
 }
 
+/// Horizontal swipe on the grid: the next (`dir` > 0) or previous camera.
+pub fn swipe(dir: i32) {
+    if let Some(ch) = cam_rect(zoomed()).and_then(|_| cambar::beside(dir)) {
+        cam::view(ch);
+    }
+}
+
 /// Tap at (x, y) on the grid (touch panel or the web preview).
 pub fn tap(x: i32, y: i32) {
     if detail::tap(x, y) {
         return;
+    }
+    if let Some(ch) = cam_rect(zoomed()).and_then(|r| cambar::beside(cambar::hit(r, x, y)?)) {
+        return cam::view(ch);
     }
     // a tap on the real 7" panel is animated by the main loop; elsewhere (preview) it is just set
     let real = crate::board::hw().panel() == crate::board::Panel::Dsi;
@@ -1887,7 +1922,7 @@ pub fn tap(x: i32, y: i32) {
     let th = th.as_deref();
     match t.t.as_str() {
         "cam" => {
-            if cam::state() == cam::CamState::Playing {
+            if cam::video() {
                 if real {
                     ZOOM_REQ.store(1, Ordering::Relaxed);
                 } else {
@@ -1938,6 +1973,7 @@ pub fn tap(x: i32, y: i32) {
             if !ok {
                 log::warn!("grid: camera channel {} not saved", t.ch);
             }
+            cambar::set_view(0);
             cam::restart();
         }
         "clk" => detail::open(detail::Page::Calendar),

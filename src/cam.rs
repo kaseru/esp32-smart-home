@@ -18,7 +18,7 @@ use esp_idf_svc::sys::h264::*;
 
 use crate::board::MAX_W;
 use crate::config::{self, Config};
-use crate::{http, rtsp};
+use crate::{cambar, http, nvr, rtsp};
 use crate::{lcd, net, tune, ui};
 
 /// Multipart reassembly buffer (PSRAM).
@@ -45,6 +45,9 @@ static USE_MJPG: AtomicBool = AtomicBool::new(false);
 static FALLBACK_WHY: Mutex<String> = Mutex::new(String::new());
 /// RTSP attempts in a row that timed out / dropped before showing a picture.
 static RTSP_FAILS: AtomicU8 = AtomicU8::new(0);
+/// RTSP has shown a picture since the start: a channel that fails is a dead camera, no reason for the fallback
+/// (which makes the NVR rewrite the sub-stream).
+static RTSP_OK: AtomicBool = AtomicBool::new(false);
 /// Read buffer of the RTSP tunnel (front of the rx buffer; must hold a 64 KB packet).
 const RTSP_RB: usize = 80 * 1024;
 /// Time between the last two key frames (IDR) of the stream, ms; 0 = not measured yet.
@@ -58,6 +61,8 @@ static LAG_MS: AtomicU32 = AtomicU32::new(0);
 /// Further behind than this: skip to the next key frame. High enough that a short Wi-Fi hiccup is
 /// simply decoded away (decoding is about twice as fast as the stream).
 const LAG_MAX_MS: u32 = 3000;
+/// The channel's stream cannot be decoded (Main / High profile).
+static BAD_CODEC: AtomicBool = AtomicBool::new(false);
 /// The cam task, woken by `restart()` while the camera is hidden.
 static TASK: OnceLock<Thread> = OnceLock::new();
 /// Time of the last decoded picture, ms since boot (wrapping).
@@ -231,7 +236,13 @@ fn set_state(st: CamState, msg: String) {
         log::info!("state {:?}: {msg}", st);
     }
     *MSG.lock().unwrap() = msg;
-    STATE.store(st as u8, Ordering::Relaxed);
+    if restarting() && LOADING.load(Ordering::Acquire) {
+        return; // still about the camera being left
+    }
+    STATE.store(st as u8, Ordering::Release);
+    if st != CamState::Connecting && LOADING.swap(false, Ordering::AcqRel) {
+        redraw();
+    }
 }
 
 // ---------------------------------------------------------------- display
@@ -270,19 +281,24 @@ fn show_i420(buf: &[u8], sw: i32, sh: i32) -> bool {
         // 7" tile grid: the picture goes into the camera tile (or the whole screen when zoomed)
         let Some((x, y, w, h)) = crate::grid::cam_rect(crate::grid::zoomed()) else { return false };
         return lcd::with(|s| {
-            if crate::sysui::owns_screen() || crate::detail::is_open() || crate::grid::animating() {
+            if crate::sysui::owns_screen() || crate::detail::is_open() || crate::grid::animating() || LOADING.load(Ordering::Acquire) {
                 return false; // came up while this waited for the screen
             }
             let full = (w, h) == (lw, lh);
             if full {
                 s.begin_back(); // takes ~50 ms: drawn in view, every picture would tear
             }
+            // the camera's name lies over the picture
+            let bar = cambar::bar();
             #[cfg(esp32p4)]
-            let done = crate::ppa::draw(buf, sw, sh, s.fb(), (x, y, w, h));
+            let done = crate::ppa::draw(buf, sw, sh, s.fb(), (x, y, w, h), bar.as_deref());
             #[cfg(not(esp32p4))]
             let done = false;
             if !done {
                 scale_i420(buf, sw, sh, &mut s.fb()[(y * lw + x) as usize..], lw, w, h);
+                if let Some(b) = bar {
+                    b.draw(&mut s.canvas(), (x, y, w, h));
+                }
             }
             if full {
                 s.flush_all();
@@ -355,7 +371,10 @@ struct Pic {
 
 /// Set by the 7" grid when it painted over the camera tile: the next picture is drawn even if nothing moved.
 static REDRAW: AtomicBool = AtomicBool::new(false);
+/// Counts them, for `loading_task`.
+static REDRAWS: AtomicU32 = AtomicU32::new(0);
 pub fn redraw() {
+    REDRAWS.fetch_add(1, Ordering::AcqRel);
     REDRAW.store(true, Ordering::Release);
 }
 
@@ -768,6 +787,16 @@ impl Decoder {
         (res.width as i32, res.height as i32)
     }
 
+    fn close(&mut self) {
+        let dec = std::mem::replace(&mut self.dec, core::ptr::null_mut());
+        if !dec.is_null() {
+            unsafe {
+                esp_h264_dec_close(dec);
+                esp_h264_dec_del(dec);
+            }
+        }
+    }
+
     /// Returns false on a fatal stream problem (message already set).
     fn feed(&mut self, au: &mut [u8]) -> bool {
         // Find the first NAL; wait for an SPS before feeding anything.
@@ -775,6 +804,8 @@ impl Decoder {
             match sps_profile(au) {
                 None => return true,
                 Some(Err(p)) => {
+                    BAD_CODEC.store(true, Ordering::Relaxed);
+                    cambar::set_ok(cambar::channel(&config::get()), false);
                     set_state(CamState::Error, format!("Luồng là H.264 {p}, cần đổi sang H.264B"));
                     return false;
                 }
@@ -900,13 +931,7 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        if self.dec.is_null() {
-            return;
-        }
-        unsafe {
-            esp_h264_dec_close(self.dec);
-            esp_h264_dec_del(self.dec);
-        }
+        self.close();
     }
 }
 
@@ -1012,7 +1037,7 @@ fn give_up_rtsp(why: &str) {
 fn rtsp_flaky(e: &rtsp::Error) -> bool {
     let n = RTSP_FAILS.fetch_add(1, Ordering::Relaxed) + 1;
     log::warn!("rtsp: {e:?} ({n}/3)");
-    if n >= 3 {
+    if n >= 3 && !RTSP_OK.load(Ordering::Relaxed) {
         give_up_rtsp(&format!("{e:?}"));
         return true;
     }
@@ -1038,6 +1063,11 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
             return false;
         }
         Err(e @ rtsp::Error::Io(_)) => return rtsp_flaky(&e),
+        Err(e) if RTSP_OK.load(Ordering::Relaxed) => {
+            log::warn!("rtsp ch{}: {e:?}", cfg.nvr_channel);
+            set_state(CamState::Error, format!("Đầu thu không mở được luồng của kênh {}", cfg.nvr_channel));
+            return false;
+        }
         Err(e) => {
             give_up_rtsp(&format!("{e:?}"));
             return true;
@@ -1077,6 +1107,7 @@ fn stream_rtsp(d: &mut Decoder, rx: &mut [u8], cfg: &Config, port: u16) -> bool 
         }
         if !shown && state() == CamState::Playing {
             shown = true;
+            RTSP_OK.store(true, Ordering::Relaxed);
             RTSP_FAILS.store(0, Ordering::Relaxed);
         }
     }
@@ -1180,9 +1211,15 @@ fn task() {
     let mut rx = vec![0u8; RX_CAP]; // > SPIRAM_MALLOC_ALWAYSINTERNAL (16 B) -> PSRAM
     let mut backoff: u64 = 1000;
     let _ = TASK.set(std::thread::current());
+    let mut last_ch = 0;
     loop {
         RESTART.store(false, Ordering::Relaxed);
-        let cfg = config::get();
+        let mut cfg = config::get();
+        cfg.nvr_channel = cambar::channel(&cfg);
+        if last_ch != cfg.nvr_channel {
+            last_ch = cfg.nvr_channel;
+            RTSP_FAILS.store(0, Ordering::Relaxed);
+        }
         if cfg.show_cam == 0 {
             // Hidden from the web page: no stream, no decoder; sleep until restart() is called.
             set_state(CamState::Off, "Camera đang tắt".into());
@@ -1227,6 +1264,9 @@ fn task() {
         if t0.elapsed() > Duration::from_secs(60) {
             backoff = 1000;
         }
+        if BAD_CODEC.swap(false, Ordering::Relaxed) {
+            backoff = 15000; // the same again until somebody changes the NVR: leave the reason on the screen
+        }
         for _ in 0..backoff / 100 {
             if restarting() {
                 break;
@@ -1250,6 +1290,113 @@ fn hand_over(pic: &[u8], w: i32, h: i32) {
         scale_i420(pic, w, h, &mut px, pw, pw, ph);
         *PREV.lock().unwrap_or_else(|e| e.into_inner()) = Some(px);
         PREV_CV.notify_all();
+    }
+}
+
+// ---------------------------------------------------------------- other channels (cambar.rs)
+
+/// Changing to the camera picked: the camera area shows that it loads, until its first picture or an error.
+static LOADING: AtomicBool = AtomicBool::new(false);
+/// Channels are looked at again this often: the NVR may have been set up differently since.
+const PROBE_EVERY: Duration = Duration::from_secs(1800);
+
+/// The camera area is not the grid's to paint: the video plays, or a camera loads.
+pub fn video() -> bool {
+    state() == CamState::Playing || LOADING.load(Ordering::Acquire)
+}
+
+/// Show channel `ch` (not saved).
+pub fn view(ch: u8) {
+    cambar::set_view(ch);
+    LOADING.store(true, Ordering::Release);
+    restart();
+    static RUNS: AtomicBool = AtomicBool::new(false);
+    if !RUNS.swap(true, Ordering::AcqRel) {
+        crate::spawn_psram(c"loading", 6 * 1024, 4, Some(0), || {
+            loading_task();
+            RUNS.store(false, Ordering::Release);
+        });
+    }
+}
+
+/// Draws the camera area while a camera loads: all of it at first and after something else was there, else the ring.
+fn loading_task() {
+    let t0 = Instant::now();
+    let mut on = None;
+    while LOADING.load(Ordering::Acquire) {
+        cambar::tick(); // the name of the camera picked
+        let r = crate::grid::cam_rect(crate::grid::zoomed());
+        let want = r.map(|r| (r, cambar::bar().map(|b| b.gen), REDRAWS.load(Ordering::Acquire)));
+        if let (Some(r), false) = (r, screen_taken() || crate::grid::animating()) {
+            let turn = t0.elapsed().as_secs_f32();
+            lcd::with(|s| {
+                // the first picture, a page or the zoom may have come while this waited for the screen
+                if !LOADING.load(Ordering::Acquire) || crate::grid::animating() || crate::grid::cam_rect(crate::grid::zoomed()) != Some(r) {
+                    return;
+                }
+                let (x, y, w, h) = if on == want {
+                    cambar::paint_ring(&mut s.canvas(), r, turn)
+                } else {
+                    cambar::paint_loading(&mut s.canvas(), r, turn);
+                    r
+                };
+                s.flush(x, y, w, h);
+                on = want;
+            });
+        } else {
+            on = None;
+        }
+        sleep_ms(60);
+    }
+}
+
+/// Can the panel show channel `ch`? The description of its stream tells (needs a Baseline SPS), nothing is decoded.
+/// None = no answer.
+fn probe(cfg: &Config, ch: u8, rb: &mut [u8]) -> Option<bool> {
+    let port = if cfg.nvr_port != 0 { cfg.nvr_port } else { 80 };
+    let path = format!("/cam/realmonitor?channel={ch}&subtype={}", cfg.nvr_subtype);
+    let cred = http::Credentials { user: &cfg.nvr_user, pass: &cfg.nvr_pass };
+    match rtsp::Session::open(&cfg.nvr_host, port, &path, &cred, rb, Duration::from_secs(6)) {
+        Ok(s) => {
+            let sps = sps_profile(&s.sps_pps);
+            s.close();
+            Some(matches!(sps, Some(Ok(()))))
+        }
+        Err(e) => {
+            log::debug!("probe ch{ch}: {e:?}");
+            None
+        }
+    }
+}
+
+/// Finds the cameras to change between, one channel at a time.
+fn probe_task() {
+    loop {
+        sleep_ms(3000);
+        if state() != CamState::Playing || crate::sysui::owns_screen() {
+            continue;
+        }
+        let cfg = config::get();
+        let list = match nvr::cameras(&cfg) {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("probe: camera names: {e}");
+                sleep_ms(60_000);
+                continue;
+            }
+        };
+        let chs: Vec<u8> = list.iter().map(|(ch, _)| *ch).collect();
+        cambar::set_names(list);
+        let mut rb = vec![0u8; RTSP_RB]; // PSRAM
+        for ch in chs {
+            let on_view = state() == CamState::Playing && ch == cambar::channel(&config::get());
+            // once more without an answer: the network may have hiccuped
+            let ok = on_view || probe(&cfg, ch, &mut rb).or_else(|| probe(&cfg, ch, &mut rb)).unwrap_or(false);
+            cambar::set_ok(ch, ok);
+            sleep_ms(500);
+        }
+        drop(rb);
+        std::thread::sleep(PROBE_EVERY);
     }
 }
 
@@ -1278,6 +1425,10 @@ pub fn start() {
     if draws_async() {
         // below the decoder and its filter task (4); mostly asleep while SPI sends
         crate::spawn_psram(c"camview", 8 * 1024, 3, None, view_task);
+    }
+    if ui::grid_mode() {
+        // below the decoder, its filter task and the network
+        crate::spawn_psram(c"probe", 12 * 1024, 2, Some(0), probe_task);
     }
     // Decoder is CPU heavy: core 1, below Wi-Fi/lwIP (which live on core 0).
     crate::spawn_psram(c"cam", 12 * 1024, 5, Some(1), task);

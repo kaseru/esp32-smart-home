@@ -104,7 +104,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
   API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
-  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
+  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem `current` + kênh trong cài đặt `home`), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
   áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}` hoặc `{"id":"<mã widget>",…}`; mỗi widget có
   `id` ngắn không đổi khi sửa hay đổi thứ tự, tự sinh khi tạo; `/api/door` gửi cho widget
   cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`, và `zgw` = `{cfg, up, error, things}`),
@@ -158,6 +158,9 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
   "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`, `grid_E`, `grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
   vẽ bố cục 1024×600 (`/api/screen/preview?board=p4_7`).
+- **Đổi camera trên màn 7"** (`src/cambar.rs`): tên camera ở giữa mép trên hình; chạm mũi tên hoặc vuốt ngang thì sang
+  camera kế tiếp xem được, trong lúc chờ hiện "Đang tải <tên>…". Panel dò từng kênh của đầu thu lúc khởi động và 30 phút một lần (mô tả RTSP của luồng phụ, phải
+  là H.264B); kết quả ở `cams` trong `/api/status`. Lựa chọn không lưu: khởi động lại thì về kênh trong cài đặt.
 - **Icon của widget** (`src/icons.rs`): thẻ trên màn 7" và bảng thiết bị của màn nhỏ có icon màu, tự chọn theo loại thiết bị
   của gateway, kiểu Apple Home, đơn vị, rồi tới tên ("đèn", "quạt", "nước", "cửa"…). Nhiệt kế đổi màu theo nhiệt độ (dưới 18
   xanh, từ 32 đỏ), cửa đổi hình khi mở. Hình lấy từ Phosphor Icons (MIT), tạo lại bằng `tools/genicons.sh`.

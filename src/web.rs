@@ -49,6 +49,7 @@ const ICON: &[u8] = include_bytes!("web/icon-512.png");
 pub fn apply_live(changed: &[String]) {
     let any = |p: &str| changed.iter().any(|k| k.starts_with(p));
     if any("nvr_") {
+        crate::cambar::set_view(0);
         cam::restart();
     }
     if any("tuya_") {
@@ -312,6 +313,8 @@ fn status_json() -> String {
         "dec_us": cam::dec_us().0,
         "show_us": cam::dec_us().1,
         "scaler": cam::scaler(),
+        // cameras of the NVR and whether the panel can show them (7" grid)
+        "cams": crate::cambar::status_json(),
         // how far the picture is behind the NVR
         "lag_ms": cam::lag_ms(),
         // pictures drawn per second; SPI panels: the share of the screen sent for each, %
@@ -771,7 +774,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         match nvr::cameras(&c) {
             Ok(list) => {
                 let list: Vec<_> = list.iter().map(|(ch, name)| json!({ "ch": ch, "name": name })).collect();
-                let body = json!({ "current": c.nvr_channel, "list": list }).to_string();
+                let body = json!({ "current": crate::cambar::channel(&c), "home": c.nvr_channel, "list": list }).to_string();
                 send(req, 200, "application/json", body.as_bytes())
             }
             Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
@@ -845,6 +848,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
             return send(req, 400, "text/plain; charset=utf-8", "Kênh không hợp lệ".as_bytes());
         }
         let (_, ok) = config::apply_and_save(&json!({ "nvr_channel": ch }));
+        crate::cambar::set_view(0);
         cam::restart();
         if ok {
             send(req, 200, "text/plain; charset=utf-8", format!("Đang chuyển sang kênh {ch}").as_bytes())
