@@ -235,7 +235,7 @@ pub static B1: Style = Style {
                 p.fit(49, y + 6, A::L, &[F::Label], 180 - w, &s.label, col[2]);
             }
         },
-        wx: WxAt { icon: (206, 43, Icons::SkyBig), temp: (15, 63, A::L, F::Big), words: (17, 99, A::L, F::Label, true), range: (238, 99, A::R), air: (140, 58, A::M) },
+        wx: WxAt { icon: (206, 36, Icons::SkyBig), temp: (15, 63, A::L, F::Big), words: (17, 99, A::L, F::Label, true), range: (238, 99, A::R), air: (238, 78, A::R) },
         wx_mark: no_wx,
         clock: |p, n| {
             p.surface(Tone::Plain, false);
@@ -541,7 +541,7 @@ pub static E3: Style = Style {
                 bar(p, y + 10, s.level.unwrap_or(0.0), p.k.text);
             }
         },
-        wx: WxAt { icon: (206, 35, Icons::SkyBig), temp: (17, 55, A::L, F::Big), words: (0, 106, A::L, F::Label, false), range: (0, 0, A::L), air: (132, 50, A::M) },
+        wx: WxAt { icon: (220, 35, Icons::Sky), temp: (17, 55, A::L, F::Big), words: (0, 106, A::L, F::Label, false), range: (0, 0, A::L), air: (146, 50, A::M) },
         wx_mark: |p, v| {
             bar(p, 73, v.level, p.k.text);
             if v.old {

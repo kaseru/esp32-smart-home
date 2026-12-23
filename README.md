@@ -167,7 +167,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
   thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số
   lẻ) là thứ duy nhất được gửi đi. Cùng toạ độ đó, mỗi giờ hỏi thêm AQI (thang Mỹ) và PM2.5: số tính từ mô hình CAMS, ô
-  khoảng 40 km, không phải trạm đo gần nhà; số cũ hơn 3 giờ thì ẩn.
+  khoảng 40 km, không phải trạm đo gần nhà; số cũ hơn 3 giờ thì ẩn. Mặt cười tới mặt mếu cạnh số cho biết mức (6 mức).
 - **Tỷ giá và chứng khoán trên màn 7"** (`src/market.rs`): mỗi thẻ có danh sách riêng, sửa ở chỗ chọn thẻ của ô (tối đa 6 ngoại
   tệ, 10 mã cho cả màn), mặc định USD và VN-Index. Chạm thẻ thì mở trang chi tiết: bảng tỷ giá, hoặc danh sách mã kèm biểu đồ 30 phiên.
   Tỷ giá lấy từ Vietcombank (30 phút một lần từ 8:00 đến 17:00, ngoài giờ 3 giờ một lần), giá cổ phiếu và chỉ số từ VPS (3 phút một

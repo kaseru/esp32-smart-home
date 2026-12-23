@@ -454,7 +454,8 @@ fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: 
         c.text(&k.small, tx, y + 100 + i as i32 * 21, &fit(&k.small, l, x + cw - tx), k.muted);
     }
     if let Some(q) = air::now().filter(|_| is_today) {
-        c.text(&k.small, tx, y + 142, &fit(&k.small, &q.long(), x + cw - tx), k.air[q.level()]);
+        let t = q.fitting(|t| k.small.text_width(t) <= x + cw - tx - quotes::FACE);
+        quotes::air(c, &k.small, tx, y + 142 + k.small.ascent as i32, q.level(), &t, k.air[q.level()]);
     }
 
     let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);

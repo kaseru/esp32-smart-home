@@ -1047,7 +1047,14 @@ fn weather_tile(p: &mut Pen) {
         // an old reading takes more room, and the air is as old
         if let Some(q) = air::now().filter(|_| !stale) {
             let (x, y, a) = at.air;
-            p.put(x, y, a, F::Label, &q.short(), k.air[q.level()]);
+            let (f, t) = (p.t.font(F::Label), q.short());
+            let w = f.text_width(&t) + quotes::FACE;
+            let x = x - match a {
+                A::L => 0,
+                A::M => w / 2,
+                A::R => w,
+            };
+            quotes::air(p.c, &f, p.x + x, p.y + y, q.level(), &t, k.air[q.level()]);
         }
         return;
     }
@@ -1058,7 +1065,7 @@ fn weather_tile(p: &mut Pen) {
     let huge = t.font(F::Huge);
     // the air quality has the place of the time, which matters once the reading is old
     let q = air::now().filter(|_| !stale);
-    let updated = q.map_or_else(|| format!("cập nhật {taken}"), |q| q.long());
+    let updated = format!("cập nhật {taken}");
     if h < 150 {
         t.icon(c, x + 58, y + 56, Icons::SkyBig, ch, k.icon);
         let tx = x + 122;
@@ -1070,7 +1077,7 @@ fn weather_tile(p: &mut Pen) {
         put(c, &f, sx, y + at[0], &fit(&f, sky_text, max), k.text);
         put(c, &small, sx, y + at[1], &fit(&small, &line, max), line_col);
         if let Some(q) = q {
-            put(c, &small, sx, y + at[2], &q.fitting(|t| small.text_width(t) <= max), k.air[q.level()]);
+            quotes::air(c, &small, sx, y + at[2], q.level(), &q.fitting(|t| small.text_width(t) <= max - quotes::FACE), k.air[q.level()]);
         }
         return;
     }
@@ -1088,14 +1095,26 @@ fn weather_tile(p: &mut Pen) {
         put(c, &f, sx, y + 54, &fit(&f, sky_text, max), k.text);
         put(c, &small, sx, y + 81, &fit(&small, &range, max), k.label);
         put(c, &small, x + 18, y + 124, &fit(&small, &air, w / 2 - 20), k.label);
-        put_right(c, &small, x + w - 18, y + 124, &q.map_or_else(|| fit(&small, &updated, w / 2 - 20), |q| q.fitting(|t| small.text_width(t) <= w / 2 - 20)), old_col);
+        let max = w / 2 - 20;
+        if let Some(q) = q {
+            let t = q.fitting(|t| small.text_width(t) <= max - quotes::FACE);
+            quotes::air(c, &small, x + w - 18 - small.text_width(&t) - quotes::FACE, y + 124, q.level(), &t, old_col);
+        } else {
+            put_right(c, &small, x + w - 18, y + 124, &fit(&small, &updated, max), old_col);
+        }
         ly = y + 124;
     } else {
         let f = if val.text_width(sky_text) <= w - 32 { val } else { text };
         put(c, &f, x + 18, ly, &fit(&f, sky_text, w - 32), k.text);
-        for (l, col) in [(&hilo, k.label), (&air, k.label), (&updated, old_col)] {
+        for (l, col) in [(&hilo, k.label), (&air, k.label)] {
             ly += 24;
             put(c, &small, x + 18, ly, &fit(&small, l, w - 32), col);
+        }
+        ly += 24;
+        if let Some(q) = q {
+            quotes::air(c, &small, x + 18, ly, q.level(), &q.fitting(|t| small.text_width(t) <= w - 32 - quotes::FACE), old_col);
+        } else {
+            put(c, &small, x + 18, ly, &fit(&small, &updated, w - 32), old_col);
         }
     }
     let top = ly + 20;

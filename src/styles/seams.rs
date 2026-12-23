@@ -47,7 +47,7 @@ pub static A1: Style = Style {
         pair: PairAt { icon: AT0, name: (18, 107, A::L), values: [(18, 42), (18, 84)], font: F::Value },
         pair_mark: no_pair,
         room: side_by_side,
-        wx: WxAt { icon: (161, 32, Icons::Sky), temp: (14, 84, A::L, F::Huge), words: (146, 84, A::L, F::Text, true), range: (146, 107, A::L), air: (244, 38, A::R) },
+        wx: WxAt { icon: (161, 32, Icons::Sky), temp: (14, 84, A::L, F::Huge), words: (146, 84, A::L, F::Text, true), range: (146, 107, A::L), air: (14, 107, A::L) },
         wx_mark: no_wx,
         clock: |p, n| {
             let k = p.k;
@@ -270,7 +270,7 @@ pub static B5: Style = Style {
                 p.fit(x - 1, 85, A::L, if s.blank() { &[F::Label] } else { &[F::Alt, F::Value, F::Text] }, 112, &s.full(), col[1]);
             }
         },
-        wx: WxAt { icon: (154, 35, Icons::Sky), temp: (14, 76, A::L, F::Big), words: (136, 76, A::L, F::Label, true), range: (136, 100, A::L), air: (244, 40, A::R) },
+        wx: WxAt { icon: (154, 35, Icons::Sky), temp: (14, 76, A::L, F::Big), words: (136, 76, A::L, F::Label, true), range: (136, 100, A::L), air: (14, 100, A::L) },
         wx_mark: no_wx,
         clock: |p, n| {
             let k = p.k;

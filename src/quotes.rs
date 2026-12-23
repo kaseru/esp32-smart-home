@@ -55,6 +55,43 @@ fn arrow(c: &mut Canvas, x: i32, y: i32, t: Trend, col: u16) {
 }
 const ARROW: i32 = 18;
 
+/// Air quality: the face and what `long`, `fitting` or `short` says, from `x` on with the baseline at `y`.
+pub fn air(c: &mut Canvas, f: &FontOf, x: i32, y: i32, level: usize, t: &str, col: u16) {
+    face(c, x as f32 + 8.5, y as f32 - f.ascent as f32 * 0.36, level, col);
+    put(c, f, x + FACE, y, t, col);
+}
+
+/// Room for the face left of the text.
+pub const FACE: i32 = 22;
+
+/// How the air is, 17 px wide, in lines of one colour so that it needs no ground of its own: smile, straight
+/// mouth, frown, frown and slanted brows, open mouth and slanted brows, crosses for eyes.
+fn face(c: &mut Canvas, x: f32, y: f32, level: usize, col: u16) {
+    const W: f32 = 1.6;
+    c.arc(x, y, 7.6, W, 0.0, 1.0, false, col);
+    for side in [-1.0, 1.0] {
+        let ex = x + side * 2.8;
+        if level == 5 {
+            c.line(ex - 1.3, y - 3.2, ex + 1.3, y - 0.6, 1.3, col);
+            c.line(ex - 1.3, y - 0.6, ex + 1.3, y - 3.2, 1.3, col);
+        } else {
+            let ey = if level >= 3 { y - 1.0 } else { y - 1.8 };
+            c.line(ex, ey, ex, ey, 2.2, col);
+        }
+        if level == 3 || level == 4 {
+            // high in the middle: worried
+            c.line(ex - side * 1.2, y - 4.6, ex + side * 1.6, y - 3.4, 1.3, col);
+        }
+    }
+    match level {
+        0 => c.arc(x, y - 0.4, 4.2, W, 0.31, 0.38, true, col),
+        1 => c.line(x - 2.8, y + 3.0, x + 2.8, y + 3.0, W, col),
+        // open mouth
+        4 => c.arc(x, y + 3.2, 1.7, 1.5, 0.0, 1.0, false, col),
+        _ => c.arc(x, y + 6.0, 3.6, W, 0.87, 0.26, true, col),
+    }
+}
+
 /// The first of `fonts` that has the letters of `t` and room for it.
 fn pick<'a>(fonts: &[&FontOf<'a>], t: &str, max: i32) -> FontOf<'a> {
     **fonts.iter().find(|f| f.has(t) && f.text_width(t) <= max).or(fonts.last()).unwrap()

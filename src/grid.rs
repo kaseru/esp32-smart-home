@@ -1454,7 +1454,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
     // the air quality has the place of the time, which matters once the reading is old
     let q = air::now().filter(|_| !stale);
     let old = format!("cập nhật {}", weather::taken(&w));
-    let updated = q.map_or(old.clone(), |q| q.long());
+    let asc = FONT_16.ascent as i32;
     let air_col = |q: air::Air| quotes::PLAIN_AIR[q.level()];
     let big = tw >= 360 && th >= 220;
     if th < 150 {
@@ -1465,7 +1465,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
         let iw = icon * 78 / 100;
         wx_icon(c, x + 10 + iw / 2, y + th / 2, icon, w.code, w.day, PANEL);
         let tx = x + 10 + iw + 12;
-        let line = if stale { old } else { format!("{} – {}", deg(w.lo), deg(w.hi)) };
+        let line = if stale { old.clone() } else { format!("{} – {}", deg(w.lo), deg(w.hi)) };
         let col = if stale { AMBER } else { MUTED };
         let lh = FONT_16.line_height as i32;
         if wide {
@@ -1482,7 +1482,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
                 ly += f(t).line_height as i32 + 2;
             }
             if let Some(q) = q {
-                c.text(&FONT_16, sx, ly, &q.fitting(|t| FONT_16.text_width(t) <= sw), air_col(q));
+                quotes::air(c, &FONT_16, sx, ly + asc, q.level(), &q.fitting(|t| FONT_16.text_width(t) <= sw - quotes::FACE), air_col(q));
             }
         } else {
             let tf = &FONT_48;
@@ -1491,7 +1491,8 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
             c.text(&FONT_16, tx, y + th - 10 - 2 * lh, &fit(&FONT_16, weather::describe(w.code), sw), WHITE);
             c.text(&FONT_16, tx, y + th - 10 - lh, &fit(&FONT_16, &line, sw), col);
             if let Some(q) = q {
-                c.text_center(&FONT_16, x + 10 + iw / 2, y + th - 10 - lh, &q.short(), air_col(q));
+                let t = q.short();
+                quotes::air(c, &FONT_16, x + 10 + (iw - FONT_16.text_width(&t) - quotes::FACE) / 2, y + th - 10 - lh + asc, q.level(), &t, air_col(q));
             }
         }
         return;
@@ -1540,7 +1541,11 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
             rain(c, ly + lh + 14);
         }
     }
-    c.text(&FONT_16, x + 12, foot, &fit(&FONT_16, &updated, tw - 24), if stale { AMBER } else { q.map_or(MUTED, air_col) });
+    if let Some(q) = q {
+        quotes::air(c, &FONT_16, x + 12, foot + asc, q.level(), &q.fitting(|t| FONT_16.text_width(t) <= tw - 24 - quotes::FACE), air_col(q));
+    } else {
+        c.text(&FONT_16, x + 12, foot, &fit(&FONT_16, &old, tw - 24), if stale { AMBER } else { MUTED });
+    }
 }
 
 pub const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
