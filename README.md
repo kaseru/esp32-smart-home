@@ -142,7 +142,9 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   Bo 7" có camera nhỏ: bật *Sáng hơn khi có người tới gần* (`bl_cam`, mặc định tắt) thì thấy chuyển động màn lên
   `bl_near` %, hết chuyển động `bl_secs` giây thì tối lại; độ nhạy `cam_sens` 0–2. Chỉ so độ sáng trung bình của 40×22
   ô, không lưu, không gửi hình. Camera bắt đầu 30 giây sau khi khởi động và tự nghỉ nếu lần chạy trước bị treo.
-  Trạng thái ở `eye` trong `/api/status`.
+  Trạng thái ở `eye` trong `/api/status`. *Ban đêm tự sáng khi có người tới gần* (`night_eye`, mặc định bật): trong giờ
+  tắt màn ban đêm (`night_from`–`night_to`) camera vẫn chạy và chuyển động làm màn sáng lại, 2 phút không có ai thì tắt.
+  Phòng tối hẳn thì camera không thấy, phải chạm.
 - **Màn nghỉ khi không dùng** (trang Hệ thống › Độ sáng, `idle_min` / `idle_bl`, mặc định tắt, áp dụng
   ngay): không chạm, không bấm nút trong `idle_min` phút thì đèn nền xuống `idle_bl` % (0 = tắt hẳn, hoặc 5–30%),
   camera chỉ giải mã khung chính và không vẽ, vòng lặp chính ngừng vẽ màn trạng thái. Chạm / bấm nút / toast trên màn

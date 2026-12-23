@@ -1356,6 +1356,10 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
             </div>
             <p class="hint">Trong khung giờ này, không dùng 2 phút thì màn tắt hẳn để nghỉ, tránh lưu vết hình. Chạm, bấm nút hoặc có thông báo thì sáng lại, hết giờ thì tự sáng. Đặt hai số bằng nhau để tắt tính năng.</p>
           </div>
+          <div class="field hidden" id="ne-box">
+            <button type="button" class="switch" role="switch" id="ne" aria-checked="true" aria-describedby="ne-h"><span class="tr"></span><span>Ban đêm tự sáng khi có người tới gần</span></button>
+            <p class="hint" id="ne-h">Camera nhỏ vẫn chạy khi màn tắt ban đêm. Phòng tối hẳn thì camera không thấy, phải chạm. Tắt mục này thì ban đêm chỉ sáng khi chạm, bấm nút hoặc có thông báo.</p>
+          </div>
         </section>
       </div>
       <div class="card-f actions"><button id="bright-apply" class="btn primary" type="button">Áp dụng</button></div>
@@ -4420,20 +4424,24 @@ const vmHint = (v) => {
 };
 const cpuSeg = seg('cpu'), txpSeg = seg('txp'), vmSeg = seg('vm', vmHint), rotSeg = seg('rot');
 const eySeg = seg('es');
-let eyeOn = 0, hasEye = false;
+let eyeOn = 0, nightEye = 1, hasEye = false;
 // the camera part only makes sense in automatic mode, on a board that has the camera
 function showEye() {
   $('ey').setAttribute('aria-checked', String(!!eyeOn));
   $('eye-box').classList.toggle('hidden', !hasEye || !blSeg.get());
+  $('ne').setAttribute('aria-checked', String(!!nightEye));
+  $('ne-box').classList.toggle('hidden', !hasEye || !blSeg.get() || !eyeOn);
   document.querySelectorAll('[data-eye]').forEach((x) => x.classList.toggle('hidden', !eyeOn));
 }
 $('ey').onclick = () => { eyeOn = eyeOn ? 0 : 1; showEye(); };
+$('ne').onclick = () => { nightEye = nightEye ? 0 : 1; showEye(); };
 $('bn').oninput = () => ($('bn-v').textContent = $('bn').value + '%');
 const blSeg = seg('bm', (v) => {
   $('bm-hint').textContent = v ? 'Bình thường màn để mức thấp, hình và đồng hồ vẫn chạy. Chạm vào thì sáng lên ngay và lần chạm đó vẫn bấm được.' : 'Luôn giữ một mức sáng.';
   $('bl-l').textContent = v ? 'Khi đang dùng' : 'Độ sáng';
   document.querySelectorAll('[data-auto]').forEach((x) => x.classList.toggle('hidden', !v));
   $('eye-box').classList.toggle('hidden', !hasEye || !v);
+  $('ne-box').classList.toggle('hidden', !hasEye || !v || !eyeOn);
 });
 function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
@@ -4442,7 +4450,7 @@ function fillTune() {
   const secs = String(cfg.bl_secs ?? 30);
   if (![...$('bls').options].some((o) => o.value === secs)) $('bls').add(new Option(secs + ' giây', secs));
   $('bls').value = secs;
-  eyeOn = cfg.bl_cam ?? 0; $('bn').value = cfg.bl_near ?? 50; $('bn-v').textContent = $('bn').value + '%'; eySeg.set(cfg.cam_sens ?? 1); showEye();
+  eyeOn = cfg.bl_cam ?? 0; nightEye = cfg.night_eye ?? 1; $('bn').value = cfg.bl_near ?? 50; $('bn-v').textContent = $('bn').value + '%'; eySeg.set(cfg.cam_sens ?? 1); showEye();
   $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
   $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6;
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
@@ -4686,7 +4694,7 @@ function tuneObj() {
   return { bl_level: +$('bl').value, bl_auto: blSeg.get(), bl_low: Math.min(+$('blo').value, +$('bl').value), bl_secs: +$('bls').value,
     bl_cam: eyeOn, bl_near: Math.max(Math.min(+$('blo').value, +$('bl').value), Math.min(+$('bn').value, +$('bl').value)), cam_sens: eySeg.get(), wifi_ps: ps, wifi_txp: txpSeg.get(), view_mode: vmSeg.get(), cpu_mhz: cpuSeg.get(), lcd_rot: rotSeg.get(), view_fps: Math.max(0, Math.min(30, +$('vf').value || 0)),
     idle_min: Math.max(0, Math.min(120, +$('im').value || 0)), idle_bl: +$('ib').value,
-    night_from: Math.max(0, Math.min(23, +$('nf').value || 0)), night_to: Math.max(0, Math.min(23, +$('nt').value || 0)),
+    night_from: Math.max(0, Math.min(23, +$('nf').value || 0)), night_to: Math.max(0, Math.min(23, +$('nt').value || 0)), night_eye: nightEye,
     sub_w: w, sub_h: h, sub_fps: Math.max(1, Math.min(30, +$('sf').value || 10)), sub_kbps: Math.max(64, Math.min(4096, +$('sk').value || 384)) };
 }
 async function saveTune() {

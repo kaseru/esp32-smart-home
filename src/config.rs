@@ -91,6 +91,8 @@ pub struct Config {
     /// from == to = no night rest.
     pub night_from: u8,
     pub night_to: u8,
+    /// P4 board with a camera, `bl_cam` on: 1 = motion also ends a night rest, 0 = only touch / button / toast.
+    pub night_eye: u8,
 
     // ---- NVR sub-stream encoding written by "Ghi lên đầu thu" (Dahua configManager.cgi)
     pub sub_w: u16,
@@ -147,6 +149,7 @@ impl Default for Config {
             idle_bl: 10,
             night_from: 0,
             night_to: 6,
+            night_eye: 1,
             sub_w: 352,
             sub_h: 288,
             sub_fps: 10,
@@ -164,7 +167,7 @@ enum Field<'a> {
 
 impl Config {
     /// Field table in the same order/sizes as the C struct (max = buffer size - 1).
-    fn fields(&mut self) -> [(&'static str, Field<'_>); 49] {
+    fn fields(&mut self) -> [(&'static str, Field<'_>); 50] {
         use Field::*;
         [
             ("wifi_ssid", Str(&mut self.wifi_ssid, 32, false)),
@@ -212,6 +215,7 @@ impl Config {
             ("idle_bl", U8(&mut self.idle_bl)),
             ("night_from", U8(&mut self.night_from)),
             ("night_to", U8(&mut self.night_to)),
+            ("night_eye", U8(&mut self.night_eye)),
             ("sub_w", U16(&mut self.sub_w)),
             ("sub_h", U16(&mut self.sub_h)),
             ("sub_fps", U8(&mut self.sub_fps)),

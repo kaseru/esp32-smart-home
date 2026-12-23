@@ -272,9 +272,9 @@ mod eye {
         }
     }
 
-    /// The camera is switched on, and nothing is being flashed.
+    /// The camera is switched on, not resting for the night, and nothing is being flashed.
     fn wanted() -> bool {
-        ON.load(Ordering::Relaxed) && !HELD.load(Ordering::Relaxed) && crate::web::ota_progress() < 0 && !crate::tune::night_rest()
+        ON.load(Ordering::Relaxed) && !HELD.load(Ordering::Relaxed) && crate::web::ota_progress() < 0 && !crate::tune::night_blind()
     }
 
     /// Until the camera is no longer wanted or stops sending.

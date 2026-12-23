@@ -10,7 +10,7 @@
 //! without a touch and back up to `bl_level` on the next one. The screen stays live and readable, so
 //! that touch also does its job (unlike a touch that ends a screen rest). With `bl_cam` (P4 board with a
 //! camera) motion in front of the panel lifts it to `bl_near` in between, and postpones / ends a screen
-//! rest; a night rest still only ends by touch.
+//! rest; a night rest too unless `night_eye` is off.
 //!
 //! Screen rest (`idle_min`, off by default): after that many minutes without a touch or a button
 //! press the backlight drops to `idle_bl` (0 = off) and the camera only decodes key frames
@@ -19,7 +19,7 @@
 //! Night rest (`night_from`..`night_to`, local hours): inside that window the screen goes fully
 //! dark (backlight off, panel asleep) after `NIGHT_AWAKE_MS` without use, whatever `idle_min`
 //! says; a touch, a button or a toast (doorbell...) wakes it, and it comes back by itself when
-//! the window ends. A dark rest also puts the panel to sleep so the glass is not driven: a
+//! the window ends. With `night_eye` (and `bl_cam`) motion wakes it too and counts as use. A dark rest also puts the panel to sleep so the glass is not driven: a
 //! frozen picture held for hours is what leaves image retention on these IPS panels.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
@@ -85,6 +85,8 @@ static LAST_USE: AtomicU32 = AtomicU32::new(0);
 /// Night window in local hours, [from, to); from == to = no night rest.
 static NIGHT_FROM: AtomicU8 = AtomicU8::new(0);
 static NIGHT_TO: AtomicU8 = AtomicU8::new(0);
+/// Motion in front of the camera ends a night rest too (`night_eye`).
+static NIGHT_EYE: AtomicBool = AtomicBool::new(true);
 /// The current rest is a night rest (screen fully dark).
 static NIGHT: AtomicBool = AtomicBool::new(false);
 /// At night the screen stays on this long after the last use.
@@ -225,10 +227,10 @@ pub fn dimmed() -> bool {
     DIM.load(Ordering::Relaxed)
 }
 
-/// Resting fully dark for the night: nothing but a touch wakes it.
+/// Resting fully dark for the night and motion must not wake it: the camera can stop.
 #[cfg_attr(not(esp32p4), allow(dead_code))]
-pub fn night_rest() -> bool {
-    asleep() && NIGHT.load(Ordering::Relaxed)
+pub fn night_blind() -> bool {
+    asleep() && NIGHT.load(Ordering::Relaxed) && !NIGHT_EYE.load(Ordering::Relaxed)
 }
 
 /// (resting now, why it last woke up) for the web page.
@@ -304,9 +306,12 @@ pub fn idle_tick() {
     }
     // someone in front of the camera (presence.rs)
     let seen = presence::seen_ago();
-    let near = seen.is_some_and(|ms| ms < BL_SECS.load(Ordering::Relaxed) as u32 * 1000);
+    let near_ms = BL_SECS.load(Ordering::Relaxed) as u32 * 1000;
+    let near = seen.is_some_and(|ms| ms < near_ms);
+    let night_eye = NIGHT_EYE.load(Ordering::Relaxed);
     set_flag(&NEAR, near);
-    if near && asleep() && !NIGHT.load(Ordering::Relaxed) && set_asleep(false) {
+    if near && asleep() && (night_eye || !NIGHT.load(Ordering::Relaxed)) && set_asleep(false) {
+        NIGHT.store(false, Ordering::Relaxed);
         *WAKE_WHY.lock().unwrap() = "có người";
         log::info!("screen: awake (có người)");
     }
@@ -316,7 +321,12 @@ pub fn idle_tick() {
         if BL_AUTO.load(Ordering::Relaxed) && !dimmed() && idle >= BL_SECS.load(Ordering::Relaxed) as u32 * 1000 {
             set_flag(&DIM, true);
         }
-        if night && idle >= NIGHT_AWAKE_MS {
+        // not before `near` is over, or the same motion would wake it again at once
+        let (used, stay) = match seen {
+            Some(ms) if night_eye => (idle.min(ms), NIGHT_AWAKE_MS.max(near_ms)),
+            _ => (idle, NIGHT_AWAKE_MS),
+        };
+        if night && used >= stay {
             NIGHT.store(true, Ordering::Relaxed);
             if set_asleep(true) {
                 log::info!("screen: night rest");
@@ -425,6 +435,7 @@ pub fn apply(c: &Config, wifi_up: bool) {
     IDLE_BL.store(idle_bl_step(c.idle_bl), Ordering::Relaxed);
     NIGHT_FROM.store(c.night_from.min(23), Ordering::Relaxed);
     NIGHT_TO.store(c.night_to.min(23), Ordering::Relaxed);
+    NIGHT_EYE.store(c.night_eye != 0, Ordering::Relaxed);
     BL_AUTO.store(c.bl_auto != 0, Ordering::Relaxed);
     BL_LOW.store(c.bl_low.clamp(5, 100), Ordering::Relaxed);
     BL_SECS.store(c.bl_secs.clamp(5, 240), Ordering::Relaxed);
@@ -466,7 +477,7 @@ pub fn apply(c: &Config, wifi_up: bool) {
         cam::restart();
     }
     log::info!(
-        "tune: cpu {} MHz (0 = auto), backlight {}% (auto {}: {}% after {} s), wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%, night {}-{}h",
+        "tune: cpu {} MHz (0 = auto), backlight {}% (auto {}: {}% after {} s), wifi ps {}, tx {} dBm, view fps {}, eco {}, camera {}, heat auto {} (level {}, in force {:?}), rest after {} min at {}%, night {}-{}h (motion wakes: {})",
         c.cpu_mhz,
         c.bl_level,
         c.bl_auto != 0,
@@ -483,7 +494,8 @@ pub fn apply(c: &Config, wifi_up: bool) {
         c.idle_min,
         idle_bl_step(c.idle_bl),
         c.night_from,
-        c.night_to
+        c.night_to,
+        c.night_eye != 0
     );
 }
 
