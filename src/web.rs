@@ -1065,6 +1065,16 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         send(req, 200, "application/json", crate::grid::status_json().to_string().as_bytes())
     })?;
 
+    // ?s=CODE: does the exchange have this share (market.rs)? {"ok": bool}, 502 when nobody could be asked
+    s.fn_handler("/api/market/check", Method::Get, |req| -> HResult {
+        let Some(req) = authorized(req)? else { return Ok(()) };
+        let code = query_param(req.uri(), "s").unwrap_or_default().trim().to_ascii_uppercase();
+        match crate::market::check(&code) {
+            Ok(ok) => send(req, 200, "application/json", serde_json::json!({ "ok": ok }).to_string().as_bytes()),
+            Err(e) => send(req, 502, "text/plain; charset=utf-8", e.as_bytes()),
+        }
+    })?;
+
     s.fn_handler("/api/grid", Method::Post, |req| -> HResult {
         let Some(mut req) = authorized(req)? else { return Ok(()) };
         let Some(body) = read_body(&mut req, 16 * 1024)? else {

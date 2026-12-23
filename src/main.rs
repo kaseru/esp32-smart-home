@@ -5,6 +5,7 @@
 // the /api/status object in web.rs is a long json! literal
 #![recursion_limit = "256"]
 
+mod air;
 mod battery;
 mod board;
 mod buttons;
@@ -20,10 +21,12 @@ mod grid;
 mod history;
 mod homekit;
 mod http;
+mod https;
 mod icons;
 mod inflate;
 mod lcd;
 mod lunar;
+mod market;
 mod net;
 mod notify;
 mod nvr;
@@ -33,6 +36,7 @@ mod outline;
 mod ppa;
 mod presence;
 mod printer;
+mod quotes;
 mod rtsp;
 mod rules;
 mod session;
@@ -269,6 +273,7 @@ fn main() -> anyhow::Result<()> {
     notify::start();
     rules::start();
     weather::start();
+    market::start();
     tunnel::start();
     tune::wifi_started();
     let _sntp = EspSntp::new_default()?;

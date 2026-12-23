@@ -282,6 +282,7 @@ pub fn start(modem: Modem<'static>, sysloop: EspSystemEventLoop) -> anyhow::Resu
             set_sta(StaState::Connected);
             old_host_alias(ip);
             crate::weather::kick();
+            crate::market::kick();
             arm_ap_timer(false);
             JOINED.store(true, Ordering::Relaxed);
             stop_ap();

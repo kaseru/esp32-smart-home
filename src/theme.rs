@@ -298,7 +298,15 @@ pub struct Ink {
     pub fill: [u16; 2],
     pub alarm: [u16; 2],
     pub alert: u16,
+    /// Prices going up, down, ... (market.rs `Trend`) and air quality from good to hazardous: texts, the same
+    /// hues in every tone.
+    pub trend: [u16; 5],
+    pub air: [u16; 6],
 }
+
+/// As Vietnamese price boards have them: green up, red down, yellow unchanged, purple ceiling, cyan floor.
+const TREND: [u32; 5] = [0x34C759, 0xFF6961, 0xF2C230, 0xC58CFF, 0x4FC8F5];
+const AIR: [u32; 6] = [0x34C759, 0xF2C230, 0xFF9A42, 0xFF6961, 0xC58CFF, 0xE8809C];
 
 impl Ink {
     /// Ground and text of a row on the tile: the buttons', where what is on stands out from them.
@@ -364,6 +372,10 @@ fn palette(s: &Style, look: &Look) -> Pal {
     };
     let bg = px(col(b.bg, false));
     let btn = px(col(b.btn, false));
+    let signs = |c: u32, on: &[u16]| {
+        let c = lch(c);
+        legible(if look.light { flip(c, 0.0) } else { c }, on)
+    };
     // `on` = what texts and icons lie on
     let ink = |card: u16, on: &[u16]| Ink {
         card,
@@ -375,6 +387,8 @@ fn palette(s: &Style, look: &Look) -> Pal {
         fill: shape(b.fill, false, &[card]),
         alarm: shape(b.alarm, true, &[card]),
         alert: legible(col(b.alert, true), on),
+        trend: TREND.map(|c| signs(c, on)),
+        air: AIR.map(|c| signs(c, on)),
     };
     let card = px(col(b.card, false));
     let page = ink(card, &[bg, card, btn]);
@@ -394,6 +408,8 @@ fn palette(s: &Style, look: &Look) -> Pal {
             fill: [text, card],
             alarm: shape(b.alarm, true, &[card]),
             alert: legible(col(b.alert, true), &[card]),
+            trend: TREND.map(|c| signs(c, &[card])),
+            air: AIR.map(|c| signs(c, &[card])),
         };
     }
     Pal { bg, btn, red: legible(col(b.red, true), &[bg, page.card, btn]), on: set(b.on, false), warn: set(b.warn, true), page, fam }
@@ -525,6 +541,8 @@ impl Theme {
             bar: p.fill[0],
             range: p.fill[0],
             radius: self.style.draw.radius.min(20),
+            trend: p.trend,
+            air: p.air,
             theme: Some(self),
         }
     }
@@ -557,6 +575,9 @@ pub struct Skin<'a> {
     /// Low to high of a day.
     pub range: u16,
     pub radius: i32,
+    /// See `Ink`.
+    pub trend: [u16; 5],
+    pub air: [u16; 6],
     pub theme: Option<&'a Theme>,
 }
 
@@ -586,6 +607,8 @@ pub fn with_skin<R>(f: impl FnOnce(&Skin) -> R) -> R {
         bar: RAIN,
         range: AMBER,
         radius: 14,
+        trend: crate::quotes::PLAIN,
+        air: crate::quotes::PLAIN_AIR,
         theme: None,
     })
 }
@@ -651,6 +674,9 @@ pub fn contrast_faults() -> (Vec<String>, usize) {
                         pair(format!("{what} trên {name}"), fg, bg, MIN_CONTRAST);
                     }
                 }
+                for (name, bg) in [("nền", p.bg), ("thẻ", p.page.card), ("nút", p.btn)] {
+                    p.page.trend.iter().chain(&p.page.air).enumerate().for_each(|(i, fg)| pair(format!("màu giá {i} trên {name}"), *fg, bg, MIN_CONTRAST));
+                }
                 for (name, c) in [("bật", p.on), ("mở", p.warn)] {
                     for (what, fg) in [("chữ", c[1]), ("nhãn", c[2]), ("icon", c[3])] {
                         pair(format!("{what} {name}"), fg, c[0], MIN_CONTRAST);
@@ -662,6 +688,7 @@ pub fn contrast_faults() -> (Vec<String>, usize) {
                     for (what, fg) in [("chữ", i.text), ("nhãn", i.label), ("icon", i.icon), ("cảnh báo", i.alert)] {
                         pair(format!("{what} trên thẻ {k}"), fg, i.card, MIN_CONTRAST);
                     }
+                    i.trend.iter().chain(&i.air).enumerate().for_each(|(n, fg)| pair(format!("màu giá {n} trên thẻ {k}"), *fg, i.card, MIN_CONTRAST));
                     for (what, c) in [("nút", i.btn), ("hình bật", i.fill), ("hình mở", i.alarm)] {
                         pair(format!("trên {what} {k}"), c[1], c[0], MIN_CONTRAST);
                     }
@@ -669,6 +696,14 @@ pub fn contrast_faults() -> (Vec<String>, usize) {
                         pair(format!("{what} {k}"), c[0], i.card, MIN_SHAPE);
                     }
                 }
+            }
+        }
+    }
+    for (name, bg) in [("thẻ", PANEL), ("nút", grid::PANEL2), ("nền", BG)] {
+        for (i, fg) in crate::quotes::PLAIN.iter().chain(&crate::quotes::PLAIN_AIR).enumerate() {
+            n += 1;
+            if contrast(*fg, bg) < MIN_CONTRAST {
+                bad.push(format!("Nguyên bản: màu giá {i} trên {name}: {:.2}", contrast(*fg, bg)));
             }
         }
     }

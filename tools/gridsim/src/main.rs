@@ -3,6 +3,7 @@
 //!
 //! Run from outside the repository (its .cargo/config.toml builds for the chip):
 //!   cd /tmp && cargo run --manifest-path <repo>/tools/gridsim/Cargo.toml -- draw <out dir> [looks=A1,A2+light+green | looks=all] [scene…]
+//!   … -- market [live]   checks market.rs and air.rs on made-up pages, or on the real services (needs curl)
 //!   … -- check      contrast of every text in every style, ground and tone; what the taps do
 #![allow(dead_code)]
 
@@ -27,6 +28,14 @@ mod theme;
 #[path = "../../../src/widgets.rs"]
 mod widgets;
 
+#[path = "../../../src/air.rs"]
+mod air;
+#[path = "../../../src/market.rs"]
+mod market;
+#[path = "../../../src/quotes.rs"]
+mod quotes;
+
+mod market_test;
 mod mock;
 use mock::*;
 
@@ -56,12 +65,29 @@ fn set_up(all: &Value, name: &str) {
     st.rules = serde_json::from_value(get("rules")).unwrap();
     st.ap = s["ap"].as_bool().unwrap_or(false);
     st.sent.clear();
+    st.web = base["web"].clone();
+    for (k, v) in s["web"].as_object().into_iter().flatten() {
+        st.web[k] = v.clone();
+    }
+    let now = st.now;
     for (key, v) in [("widgets", get("widgets")), ("grid", get("grid"))] {
         st.nvs.insert(key.into(), v.to_string());
     }
     drop(st);
     widgets::load();
     grid::load();
+    // the real code asks the made-up pages
+    let mut panel = market::sim::Panel::new();
+    if let Some(now) = now {
+        panel.run(now);
+    }
+    // later, without the Internet
+    if let Some(later) = s["later"].as_i64() {
+        let mut st = STATE.lock().unwrap();
+        (st.now, st.web) = (now.map(|t| t + later), Value::Null);
+        drop(st);
+        panel.run(now.unwrap() + later);
+    }
     // four cameras, two of them can be shown
     cambar::set_view(0);
     cambar::set_names(vec![(1, "Cổng".into()), (2, "Sân".into()), (3, "Bếp".into()), (4, "Gara".into())]);
@@ -80,6 +106,8 @@ fn draw_scene(s: &Value) -> Vec<u16> {
     match s["page"].as_str() {
         Some("calendar") => detail::open(detail::Page::Calendar),
         Some("weather") => detail::open(detail::Page::Weather),
+        Some("shares") => detail::open(detail::Page::Shares),
+        Some("rates") => detail::open(detail::Page::Rates),
         _ => {}
     }
     for t in s["tap"].as_array().into_iter().flatten() {
@@ -178,7 +206,7 @@ fn main() {
             println!("{n} text / background pairs, {} below {}", bad.len(), theme::MIN_CONTRAST);
             bad.iter().for_each(|b| println!("  {b}"));
             let letters = check_letters(&all);
-            let taps = check_taps(&all);
+            let taps = check_taps(&all) & check_price_pages(&all);
             if !bad.is_empty() || !letters || !taps {
                 std::process::exit(1);
             }
@@ -198,13 +226,49 @@ fn main() {
                 });
             }
         }
+        // the market data: parsing, when it is asked for, sources that fail
+        Some("market") => market_test::start(args.get(1).is_some_and(|a| a == "live")),
         // what the web page gets from GET /api/grid
         Some("json") => {
-            set_up(&all, "home");
+            set_up(&all, args.get(1).map_or("home", String::as_str));
             println!("{}", grid::status_json());
         }
-        _ => eprintln!("draw <out dir> [scene…] | check | json"),
+        _ => eprintln!("draw <out dir> [scene…] | check | market [live] | json [scene]"),
     }
+}
+
+/// The price tiles open their pages; the tabs, the lines of the list and the close button work, in every look.
+fn check_price_pages(all: &Value) -> bool {
+    use detail::Page::{Rates, Shares};
+    let mut ok = true;
+    let middle = |r: (i32, i32, i32, i32)| (r.0 + r.2 / 2, r.1 + r.3 / 2);
+    for name in [vec![String::new()], styles()].concat() {
+        set_up(all, "mkE");
+        theme::with_look(look(&name).as_ref(), || {
+            let steps = [
+                ((896, 120), Some((Shares, 0))),
+                (middle(quotes::share_row(3)), Some((Shares, 3))),
+                (middle(quotes::share_row(9)), Some((Shares, 3))), // no line there
+                (middle(quotes::TABS[1]), Some((Rates, 3))),
+                (middle(quotes::TABS[0]), Some((Shares, 0))),
+                ((940, 20), None),
+                ((896, 360), Some((Rates, -1))),
+                ((940, 20), None),
+            ];
+            for (at, want) in steps {
+                grid::tap(at.0, at.1);
+                let got = detail::shown();
+                // on the page of the rates nothing is chosen
+                let same = got.map(|g| g.0) == want.map(|w| w.0) && (got.map(|g| g.0) != Some(Shares) || got == want);
+                if !same {
+                    println!("BAD  {name:?} {at:?}: {got:?}, not {want:?}");
+                }
+                ok &= same;
+            }
+        });
+    }
+    println!("taps on the prices: {}", if ok { "ok" } else { "wrong" });
+    ok
 }
 
 /// Every scene in every style: no text in a font that lacks one of its letters.

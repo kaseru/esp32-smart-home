@@ -9,7 +9,7 @@ use crate::font::FontOf;
 use crate::gfx::*;
 use crate::theme::{Fam, Icons, Ink, Theme, F};
 use crate::widgets::{self, Kind, Widget};
-use crate::{cam, icons, lunar, net, rules, sysmon, weather};
+use crate::{air, cam, icons, lunar, net, quotes, rules, sysmon, weather};
 
 #[path = "styles/plates.rs"]
 pub mod plates;
@@ -119,6 +119,8 @@ pub struct WxAt {
     /// The last one: as strong as a value.
     pub words: (i32, i32, A, F, bool),
     pub range: (i32, i32, A),
+    /// Air quality.
+    pub air: (i32, i32, A),
 }
 
 /// Shutter on two cells: left ends of the buttons, their top, size and radius, and the name.
@@ -1042,6 +1044,11 @@ fn weather_tile(p: &mut Pen) {
         if x > 0 {
             p.fit(x, y, a, &[f], if same_line { 236 - x - used.max(66) } else { room(x, a) }, sky_text, if strong { k.text } else { k.label });
         }
+        // an old reading takes more room, and the air is as old
+        if let Some(q) = air::now().filter(|_| !stale) {
+            let (x, y, a) = at.air;
+            p.put(x, y, a, F::Label, &q.short(), k.air[q.level()]);
+        }
         return;
     }
     p.under_rule();
@@ -1049,15 +1056,22 @@ fn weather_tile(p: &mut Pen) {
     let (c, t) = (&mut *p.c, p.t);
     let (small, text, val) = (t.font(F::Label), t.font(F::Text), t.font(F::Value));
     let huge = t.font(F::Huge);
-    let updated = format!("cập nhật {taken}");
+    // the air quality has the place of the time, which matters once the reading is old
+    let q = air::now().filter(|_| !stale);
+    let updated = q.map_or_else(|| format!("cập nhật {taken}"), |q| q.long());
     if h < 150 {
         t.icon(c, x + 58, y + 56, Icons::SkyBig, ch, k.icon);
         let tx = x + 122;
         let sx = tx + put(c, &huge, tx, y + 82, &deg(wx.temp), k.text) + 14;
         let max = x + w - 12 - sx;
         let f = if text.text_width(sky_text) <= max { text } else { small };
-        put(c, &f, sx, y + 52, &fit(&f, sky_text, max), k.text);
-        put(c, &small, sx, y + 77, &fit(&small, &line, max), line_col);
+        // three lines with the air quality, else two
+        let at = if q.is_some() { [40, 65, 90] } else { [52, 77, 0] };
+        put(c, &f, sx, y + at[0], &fit(&f, sky_text, max), k.text);
+        put(c, &small, sx, y + at[1], &fit(&small, &line, max), line_col);
+        if let Some(q) = q {
+            put(c, &small, sx, y + at[2], &q.fitting(|t| small.text_width(t) <= max), k.air[q.level()]);
+        }
         return;
     }
     // two rows and more: icon and temperature, the words, then the rain of the next hours if it fits
@@ -1067,14 +1081,14 @@ fn weather_tile(p: &mut Pen) {
     let air = format!("Ẩm {}%, gió {} km/h", wx.hum, wx.wind.round() as i32);
     let hilo = format!("Cao {}, thấp {}", deg(wx.hi), deg(wx.lo));
     let mut ly = y + 134;
-    let old_col = if stale { k.alert } else { k.label };
+    let old_col = if stale { k.alert } else { q.map_or(k.label, |q| k.air[q.level()]) };
     if w >= 360 {
         let (sx, max) = (tx + tw + 14, x + w - 12 - tx - tw - 14);
         let f = if val.text_width(sky_text) <= max { val } else { text };
         put(c, &f, sx, y + 54, &fit(&f, sky_text, max), k.text);
         put(c, &small, sx, y + 81, &fit(&small, &range, max), k.label);
         put(c, &small, x + 18, y + 124, &fit(&small, &air, w / 2 - 20), k.label);
-        put_right(c, &small, x + w - 18, y + 124, &fit(&small, &updated, w / 2 - 20), old_col);
+        put_right(c, &small, x + w - 18, y + 124, &q.map_or_else(|| fit(&small, &updated, w / 2 - 20), |q| q.fitting(|t| small.text_width(t) <= w / 2 - 20)), old_col);
         ly = y + 124;
     } else {
         let f = if val.text_width(sky_text) <= w - 32 { val } else { text };
@@ -1098,6 +1112,27 @@ fn weather_tile(p: &mut Pen) {
         c.round_rect(cx - 9, top + bars - bh, 18, bh, 6, if *chance > 0 { k.fill[0] } else { k.line });
         line(c, y + h - 14, &format!("{hour}h"), k.label);
     }
+}
+
+/// Exchange rates and stock prices: the same in every style but for its colours, fonts and surface.
+fn prices(p: &mut Pen, tile: &Tile) {
+    p.surface(Tone::Plain, false);
+    let cells = ((p.w + 8) / 128, (p.h + 8) / 120);
+    p.under_rule();
+    let r = p.rect();
+    let (t, k) = (p.t, p.k);
+    let face = quotes::Face {
+        small: t.font(F::Label),
+        text: t.font(F::Text),
+        value: t.font(F::Value),
+        big: t.font(F::Big),
+        fg: k.text,
+        muted: k.label,
+        alert: k.alert,
+        line: k.line,
+        trend: k.trend,
+    };
+    quotes::tile(p.c, &face, r, cells, &tile.t, &tile.c, tile.tr);
 }
 
 /// Date and time in words and figures.
@@ -1422,6 +1457,7 @@ pub fn paint(c: &mut Canvas, t: &Theme, l: &Layout, kind: &str, i: usize, at: Re
         ("in", _) if !tile.w.is_empty() => indoor(p, &tile.w, all),
         ("wx", _) => weather_tile(p),
         ("clk", _) => clock(p),
+        ("fx" | "stk", _) => prices(p, tile),
         ("sys", _) => system(p),
         ("rule", _) => rule_tile(p, i),
         ("cam2", _) => {

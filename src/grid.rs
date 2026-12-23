@@ -23,7 +23,7 @@ use crate::font::{Font, FontOf, FONT_16, FONT_22, FONT_30, FONT_48, FONT_72};
 use crate::gfx::*;
 use crate::widgets::{self, Act, Kind, Widget};
 use crate::theme::{self, Skin, Theme};
-use crate::{cam, cambar, config, detail, icons, lcd, lunar, net, rules, sysmon, weather};
+use crate::{air, cam, cambar, config, detail, icons, lcd, lunar, market, net, quotes, rules, sysmon, weather};
 
 /// The tiles in a style.
 #[path = "cards.rs"]
@@ -173,7 +173,7 @@ const fn k(t: &'static str, name: &'static str, min: (u8, u8), pick: &'static st
     KindInfo { t, name, min, pick, n }
 }
 
-const KINDS: [KindInfo; 13] = [
+const KINDS: [KindInfo; 15] = [
     k("cam", "Camera", (5, 3), "", (0, 0)),
     k("sw", "Công tắc", (1, 1), "switch", (1, 1)),
     k("sh", "Rèm / cửa cuốn", (2, 1), "shutter", (1, 1)),
@@ -184,6 +184,8 @@ const KINDS: [KindInfo; 13] = [
     k("in", "Trong nhà", (2, 1), "sensor", (1, 4)),
     k("wx", "Thời tiết ngoài trời", (2, 1), "", (0, 0)),
     k("clk", "Giờ và lịch", (2, 1), "", (0, 0)),
+    k("fx", "Tỷ giá", (1, 1), "", (0, 0)),
+    k("stk", "Chứng khoán", (1, 1), "", (0, 0)),
     k("sys", "Hệ thống", (2, 1), "", (0, 0)),
     k("rule", "Tự động", (2, 2), "", (0, 0)),
     k("cam2", "Camera phụ", (2, 2), "", (0, 0)),
@@ -215,6 +217,12 @@ pub struct Tile {
     /// Extra camera: NVR channel (1-based).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ch: u8,
+    /// Exchange rates, stock prices: the codes, in the order shown (market.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub c: Vec<String>,
+    /// Exchange rates: the buying price is that of a transfer, not of cash.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tr: bool,
     /// Slots merged into this one: size in cells of the merged tile, whose top-left slot this is.
     /// The tiles of the slots it covers are kept, they come back when it is split.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,6 +231,10 @@ pub struct Tile {
 
 fn is_zero(v: &u8) -> bool {
     *v == 0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// The style picked for the whole screen (theme.rs).
@@ -343,6 +355,23 @@ pub fn uses_weather() -> bool {
     get().shows("wx")
 }
 
+/// Different codes on the tiles of kind `t` that are on the screen, in their order.
+pub fn codes(t: &str) -> Vec<String> {
+    let mut out = shown_codes(&get(), t);
+    out.truncate(if t == "fx" { market::MAX_FX } else { market::MAX_STK });
+    out
+}
+
+fn shown_codes(l: &Layout, t: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in l.tiles.iter().zip(l.slots()).filter(|(x, s)| x.t == t && s.is_some()).flat_map(|(x, _)| &x.c) {
+        if !out.contains(c) {
+            out.push(c.clone());
+        }
+    }
+    out
+}
+
 pub fn load() {
     let l = config::load_str(NVS_KEY).and_then(|s| match serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()).and_then(|j| parse_stored(&j)) {
         Ok(l) => Some(l),
@@ -403,6 +432,29 @@ fn check_tile(i: usize, t: &mut Tile, s: Slot, list: Option<&Vec<Widget>>) -> Re
             }
         }
     }
+    if matches!(t.t.as_str(), "fx" | "stk") {
+        let mut seen: Vec<String> = Vec::new();
+        for c in &t.c {
+            let c = c.trim().to_ascii_uppercase();
+            if !market::valid(&t.t, &c) {
+                return Err(format!("Ô {}: mã \"{}\" không hợp lệ", i + 1, fit(&FONT_16, &c, 120)));
+            }
+            if !seen.contains(&c) {
+                seen.push(c);
+            }
+        }
+        if seen.is_empty() {
+            seen.push(market::default_code(&t.t).into());
+        }
+        let max = if t.t == "fx" { market::MAX_FX } else { market::MAX_STK };
+        if seen.len() > max {
+            return Err(format!("Ô {}: tối đa {max} mã", i + 1));
+        }
+        t.c = seen;
+        t.tr &= t.t == "fx";
+    } else {
+        (t.c, t.tr) = (Vec::new(), false);
+    }
     if t.t == "cam2" {
         if !(1..=64).contains(&t.ch) {
             return Err(format!("Ô {}: kênh camera phụ từ 1 đến 64", i + 1));
@@ -445,6 +497,12 @@ fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
             l.lon = Some((o * 1e4).round() / 1e4);
         }
         _ => return Err("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180".into()),
+    }
+    for (t, name, max) in [("fx", "ngoại tệ", market::MAX_FX), ("stk", "mã chứng khoán", market::MAX_STK)] {
+        let n = shown_codes(&l, t).len();
+        if widgets_exist && n > max {
+            return Err(format!("Cả màn tối đa {max} {name}, đang chọn {n}"));
+        }
     }
     if let Some(Err(e)) = l.look.as_ref().map(theme::check) {
         if widgets_exist {
@@ -510,6 +568,7 @@ fn set(l: Layout) -> Result<(), String> {
     *LAYOUT.lock().unwrap() = Some(l);
     GEN.fetch_add(1, Ordering::Relaxed);
     weather::kick();
+    market::kick();
     Ok(())
 }
 
@@ -526,6 +585,7 @@ pub fn status_json() -> Value {
         "kinds": kinds,
         "screen": [SW, SH],
         "wx": weather::status_json(),
+        "market": market::status_json(),
         "styles": theme::status_json(),
     })
 }
@@ -1341,7 +1401,11 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
         return;
     };
     let stale = w.old || !weather::error().is_empty();
-    let updated = format!("cập nhật {}", weather::taken(&w));
+    // the air quality has the place of the time, which matters once the reading is old
+    let q = air::now().filter(|_| !stale);
+    let old = format!("cập nhật {}", weather::taken(&w));
+    let updated = q.map_or(old.clone(), |q| q.long());
+    let air_col = |q: air::Air| quotes::PLAIN_AIR[q.level()];
     let big = tw >= 360 && th >= 220;
     if th < 150 {
         // one row (2x1, 3x1): a big icon over the whole height, a big temperature beside it; the sky
@@ -1351,7 +1415,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
         let iw = icon * 78 / 100;
         wx_icon(c, x + 10 + iw / 2, y + th / 2, icon, w.code, w.day, PANEL);
         let tx = x + 10 + iw + 12;
-        let line = if stale { updated } else { format!("{} – {}", deg(w.lo), deg(w.hi)) };
+        let line = if stale { old } else { format!("{} – {}", deg(w.lo), deg(w.hi)) };
         let col = if stale { AMBER } else { MUTED };
         let lh = FONT_16.line_height as i32;
         if wide {
@@ -1362,10 +1426,13 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
             let f = |t: &str| if FONT_22.text_width(t) <= sw { &FONT_22 } else { &FONT_16 };
             let lines = [(weather::describe(w.code), WHITE), (line.as_str(), col)];
             let total: i32 = lines.iter().map(|(t, _)| f(t).line_height as i32 + 2).sum();
-            let mut ly = y + (th - total) / 2;
+            let mut ly = y + (th - total - if q.is_some() { lh } else { 0 }) / 2;
             for (t, col) in lines {
                 c.text(f(t), sx, ly, &fit(f(t), t, sw), col);
                 ly += f(t).line_height as i32 + 2;
+            }
+            if let Some(q) = q {
+                c.text(&FONT_16, sx, ly, &q.fitting(|t| FONT_16.text_width(t) <= sw), air_col(q));
             }
         } else {
             let tf = &FONT_48;
@@ -1373,6 +1440,9 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
             c.text(tf, tx, y + 10 - tf.ascent as i32 * 18 / 100, &deg(w.temp), WHITE);
             c.text(&FONT_16, tx, y + th - 10 - 2 * lh, &fit(&FONT_16, weather::describe(w.code), sw), WHITE);
             c.text(&FONT_16, tx, y + th - 10 - lh, &fit(&FONT_16, &line, sw), col);
+            if let Some(q) = q {
+                c.text_center(&FONT_16, x + 10 + iw / 2, y + th - 10 - lh, &q.short(), air_col(q));
+            }
         }
         return;
     }
@@ -1420,7 +1490,7 @@ fn paint_weather(c: &mut Canvas, r: (i32, i32, i32, i32)) {
             rain(c, ly + lh + 14);
         }
     }
-    c.text(&FONT_16, x + 12, foot, &fit(&FONT_16, &updated, tw - 24), if stale { AMBER } else { MUTED });
+    c.text(&FONT_16, x + 12, foot, &fit(&FONT_16, &updated, tw - 24), if stale { AMBER } else { q.map_or(MUTED, air_col) });
 }
 
 pub const WEEKDAY: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
@@ -1720,6 +1790,11 @@ fn paint_slot(c: &mut Canvas, th: Option<&Theme>, l: &Layout, i: usize, sl: Slot
         "in" => paint_indoor(c, r, &t.w, list),
         "wx" => paint_weather(c, r),
         "clk" => paint_clock(c, r),
+        "fx" | "stk" => {
+            card(c, r, PANEL);
+            let k = quotes::Face { small: FONT_16, text: FONT_22, value: FONT_30, big: FONT_48, fg: WHITE, muted: MUTED, alert: AMBER, line: PANEL2, trend: quotes::PLAIN };
+            quotes::tile(c, &k, r, (sl.w as i32, sl.h as i32), &t.t, &t.c, t.tr);
+        }
         "sys" => paint_system(c, r),
         "rule" => paint_rules(c, r, i),
         "cam2" => paint_cam2(c, r, i, t.ch),
@@ -1770,7 +1845,8 @@ fn content_key(th: Option<&Theme>, l: &Layout, i: usize, list: &[Widget]) -> u64
     match t.t.as_str() {
         "clk" => rules::local_now().hash(&mut h),
         // an old reading is replaced by the forecast of the hour
-        "wx" => (weather::gen(), rules::local_now().map(|t| t / 3600), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
+        "fx" | "stk" => market::key(&t.t).hash(&mut h),
+        "wx" => (air::key(), weather::gen(), rules::local_now().map(|t| t / 3600), coords().map(|(a, o)| ((a * 1e4) as i64, (o * 1e4) as i64))).hash(&mut h),
         "sys" => (cam::now_ms() / 5000).hash(&mut h),
         "rule" => rules::get().iter().for_each(|r| (&r.name, r.on).hash(&mut h)),
         "cam" => (cam::state() as u8, cam::message(), net::ap_active(), cambar::bar().map(|b| b.gen)).hash(&mut h),
@@ -1978,6 +2054,8 @@ pub fn tap(x: i32, y: i32) {
         }
         "clk" => detail::open(detail::Page::Calendar),
         "wx" => detail::open(detail::Page::Weather),
+        "fx" => detail::open(detail::Page::Rates),
+        "stk" => detail::open(detail::Page::Shares),
         _ => {}
     }
 }

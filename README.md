@@ -153,7 +153,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   `thông báo`), hiện ở Hệ thống › Chẩn đoán.
 - **Màn 7" dạng lưới thẻ** (Hệ thống › Màn hình 7", `GET`/`POST /api/grid`, NVS `app`/`grid`, áp dụng ngay): màn rộng
   từ 1024 px chia 8×5 ô 128×120. Chọn mẫu A, E hoặc F, gộp các ô cạnh nhau thành ô lớn hơn nếu muốn (nút "Gộp ô", tách lại bằng "Tách ô"; trừ ô camera), rồi đặt thẻ vào từng ô: camera (5×3 = 640×360, chạm để phóng toàn màn, có hiệu ứng mở / thu ~0,35 giây),
-  công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cảm biến tổng (mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ + độ ẩm), cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời,
+  công tắc, rèm / cửa cuốn, nhóm 2–6 nút, cảm biến, cảm biến tổng (mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ + độ ẩm), cửa / chuyển động, trong nhà (1–4 cảm biến), thời tiết ngoài trời (kèm chất lượng không khí), tỷ giá, chứng khoán,
   giờ và lịch (đồng hồ lật số, thanh giây, tờ lịch, kèm âm lịch tính trên máy, UTC+7), hệ thống, tự động (chạm để bật/tắt kịch bản), camera phụ (chạm để
   màn chính chuyển kênh; ảnh chụp cần bo P4). Thẻ trỏ tới widget theo id như kịch bản; widget bị xoá thì thẻ hiện
   "Chưa gán". Mỗi mẫu nhớ riêng thẻ đã đặt (NVS `app`/`grid_A`, `grid_E`, `grid_F`), đổi mẫu rồi quay lại thì thẻ hiện như cũ. Chưa lưu gì thì dùng mẫu A với các widget đang có. Bo S3 chưa có màn 7": nút "Xem trước" nhờ thiết bị
@@ -166,7 +166,14 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   xanh, từ 32 đỏ), cửa đổi hình khi mở. Hình lấy từ Phosphor Icons (MIT), tạo lại bằng `tools/genicons.sh`.
 - **Thời tiết ngoài trời** cho thẻ thời tiết: hỏi Open-Meteo (miễn phí, không cần khoá) mỗi 30 phút qua HTTPS, lỗi
   thì thử lại sau 5 phút và giữ số cũ. Chỉ hỏi khi bố cục có thẻ thời tiết và đã nhập toạ độ; toạ độ (làm tròn 4 số
-  lẻ) là thứ duy nhất được gửi đi.
+  lẻ) là thứ duy nhất được gửi đi. Cùng toạ độ đó, mỗi giờ hỏi thêm AQI (thang Mỹ) và PM2.5: số tính từ mô hình CAMS, ô
+  khoảng 40 km, không phải trạm đo gần nhà; số cũ hơn 3 giờ thì ẩn.
+- **Tỷ giá và chứng khoán trên màn 7"** (`src/market.rs`): mỗi thẻ có danh sách riêng, sửa ở chỗ chọn thẻ của ô (tối đa 6 ngoại
+  tệ, 10 mã cho cả màn), mặc định USD và VN-Index. Chạm thẻ thì mở trang chi tiết: bảng tỷ giá, hoặc danh sách mã kèm biểu đồ 30 phiên.
+  Tỷ giá lấy từ Vietcombank (30 phút một lần từ 8:00 đến 17:00, ngoài giờ 3 giờ một lần), giá cổ phiếu và chỉ số từ VPS (3 phút một
+  lần trong phiên), lịch sử và nguồn dự phòng từ VNDirect. Đây là các địa chỉ không có tài liệu công khai, có thể đổi bất cứ
+  lúc nào. Mã đã chọn được gửi tới VPS và VNDirect. Lỗi thì thẻ giữ số cũ kèm giờ lấy, thử lại sau 5 phút rồi giãn dần tới 1 giờ.
+  `GET /api/market/check?s=FPT` hỏi xem mã có thật không, trả `{"ok": true|false}`, 502 khi không hỏi được.
 - **Tự chuyển sang điểm phát mạnh hơn** (công tắc trên trang web, `wifi_roam`, mặc định bật): ESP32 chỉ chọn điểm
   phát mạnh nhất lúc kết nối rồi giữ luôn. Khi mạng có nhiều điểm phát cùng tên và sóng yếu hơn −70 dBm liên tục
   2 phút, thiết bị quét một lần (cách nhau ít nhất 10 phút). Thấy điểm phát cùng mạng mạnh hơn ít nhất 15 dB thì
@@ -266,9 +273,11 @@ khởi động; nối sai có thể làm máy không lên). Trang web chặn cá
 | `src/touch.rs` | cảm ứng XPT2046 (bit-bang), cử chỉ chạm / giữ / vuốt, hiệu chỉnh 4 góc (NVS `app`/`touch_cal`) |
 | `src/ui.rs` | màn hình trạng thái, thanh nút, toast, nhãn trạng thái cửa |
 | `src/grid.rs` | màn 7": lưới thẻ, mẫu bố cục A, E, F, gộp ô (NVS `app`/`grid`), vẽ thẻ, chạm |
-| `src/detail.rs` | màn 7": trang toàn màn mở từ thẻ: lịch tháng (âm lịch, ngày lễ) và thời tiết hôm nay + 7 ngày tới; tự đóng sau 2 phút |
+| `src/detail.rs` | màn 7": trang toàn màn mở từ thẻ: lịch tháng (âm lịch, ngày lễ), thời tiết hôm nay + 7 ngày tới, chứng khoán và tỷ giá; tự đóng sau 2 phút |
 | `src/lunar.rs` | âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, UTC+7) |
-| `src/weather.rs` | thời tiết ngoài trời từ Open-Meteo cho thẻ thời tiết |
+| `src/weather.rs`, `src/air.rs` | thời tiết ngoài trời, AQI và PM2.5 từ Open-Meteo cho thẻ thời tiết |
+| `src/market.rs`, `src/quotes.rs` | tỷ giá và giá chứng khoán: hỏi nguồn theo giờ giao dịch; vẽ thẻ và trang chi tiết |
+| `src/https.rs` | hỏi HTTPS có giới hạn cỡ, giữ kết nối trong một lượt hỏi |
 | `src/buttons.rs` | đọc 3 nút (chống dội 30 ms, giữ 1 s) |
 | `src/config.rs` | cấu hình + NVS |
 | `src/net.rs` | Wi-Fi STA/AP, mDNS |

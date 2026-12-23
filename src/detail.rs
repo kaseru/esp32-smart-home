@@ -16,7 +16,7 @@ use crate::gfx::*;
 use crate::grid::{self, clock_text, deg, fit, hhmm, inside, sky_icon, wrap, SH, SW, WEEKDAY};
 use crate::lunar::{self, Lunar};
 use crate::theme::{with_skin, Skin};
-use crate::{lcd, rules, weather};
+use crate::{air, lcd, market, quotes, rules, weather};
 
 type Rect = (i32, i32, i32, i32);
 
@@ -27,6 +27,9 @@ const IDLE: Duration = Duration::from_secs(120);
 pub enum Page {
     Calendar,
     Weather,
+    /// Stock prices, exchange rates (quotes.rs).
+    Shares,
+    Rates,
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +38,7 @@ struct State {
     /// Month on the calendar.
     year: i32,
     month: u32,
-    /// Chosen day (Julian day number), on both pages.
+    /// Chosen day (Julian day number); on the page of the shares the place in the list.
     sel: i64,
     touched: Instant,
 }
@@ -48,6 +51,12 @@ static SHOWN: Mutex<Option<(u64, i64)>> = Mutex::new(None);
 
 pub fn is_open() -> bool {
     OPEN.load(Ordering::Acquire)
+}
+
+/// The open page and what is chosen on it, for the checks of tools/gridsim.
+#[allow(dead_code)]
+pub fn shown() -> Option<(Page, i64)> {
+    is_open().then(|| STATE.lock().unwrap().as_ref().map(|s| (s.page, s.sel)))?
 }
 
 pub fn invalidate() {
@@ -65,6 +74,7 @@ pub fn open(page: Page) {
         None => return,                     // the tile says that there is no clock yet
     };
     let (year, month, ..) = lunar::from_jd(sel);
+    let sel = if page == Page::Shares { 0 } else { sel };
     *STATE.lock().unwrap() = Some(State { page, year, month, sel, touched: Instant::now() });
     invalidate();
     OPEN.store(true, Ordering::Release);
@@ -375,7 +385,7 @@ fn paint_weather(c: &mut Canvas, k: &Skin, s: &State) {
         }
         return;
     };
-    c.text(&k.small, 180, 25, &format!("Cập nhật {}, nguồn Open-Meteo", weather::taken(&w)), if err.is_empty() && !w.old { k.muted } else { k.stale });
+    c.text(&k.small, 180, 25, &format!("Cập nhật {}, nguồn Open-Meteo{}", weather::taken(&w), if air::now().is_some() { ". AQI: dự báo CAMS" } else { "" }), if err.is_empty() && !w.old { k.muted } else { k.stale });
     let start = first_day(&w, now);
     let sel = w.days.iter().position(|d| jdn_of(d) == s.sel).unwrap_or(start);
     paint_forecast_day(c, k, &w, sel, now);
@@ -443,6 +453,9 @@ fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: 
     for (i, l) in sub.iter().enumerate() {
         c.text(&k.small, tx, y + 100 + i as i32 * 21, &fit(&k.small, l, x + cw - tx), k.muted);
     }
+    if let Some(q) = air::now().filter(|_| is_today) {
+        c.text(&k.small, tx, y + 142, &fit(&k.small, &q.long(), x + cw - tx), k.air[q.level()]);
+    }
 
     let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
     let uv = match d.uv.round() as i32 {
@@ -470,7 +483,10 @@ fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: 
     // every other hour of the day; the current one is lit
     let hy = y + 318;
     c.fill(x, hy, cw, 1, k.btn);
-    c.text(&k.small, x, hy + 10, "Theo giờ (nhiệt độ, khả năng mưa)", k.muted);
+    // with the air quality the parts of an hour move closer: label, sky, temperature, rain bar and figure
+    let air = air::day((jdn - 2_440_588) * 86_400);
+    let (dy, bar) = if air.is_some() { ([40, 78, 97, 143, 145], 24) } else { ([44, 86, 112, 168, 172], 28) };
+    c.text(&k.small, x, hy + 10, if air.is_some() { "Theo giờ (nhiệt độ, khả năng mưa, AQI)" } else { "Theo giờ (nhiệt độ, khả năng mưa)" }, k.muted);
     let hours = w.hours.get(i * 24..(i + 1) * 24).unwrap_or(&[]);
     if hours.is_empty() {
         return;
@@ -484,13 +500,16 @@ fn paint_forecast_day(c: &mut Canvas, k: &Skin, w: &weather::Wx, i: usize, now: 
         c.round_rect(hx + 1, hy + 38, colw - 2, y + h - 10 - hy - 38, 8, bg);
         let cx = hx + colw / 2;
         let min = two as u16 * 120;
-        c.text_center(&k.small, cx, hy + 44, &format!("{}h", two * 2), k.muted);
-        sky_icon(c, k, cx, hy + 86, 36, o.code, (d.sun.0..d.sun.1).contains(&min), bg);
-        c.text_center(&k.small, cx + 2, hy + 112, &deg(o.temp), k.fg);
+        c.text_center(&k.small, cx, hy + dy[0], &format!("{}h", two * 2), k.muted);
+        sky_icon(c, k, cx, hy + dy[1], 36, o.code, (d.sun.0..d.sun.1).contains(&min), bg);
+        c.text_center(&k.small, cx + 2, hy + dy[2], &deg(o.temp), k.fg);
         // rain chance: a bar over its figure
-        let bh = 28 * o.rain as i32 / 100;
-        c.round_rect(cx - 7, hy + 168 - bh, 14, bh, if k.theme.is_some() { 5 } else { 0 }, k.bar);
-        c.text_center(&k.small, cx, hy + 172, &format!("{}%", o.rain), if o.rain > 0 { k.rain } else { k.muted });
+        let bh = bar * o.rain as i32 / 100;
+        c.round_rect(cx - 7, hy + dy[3] - bh, 14, bh, if k.theme.is_some() { 5 } else { 0 }, k.bar);
+        c.text_center(&k.small, cx, hy + dy[4], &format!("{}%", o.rain), if o.rain > 0 { k.rain } else { k.muted });
+        if let Some(q) = air.and_then(|a| a[two * 2]) {
+            c.text_center(&k.small, cx, hy + 167, &q.aqi.to_string(), k.air[q.level()]);
+        }
     }
 }
 
@@ -505,6 +524,8 @@ pub fn paint(c: &mut Canvas) {
         match s.page {
             Page::Calendar => paint_calendar(c, k, &s),
             Page::Weather => paint_weather(c, k, &s),
+            Page::Shares => quotes::paint_shares(c, k, &grid::codes("stk"), s.sel as usize),
+            Page::Rates => quotes::paint_rates(c, k, &grid::codes("fx")),
         }
         paint_header_clock(c, k, 0, 0);
         button(c, k, CLOSE, "Đóng");
@@ -530,7 +551,12 @@ pub fn draw() -> bool {
     (s.page, s.year, s.month, s.sel, today(), grid::gen()).hash(&mut h);
     if s.page == Page::Weather {
         // the lit hour moves every two hours
-        (weather::gen(), grid::coords().is_some(), now / 3600).hash(&mut h);
+        (air::key(), weather::gen(), grid::coords().is_some(), now / 3600).hash(&mut h);
+    }
+    match s.page {
+        Page::Shares => market::key("stk").hash(&mut h),
+        Page::Rates => market::key("fx").hash(&mut h),
+        _ => {}
     }
     let key = h.finish();
     let shown = SHOWN.lock().unwrap().replace((key, now));
@@ -585,6 +611,17 @@ pub fn tap(x: i32, y: i32) -> bool {
                 let (first, wd, n) = month_span(s.year, s.month);
                 if let Some(i) = (0..n).find(|&i| inside(x, y, day_cell(i, wd, n))) {
                     s.sel = first + i;
+                }
+            }
+        }
+        Page::Shares | Page::Rates => {
+            if hit(quotes::TABS[0]) {
+                (s.page, s.sel) = (Page::Shares, 0);
+            } else if hit(quotes::TABS[1]) {
+                s.page = Page::Rates;
+            } else if s.page == Page::Shares {
+                if let Some(i) = (0..grid::codes("stk").len()).find(|i| inside(x, y, quotes::share_row(*i))) {
+                    s.sel = i as i64;
                 }
             }
         }

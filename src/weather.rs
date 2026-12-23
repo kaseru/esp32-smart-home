@@ -10,8 +10,6 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::http::client::{Configuration, EspHttpConnection};
-use esp_idf_svc::http::Method;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -276,30 +274,7 @@ fn fetch(lat: f64, lon: f64) -> Result<Wx, String> {
          precipitation_sum,wind_speed_10m_max,uv_index_max,sunrise,sunset\
          &timezone=Asia%2FHo_Chi_Minh&forecast_days={DAYS}"
     );
-    let mut c = EspHttpConnection::new(&Configuration {
-        timeout: Some(Duration::from_secs(15)),
-        buffer_size: Some(2048),
-        buffer_size_tx: Some(1024),
-        crt_bundle_attach: Some(esp_idf_svc::sys::esp_crt_bundle_attach),
-        ..Default::default()
-    })
-    .map_err(|e| format!("Không tạo được kết nối ({e})"))?;
-    let neterr = |what: &str, e: esp_idf_svc::sys::EspError| format!("Không kết nối được Open-Meteo ({what}: {e}). Thiết bị cần ra được Internet.");
-    c.initiate_request(Method::Get, &url, &[]).map_err(|e| neterr("mở", e))?;
-    c.initiate_response().map_err(|e| neterr("chờ trả lời", e))?;
-    let status = c.status();
-    let mut body = Vec::with_capacity(12 * 1024);
-    let mut buf = [0u8; 1024];
-    loop {
-        let n = c.read(&mut buf).map_err(|e| neterr("đọc", e))?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-        if body.len() > 32 * 1024 {
-            return Err("Trả lời của Open-Meteo quá dài".into());
-        }
-    }
+    let (status, body) = crate::https::Client::new("Open-Meteo").get(&url, 32 * 1024)?;
     if status != 200 {
         let j: Value = serde_json::from_slice(&body).unwrap_or_default();
         return Err(format!("Open-Meteo báo lỗi {status}: {}", j["reason"].as_str().unwrap_or("không rõ")));

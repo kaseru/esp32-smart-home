@@ -1,0 +1,287 @@
+//! `gridsim market`: the data code of the firmware (market.rs, air.rs) on made-up pages; `market live` on the real ones.
+
+use serde_json::{json, Value};
+
+use crate::market::{self, sim, Trend};
+use crate::{air, grid, STATE};
+
+const DAY: i64 = 86_400;
+/// Monday 21 December 2026, midnight.
+const MON: i64 = 20_808 * DAY;
+
+fn at(day: i64, h: i64, m: i64) -> i64 {
+    MON + day * DAY + h * 3600 + m * 60
+}
+
+struct T {
+    bad: usize,
+    n: usize,
+}
+
+impl T {
+    fn eq<A: PartialEq + std::fmt::Debug>(&mut self, what: &str, got: A, want: A) {
+        self.n += 1;
+        if got != want {
+            self.bad += 1;
+            println!("BAD  {what}: {got:?}, not {want:?}");
+        }
+    }
+}
+
+fn layout(fx: &[&str], stk: &[&str], home: bool) {
+    let mut l = json!({ "tpl": "F", "tiles": [{ "t": "cam" }, { "t": "fx", "c": fx }, { "t": "stk", "c": stk }, { "t": if home { "wx" } else { "" } }] });
+    if home {
+        (l["lat"], l["lon"]) = (json!(21.03), json!(105.85));
+    }
+    if fx.is_empty() {
+        l["tiles"][1] = json!({ "t": "" });
+    }
+    if stk.is_empty() {
+        l["tiles"][2] = json!({ "t": "" });
+    }
+    grid::save(&l).unwrap();
+}
+
+fn web(v: Value) {
+    STATE.lock().unwrap().web = v;
+}
+
+/// Run the task once at `now`: the addresses it asked.
+fn run(p: &mut sim::Panel, now: i64) -> Vec<String> {
+    STATE.lock().unwrap().now = Some(now);
+    STATE.lock().unwrap().asked.clear();
+    p.run(now);
+    std::mem::take(&mut STATE.lock().unwrap().asked)
+}
+
+fn count(asked: &[String], part: &str) -> usize {
+    asked.iter().filter(|a| a.contains(part)).count()
+}
+
+fn codes(c: &[&str]) -> Vec<String> {
+    c.iter().map(|c| c.to_string()).collect()
+}
+
+fn vcb(sell: f32) -> Value {
+    json!({ "Count": 2, "Data": [
+        { "currencyCode": "USD", "cash": "25840.00", "transfer": "25870.00", "sell": format!("{sell:.2}") },
+        { "currencyCode": "DKK", "cash": "0.00", "transfer": "3653.49", "sell": "3793.25" }] })
+}
+
+fn idx(time: &str, now: f32) -> Value {
+    json!([{ "mc": "10", "cIndex": now, "oIndex": 1600.0, "time": time }, { "mc": "11", "cIndex": 1700.5, "oIndex": 1690.0, "time": time }])
+}
+
+fn share(code: &str, last: f32) -> Value {
+    json!({ "sym": code, "r": 50.0, "c": 53.5, "f": 46.5, "lastPrice": last, "highPrice": "51.2", "lowPrice": "49.0", "x": null })
+}
+
+/// Closes on the working days before local time `to`, and on that day.
+fn bars(to: i64, last: f32) -> Value {
+    let days: Vec<i64> = (0..=50).rev().map(|i| to.div_euclid(DAY) - i).filter(|d| (d + 3).rem_euclid(7) < 5).collect();
+    let n = days.len();
+    let c: Vec<f32> = (0..n).map(|i| if i + 1 == n { last } else { 40.0 + i as f32 / 10.0 }).collect();
+    json!({ "t": days.iter().map(|d| d * DAY).collect::<Vec<_>>(), "c": c, "h": c, "l": c, "o": c, "s": "ok" })
+}
+
+fn air_page(v: Value) -> Value {
+    json!({ "hourly": { "time": (0..48).map(|h| format!("2026-12-{}T{:02}:00", 21 + h / 24, h % 24)).collect::<Vec<_>>(), "us_aqi": (0..48).map(|_| v.clone()).collect::<Vec<_>>(), "pm2_5": vec![47.4; 48] } })
+}
+
+fn run_all(t: &mut T) {
+    let fx = |tr| market::lines("fx", &codes(&["USD"]), tr).remove(0);
+    let stk = |c: &str| market::lines("stk", &codes(&[c]), false).remove(0);
+    let note = |k: &str| market::note(k).map(|n| n.0).unwrap_or_default();
+
+    // figures
+    for (v, d, s) in [(26250.0, 0, "26.250"), (1605.59, 2, "1.605,59"), (47.35, 2, "47,35"), (-0.004, 2, "0,00"), (-1234567.0, 0, "-1.234.567"), (999.6, 0, "1.000"), (87634.41, 2, "87.634,41")] {
+        t.eq("figure", market::figure(v, d), s.into());
+    }
+    t.eq("pauses", sim::pauses(), vec![300, 600, 1200, 2400, 3600, 3600]);
+
+    // rates: the table, the change against the working day before
+    layout(&["USD", "DKK"], &[], false);
+    let mut p = sim::Panel::new();
+    web(json!({ "vcb": vcb(26250.0), "vcb_before": vcb(26270.0) }));
+    let asked = run(&mut p, at(2, 9, 5));
+    t.eq("Wednesday: compared with Tuesday", count(&asked, "date=2026-12-22"), 1);
+    let l = fx(false);
+    t.eq("rate", (l.price, l.buy, l.diff, l.pct, l.trend), ("26.250".into(), "25.840".into(), "-20".into(), "-0,08%".into(), Trend::Down));
+    t.eq("transfer", fx(true).buy, "25.870".into());
+    t.eq("no cash", market::lines("fx", &codes(&["DKK"]), false)[0].buy.clone(), "–".into());
+    t.eq("not in the table", market::lines("fx", &codes(&["EUR"]), false)[0].price.clone(), "–".into());
+    t.eq("9:29 nothing", run(&mut p, at(2, 9, 29)).len(), 0);
+    t.eq("9:30 only the table", run(&mut p, at(2, 9, 30)).len(), 1);
+    t.eq("17:00", run(&mut p, at(2, 17, 0)).len(), 1);
+    t.eq("19:59 nothing", run(&mut p, at(2, 19, 59)).len(), 0);
+    t.eq("20:00", run(&mut p, at(2, 20, 0)).len(), 1);
+    for (day, before) in [(0, "2026-12-18"), (4, "2026-12-24"), (5, "2026-12-24"), (6, "2026-12-24")] {
+        let mut p = sim::Panel::new();
+        t.eq(&format!("day {day} against {before}"), count(&run(&mut p, at(day, 10, 0)), &format!("date={before}")), 1);
+    }
+    // the bank's day has not begun
+    let mut p = sim::Panel::new();
+    web(json!({ "vcb": { "Count": 0, "Data": [] }, "vcb_before": vcb(26270.0) }));
+    let asked = run(&mut p, at(2, 1, 0));
+    t.eq("1:00 yesterday's table", (count(&asked, "date=2026-12-22"), count(&asked, "date=2026-12-21"), fx(false).price), (1, 1, "26.270".into()));
+    // JSON fails: XML, without a change
+    let mut p = sim::Panel::new();
+    let xml = "<!--x--><ExrateList><Exrate CurrencyCode=\"USD\" CurrencyName=\"US\" Buy=\"25,840.00\" Transfer=\"25,870.00\" Sell=\"26,250.00\" /><Exrate CurrencyCode=\"DKK\" Buy=\"-\" Transfer=\"3,653.49\" Sell=\"3,793.25\" /></ExrateList>";
+    for broken in [json!(503), json!("<html>"), Value::Null, json!({ "Data": null })] {
+        web(json!({ "vcb": broken, "xml": xml }));
+        run(&mut p, at(2, 9, 5));
+        let l = fx(false);
+        t.eq("from the XML", (l.price, l.buy, l.pct), ("26.250".into(), "25.840".into(), String::new()));
+        p = sim::Panel::new();
+    }
+    // nothing answers: the old values with their time, tried again after a pause
+    web(json!({ "vcb": vcb(26250.0), "vcb_before": vcb(26270.0) }));
+    run(&mut p, at(2, 9, 5));
+    web(json!({ "xml": "<ExrateList></ExrateList>" }));
+    run(&mut p, at(2, 9, 31));
+    t.eq("old rate", (fx(false).price, note("fx")), ("26.250".into(), "lúc 09:05".into()));
+    t.eq("pause", run(&mut p, at(2, 9, 32)).len(), 0);
+    web(json!({ "vcb": vcb(26251.0), "vcb_before": vcb(26270.0) }));
+    p.retry();
+    run(&mut p, at(2, 9, 37));
+    t.eq("back", (fx(false).price, note("fx"), market::error("fx")), ("26.251".into(), String::new(), String::new()));
+
+    // prices
+    layout(&[], &["VNINDEX", "AAA", "ZZZ"], false);
+    let mut p = sim::Panel::new();
+    let good = |time: &str, day: i64| json!({ "idx": idx(time, 1608.0), "stk": [share("AAA", 49.5)], "bars": bars(at(day, 0, 0), 48.0) });
+    web(good("15:05:05", 1));
+    // Wednesday 8:59: Tuesday's close, asked once
+    run(&mut p, at(2, 8, 59));
+    t.eq("before it opens", note("stk"), "Đóng cửa 22/12".into());
+    t.eq("8:59 again", run(&mut p, at(2, 8, 59)).len(), 0);
+    web(good("09:01:10", 1));
+    let asked = run(&mut p, at(2, 9, 1));
+    t.eq("9:01", (count(&asked, "vps.com"), count(&asked, "vndirect"), note("stk")), (2, 0, String::new()));
+    let l = stk("AAA");
+    t.eq("share", (l.price, l.diff, l.pct, l.trend), ("49,50".into(), "-0,50".into(), "-1,00%".into(), Trend::Down));
+    t.eq("index", (stk("VNINDEX").price, stk("VNINDEX").pct), ("1.608,00".into(), "+0,50%".into()));
+    t.eq("no such share", stk("ZZZ").price, "Không có mã".into());
+    t.eq("today on the chart", market::hist("AAA").map(|h| (h.close.len(), h.close[28], h.close[29])), Some((30, 48.0, 49.5)));
+    let mut n = 0;
+    for m in 2..149 {
+        n += (run(&mut p, at(2, 9, 0) + m * 60).len() > 0) as usize;
+    }
+    t.eq("9:02 to 11:28 every 3 minutes", n, 49);
+    run(&mut p, at(2, 11, 31));
+    t.eq("11:31", note("stk"), "Nghỉ trưa".into());
+    t.eq("12:59 nothing", run(&mut p, at(2, 12, 59)).len(), 0);
+    web(good("13:01:00", 1));
+    t.eq("13:01", (run(&mut p, at(2, 13, 1)).len(), note("stk")), (2, String::new()));
+    web(good("15:05:05", 2));
+    run(&mut p, at(2, 15, 0));
+    let asked = run(&mut p, at(2, 15, 10));
+    t.eq("15:10 the close and the chart", (count(&asked, "vps.com"), count(&asked, "vndirect"), note("stk")), (2, 3, "Đóng cửa 23/12".into()));
+    t.eq("15:11 to the next morning nothing", (0..17).map(|h| run(&mut p, at(2, 15, 11) + h * 3600).len()).sum::<usize>(), 0);
+    // Saturday
+    t.eq("a new panel on Saturday", { let mut p = sim::Panel::new(); web(good("15:05:05", 4)); run(&mut p, at(5, 10, 0)); let n = run(&mut p, at(5, 12, 0)).len(); (n, note("stk")) }, (0, "Đóng cửa 25/12".into()));
+    // a holiday: the board still shows the close of the day before
+    let mut p = sim::Panel::new();
+    web(good("15:05:05", 1));
+    run(&mut p, at(2, 10, 0));
+    t.eq("holiday", note("stk"), "Đóng cửa 22/12".into());
+    // states of a share
+    for (last, want) in [(50.0, Trend::Flat), (53.5, Trend::Ceil), (46.5, Trend::Floor), (51.0, Trend::Up), (0.0, Trend::Flat)] {
+        let mut p = sim::Panel::new();
+        web(json!({ "idx": idx("09:20:00", 1608.0), "stk": [share("AAA", last)], "bars": bars(at(1, 0, 0), 48.0) }));
+        run(&mut p, at(2, 9, 21));
+        t.eq(&format!("trend at {last}"), (stk("AAA").trend, stk("AAA").price != "0,00"), (want, true));
+    }
+    // VPS fails in every way: VNDirect
+    for broken in [Value::Null, json!(500), json!("<html>"), json!([])] {
+        let mut p = sim::Panel::new();
+        web(json!({ "idx": broken, "bars": { "AAA": bars(at(2, 0, 0), 48.0), "VNINDEX": bars(at(2, 0, 0), 1610.0), "ZZZ": { "t": [], "c": [], "s": "ok" } } }));
+        run(&mut p, at(2, 10, 0));
+        t.eq("from VNDirect", (stk("AAA").price, stk("VNINDEX").price, stk("ZZZ").price, note("stk")), ("48,00".into(), "1.610,00".into(), "Không có mã".into(), String::new()));
+    }
+    // both fail: old values, then the pause
+    let mut p = sim::Panel::new();
+    web(good("10:00:00", 1));
+    run(&mut p, at(2, 10, 0));
+    web(json!({}));
+    run(&mut p, at(2, 10, 3));
+    t.eq("old price", (stk("AAA").price, note("stk")), ("49,50".into(), "lúc 10:00".into()));
+    t.eq("pause of prices", run(&mut p, at(2, 10, 6)).len(), 0);
+    // another code is asked for at once
+    web(json!({ "idx": idx("10:07:00", 1608.0), "stk": [share("AAA", 49.5), share("BBB", 51.0)], "bars": bars(at(1, 0, 0), 48.0) }));
+    layout(&[], &["AAA", "BBB"], false);
+    run(&mut p, at(2, 10, 7));
+    t.eq("new code", stk("BBB").price, "51,00".into());
+    t.eq("exists", (sim::exists("BBB", at(2, 10, 7)), sim::exists("QQQ", at(2, 10, 7)), sim::exists("HNX", 0)), (Ok(true), Ok(false), Ok(true)));
+    web(json!({}));
+    t.eq("exists without the Internet", sim::exists("BBB", at(2, 10, 7)).is_err(), true);
+
+    // air quality
+    layout(&[], &[], true);
+    let mut p = sim::Panel::new();
+    web(json!({ "air": air_page(json!(153)) }));
+    run(&mut p, at(0, 10, 5));
+    t.eq("air", air::now().map(|a| a.long()), Some("AQI 153 (xấu), PM2.5 47".into()));
+    t.eq("air 10:59 nothing", run(&mut p, at(0, 10, 59)).len(), 0);
+    web(json!({}));
+    t.eq("air 11:00", run(&mut p, at(0, 11, 0)).len(), 1);
+    STATE.lock().unwrap().now = Some(at(0, 13, 4));
+    t.eq("air after 2:59", air::now().is_some(), true);
+    STATE.lock().unwrap().now = Some(at(0, 13, 6));
+    t.eq("air after 3:01", air::now().is_some(), false);
+    for (v, l) in [(0, 0), (50, 0), (51, 1), (100, 1), (150, 2), (151, 3), (200, 3), (300, 4), (301, 5)] {
+        t.eq("air level", air::level(v), l);
+    }
+    for broken in [json!(502), json!("{"), air_page(Value::Null), json!({ "hourly": { "time": [], "us_aqi": [] } })] {
+        let mut p = sim::Panel::new();
+        web(json!({ "air": broken }));
+        run(&mut p, at(0, 10, 5));
+        t.eq("no air", air::now(), None);
+    }
+
+    // layouts: old ones as they were, wrong ones refused
+    let old = json!({ "tpl": "F", "tiles": [{ "t": "cam" }, { "t": "clk" }] });
+    grid::save(&old).unwrap();
+    let saved = STATE.lock().unwrap().nvs["grid"].clone();
+    t.eq("an old layout gets no new fields", saved.contains("\"c\"") || saved.contains("\"tr\""), false);
+    t.eq("nothing shown, nothing asked", sim::Panel::new().run(at(2, 10, 0)), false);
+    let one = |tile: Value| grid::save(&json!({ "tpl": "F", "tiles": [{ "t": "cam" }, tile] })).map(|_| (grid::codes("fx"), grid::codes("stk")));
+    t.eq("default rate", one(json!({ "t": "fx" })), Ok((codes(&["USD"]), vec![])));
+    t.eq("default index", one(json!({ "t": "stk", "c": [] })), Ok((vec![], codes(&["VNINDEX"]))));
+    t.eq("small letters, twice", one(json!({ "t": "stk", "c": ["fpt", "FPT", "vn30"] })), Ok((vec![], codes(&["FPT", "VN30"]))));
+    for bad in [json!({ "t": "fx", "c": ["VND"] }), json!({ "t": "stk", "c": ["A/B?x=1"] }), json!({ "t": "stk", "c": ["AB"] }), json!({ "t": "fx", "c": ["USD", "EUR", "GBP", "JPY", "AUD", "SGD", "THB"] })] {
+        t.eq("refused", one(bad).is_err(), true);
+    }
+    let many = json!({ "tpl": "F", "tiles": [{ "t": "cam" }, { "t": "stk", "c": ["AAA", "AAB", "AAC", "AAD", "AAE", "AAF"] }, { "t": "stk", "c": ["BAA", "BAB", "BAC", "BAD", "BAE"] }] });
+    t.eq("11 codes on the screen", grid::save(&many), Err("Cả màn tối đa 10 mã chứng khoán, đang chọn 11".into()));
+}
+
+/// The real services, at the time of this computer.
+fn live() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 7 * 3600;
+    layout(&["USD", "EUR", "JPY", "KRW"], &["VNINDEX", "VN30", "HNX", "UPCOM", "FPT", "SHS", "ACV", "E1VFVN30", "ZZZQ"], true);
+    STATE.lock().unwrap().live = true;
+    let mut p = sim::Panel::new();
+    for a in run(&mut p, now) {
+        println!("  {}", a.split('&').next().unwrap());
+    }
+    for k in ["fx", "stk"] {
+        println!("{k}: taken {:?} note {:?} error {:?}", market::taken(k), market::note(k), market::error(k));
+        for l in market::lines(k, &grid::codes(k), false) {
+            println!("  {} {} buy {} {} {} {:?} closes {:?}", l.code, l.price, l.buy, l.diff, l.pct, l.trend, market::hist(&l.code).map(|h| (h.close.len(), h.close[0], h.close[h.close.len() - 1])));
+        }
+    }
+    println!("air: {:?}", air::now().map(|a| a.long()));
+}
+
+pub fn start(on_line: bool) {
+    if on_line {
+        return live();
+    }
+    let mut t = T { bad: 0, n: 0 };
+    run_all(&mut t);
+    println!("market: {} checks, {} bad", t.n, t.bad);
+    if t.bad > 0 {
+        std::process::exit(1);
+    }
+}

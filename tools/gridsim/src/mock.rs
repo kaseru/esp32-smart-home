@@ -15,11 +15,52 @@ pub struct State {
     pub rules: Vec<rules::Rule>,
     pub ap: bool,
     pub nvs: HashMap<String, String>,
+    /// What the web services answer: see `https`.
+    pub web: Value,
+    pub live: bool,
+    pub asked: Vec<String>,
     /// Commands the taps gave.
     pub sent: Vec<String>,
 }
 
 pub static STATE: std::sync::LazyLock<Mutex<State>> = std::sync::LazyLock::new(Default::default);
+
+/// `web` of the scene: "vcb", "vcb_before", "xml", "idx", "stk", "bars", "air"; a missing one does not answer.
+pub mod https {
+    pub struct Client(&'static str);
+    impl Client {
+        pub fn new(who: &'static str) -> Client {
+            Client(who)
+        }
+        pub fn get(&mut self, url: &str, max: usize) -> Result<(u16, Vec<u8>), String> {
+            let mut s = super::STATE.lock().unwrap();
+            s.asked.push(url.into());
+            if s.live {
+                let o = std::process::Command::new("curl").args(["-sS", "-m", "15", "-A", "ESP32 HTTP Client/1.0", "-w", "%{http_code}", url]).output().unwrap();
+                let mut b = o.stdout;
+                let code = String::from_utf8(b.split_off(b.len() - 3)).unwrap().parse().unwrap();
+                assert!(b.len() <= max, "{url}: {} bytes", b.len());
+                return Ok((code, b));
+            }
+            let key = if url.contains("exchangerates?date=now") { "vcb" } else if url.contains("exchangerates") { "vcb_before" } else if url.contains("pXML") { "xml" } else if url.contains("getlistindex") { "idx" } else if url.contains("getliststock") { "stk" } else if url.contains("dchart") { "bars" } else { "air" };
+            // {code: answer} for the codes asked for
+            let v = &s.web[key];
+            let v = if key == "bars" { let c = url.split("symbol=").nth(1).unwrap().split('&').next().unwrap(); v.get(c).unwrap_or(v) } else { v };
+            match v {
+                serde_json::Value::Null => Err(format!("Không kết nối được {} (mở: ESP_ERR_HTTP_CONNECT). Thiết bị cần ra được Internet.", self.0)),
+                serde_json::Value::Number(n) => Ok((n.as_u64().unwrap() as u16, Vec::new())),
+                serde_json::Value::String(t) => Ok((200, t.clone().into_bytes())),
+                v => Ok((200, v.to_string().into_bytes())),
+            }
+        }
+    }
+}
+
+pub mod tune {
+    pub fn asleep() -> bool {
+        false
+    }
+}
 
 pub mod inflate {
     pub fn inflate(src: &[u8], dst: &mut [u8]) -> bool {
@@ -249,6 +290,13 @@ pub mod cam {
 }
 
 pub mod net {
+    #[derive(PartialEq)]
+    pub enum StaState {
+        Connected,
+    }
+    pub fn sta_state() -> StaState {
+        StaState::Connected
+    }
     pub const AP_PASS: &str = "12345678";
     pub fn ap_active() -> bool {
         super::STATE.lock().unwrap().ap
