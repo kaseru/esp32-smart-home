@@ -38,6 +38,8 @@ static CHANGED: AtomicU32 = AtomicU32::new(0);
 /// Biggest change of one cell within 5 s, x 10.
 static DIFF10: AtomicU32 = AtomicU32::new(0);
 static FPS10: AtomicU32 = AtomicU32::new(0);
+/// How often the pictures stopped and the camera was opened again, since boot.
+static LOST: AtomicU32 = AtomicU32::new(0);
 
 /// Per sensitivity (low, medium, high): a cell counts from this difference (0..255), motion from this many cells.
 const LEVELS: [(f32, u32); 3] = [(14.0, 36), (9.0, 18), (6.0, 9)];
@@ -82,6 +84,7 @@ pub fn status_json() -> Value {
         "diff": DIFF10.load(Ordering::Relaxed) as f32 / 10.0,
         "diff_need": level().0,
         "count": COUNT.load(Ordering::Relaxed),
+        "lost": LOST.load(Ordering::Relaxed),
         "seen_s": seen_ago().map(|ms| ms / 1000),
     })
 }
@@ -101,6 +104,7 @@ mod eye {
     extern "C" {
         // components/eye_shim
         fn eye_open(w: u32, h: u32, lanes: i32, mbps: i32) -> esp_err_t;
+        fn eye_close() -> bool;
         fn eye_arm() -> esp_err_t;
         fn eye_ready() -> bool;
         fn eye_take() -> *const u8;
@@ -132,6 +136,9 @@ mod eye {
     const AIM: f32 = 80.0;
     /// RAW black level (64 of 1023).
     const BLACK: f32 = 16.0;
+
+    /// While the screen rests, what the camera sees goes to the log this often.
+    const REST_LOG_MS: u32 = 10 * 60_000;
 
     struct Sensor(i2c_master_dev_handle_t);
     // only used by the presence thread
@@ -245,6 +252,9 @@ mod eye {
             std::thread::sleep(Duration::from_millis(500));
         }
         let mut open = false;
+        let mut opened = false;
+        // times in a row that no or hardly any picture came
+        let mut fails = 0u32;
         loop {
             while !wanted() {
                 std::thread::sleep(Duration::from_millis(500));
@@ -252,23 +262,40 @@ mod eye {
             trying(true);
             if !open {
                 let r = unsafe { eye_open(W as u32, H as u32, 1, 750) };
-                if r != ESP_OK {
+                if r != ESP_OK && !opened {
                     log::error!("eye: MIPI-CSI did not start: {r}");
                     trying(false);
                     FOUND.store(false, Ordering::Relaxed);
                     return;
                 }
-                open = true;
+                open = r == ESP_OK;
+                opened = true;
             }
-            if s.setup() {
-                watch(&s);
+            let lost = if !open {
+                Some((0, "MIPI-CSI did not start again"))
+            } else if s.setup() {
+                watch(&s, fails).map(|n| (n, "no picture from the camera"))
             } else {
-                log::error!("eye: the sensor did not take its settings");
-            }
+                Some((0, "the sensor did not take its settings"))
+            };
             trying(false);
             LIVE.store(false, Ordering::Relaxed);
             FPS10.store(0, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_secs(2));
+            let Some((good, why)) = lost else {
+                fails = 0;
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            // the receiving side may be stuck: only closing and opening it resets that
+            let stopped = unsafe { eye_close() };
+            open = false;
+            LOST.fetch_add(1, Ordering::Relaxed);
+            fails = if good >= GOOD { 1 } else { fails + 1 };
+            // 1st, 2nd, 4th, 8th… time: a dead camera must not push everything else out of the flash log
+            if fails.is_power_of_two() {
+                log::warn!("eye: {why} (after {good} good ones, {fails} in a row, DMA stopped: {stopped}), opening it again");
+            }
+            std::thread::sleep(Duration::from_secs(2 * fails.min(30) as u64));
         }
     }
 
@@ -277,26 +304,36 @@ mod eye {
         ON.load(Ordering::Relaxed) && !HELD.load(Ordering::Relaxed) && crate::web::ota_progress() < 0 && !crate::tune::night_blind()
     }
 
-    /// Until the camera is no longer wanted or stops sending.
-    fn watch(s: &Sensor) {
+    /// Pictures after which the camera counts as working.
+    const GOOD: u32 = 50;
+
+    /// Until the camera is no longer wanted (None) or stops sending (Some(pictures until then)).
+    /// `fails`: how often it stopped in a row before this.
+    fn watch(s: &Sensor, fails: u32) -> Option<u32> {
         let mut exp = s.expose(2000.0);
         let mut m = Motion::new(CELLS);
         let mut cur = vec![0f32; CELLS];
         let mut good = 0u32;
         let (mut n, mut t0, mut peak, mut top) = (0u32, cam::now_ms(), 0u32, 0f32);
-        log::info!("eye: watching");
+        // the same two numbers since the last line in the log, while the screen rests
+        let (mut rest_t0, mut rest_peak, mut rest_top) = (cam::now_ms(), 0u32, 0f32);
+        if fails == 0 {
+            log::info!("eye: watching");
+        }
         let mut next = std::time::Instant::now();
         while wanted() {
             std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()).max(PAUSE));
             next = std::time::Instant::now() + PERIOD;
             let Some(px) = s.shoot() else {
-                log::warn!("eye: no picture from the camera");
-                return;
+                return Some(good);
             };
             LIVE.store(true, Ordering::Relaxed);
             good += 1;
-            if good == 50 {
+            if good == GOOD {
                 trying(false);
+                if fails > 0 {
+                    log::warn!("eye: pictures are back (attempt {fails})");
+                }
             }
             n += 1;
             let now = cam::now_ms();
@@ -309,6 +346,13 @@ mod eye {
             shrink(px, &mut cur);
             let mean = cur.iter().sum::<f32>() / CELLS as f32;
             MEAN.store(mean as u8, Ordering::Relaxed);
+            if !crate::tune::asleep() {
+                (rest_t0, rest_peak, rest_top) = (now, 0, 0.0);
+            } else if now.wrapping_sub(rest_t0) >= REST_LOG_MS {
+                // tells a room too dark for the camera from one where nobody passed
+                log::info!("eye: resting, light {mean:.0}, at most {rest_peak} cells changed, biggest change {rest_top:.1}");
+                (rest_t0, rest_peak, rest_top) = (now, 0, 0.0);
+            }
             if !LIGHT_OK.contains(&mean) {
                 let want = exp * (AIM - BLACK) / (mean - BLACK).max(2.0);
                 let was = exp;
@@ -326,6 +370,8 @@ mod eye {
             let seen = m.feed(&cur, diff, need);
             peak = peak.max(m.changed);
             top = top.max(m.diff);
+            rest_peak = rest_peak.max(m.changed);
+            rest_top = rest_top.max(m.diff);
             match seen {
                 Seen::Still => {}
                 Seen::Light => hold(),
@@ -340,6 +386,7 @@ mod eye {
             }
         }
         log::info!("eye: off");
+        None
     }
 
     fn shrink(px: &[u8], out: &mut [f32]) {

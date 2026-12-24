@@ -31,14 +31,17 @@ static mipi_csi_hal_context_t s_hal;
 static dw_gdma_channel_handle_t s_dma;
 static int s_ch;
 static isp_proc_handle_t s_isp;
+static int s_brg = -1;
 static uint8_t *s_buf;
 static size_t s_len;
 
-// Once; the hardware then stays set up.
+// The hardware then stays set up until eye_close(). After an error eye_close() must follow before the next try.
 esp_err_t eye_open(uint32_t w, uint32_t h, int lanes, int mbps)
 {
     s_len = w * h;
-    s_buf = heap_caps_aligned_calloc(128, 1, (s_len + 127) & ~127u, MALLOC_CAP_SPIRAM);
+    if (!s_buf) { // kept for good: a channel that did not stop may still write to it
+        s_buf = heap_caps_aligned_calloc(128, 1, (s_len + 127) & ~127u, MALLOC_CAP_SPIRAM);
+    }
     ESP_RETURN_ON_FALSE(s_buf, ESP_ERR_NO_MEM, TAG, "no memory");
 
     PERIPH_RCC_ATOMIC() {
@@ -46,8 +49,7 @@ esp_err_t eye_open(uint32_t w, uint32_t h, int lanes, int mbps)
         mipi_csi_ll_enable_host_bus_clock(0, 1);
         mipi_csi_ll_reset_host_clock(0);
     }
-    int brg;
-    ESP_RETURN_ON_ERROR(mipi_csi_brg_claim(MIPI_CSI_BRG_USER_CSI, &brg), TAG, "bridge");
+    ESP_RETURN_ON_ERROR(mipi_csi_brg_claim(MIPI_CSI_BRG_USER_CSI, &s_brg), TAG, "bridge");
     ESP_RETURN_ON_ERROR(esp_clk_tree_enable_src((soc_module_clk_t)MIPI_CSI_PHY_CLK_SRC_DEFAULT, true), TAG, "clock");
     PERIPH_RCC_ATOMIC() {
         mipi_csi_ll_set_phy_clock_source(0, MIPI_CSI_PHY_CLK_SRC_DEFAULT);
@@ -95,6 +97,31 @@ esp_err_t eye_open(uint32_t w, uint32_t h, int lanes, int mbps)
     };
     ESP_RETURN_ON_ERROR(esp_isp_new_processor(&ic, &s_isp), TAG, "isp");
     return esp_isp_enable(s_isp);
+}
+
+// Give everything back, so that the next eye_open() resets the CSI host, the bridge and the ISP. Setting up only
+// the sensor again does not bring the pictures back once the receiving side is stuck (v0.8.6: dead for hours,
+// fine again after a restart). Only between eye_take() and eye_arm(). False = the DMA channel did not stop.
+bool eye_close(void)
+{
+    bool stopped = true;
+    if (s_isp) {
+        esp_isp_disable(s_isp); // an error only says that it was not enabled yet
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_isp_del_processor(s_isp));
+        s_isp = NULL;
+    }
+    if (s_dma) {
+        stopped = !(DW_GDMA_LL_GET_HW(0)->chen0.val & (1u << s_ch));
+        if (stopped) {
+            dw_gdma_del_channel(s_dma);
+        } // else it stays taken and the next eye_open() gets another one (there are 4)
+        s_dma = NULL;
+    }
+    if (s_brg >= 0) {
+        mipi_csi_brg_declaim(s_brg);
+        s_brg = -1;
+    }
+    return stopped;
 }
 
 // Get ready for one frame. The sensor must be quiet, and start sending after this. Holds the flash until
