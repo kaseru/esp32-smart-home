@@ -434,6 +434,15 @@ dialog.rule .df{margin-top:0}
 .gd-slot .w{font-weight:400;color:#9AA3B2}
 .gd-slot.blank{align-items:center;justify-content:center;background:transparent;border-style:dashed;color:#8C94A0}
 .gd-slot.cam{background:#05070A;justify-content:center;align-items:center;font-size:14px;line-height:20px;color:#9AA3B2}
+/* dragging a tile: it follows the pointer, .gd-ghost shows where it and the tiles it pushes away land */
+.gd-ed{position:relative}
+.gd-slot.mv{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.gd-slot.drag{z-index:3;opacity:.85;border-color:#3898FF;box-shadow:0 8px 24px rgb(0 0 0/.5);pointer-events:none}
+.gd-slot.drag.no{border-color:#F07171}
+.gd-dragging,.gd-dragging *{cursor:grabbing!important}
+.gd-ghost{z-index:2;min-width:0;min-height:0;padding:6px 8px;border:1px dashed #9AA3B2;border-radius:8px;background:rgb(14 17 22/.85);
+  color:#ECEDF0;font-size:12px;line-height:16px;font-weight:600;overflow:hidden;pointer-events:none}
+.gd-ghost.to{border:2px solid #3898FF;background:#1C3350}
 /* merging slots: the picked ones are outlined, the camera cannot be picked */
 .gd-slot[aria-pressed=true]{border-color:#3898FF;box-shadow:0 0 0 1px #3898FF;background:#1C3350}
 .gd-slot:disabled{cursor:not-allowed;opacity:.5}
@@ -1478,7 +1487,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 
     <section data-t="grid" class="card" id="g-grid" aria-labelledby="h-grid">
       <div class="card-h"><div class="ico"><svg class="i"><use href="#i-grid"/></svg></div>
-        <div class="t"><h2 id="h-grid">Màn hình 7"</h2><p class="muted small">Lưới thẻ cho màn 1024×600: chọn mẫu, gộp ô nếu cần, rồi chạm vào từng ô để đặt thẻ. Áp dụng ngay, không cần khởi động lại.</p></div><span class="val" id="gd-state"></span></div>
+        <div class="t"><h2 id="h-grid">Màn hình 7"</h2><p class="muted small">Lưới thẻ cho màn 1024×600: chọn mẫu, gộp ô nếu cần, chạm vào ô để đặt thẻ, kéo thẻ để đổi chỗ. Áp dụng ngay, không cần khởi động lại.</p></div><span class="val" id="gd-state"></span></div>
       <div class="card-b stack" id="gd-box">
         <p class="hint">Bo hiện tại chưa có màn 7", bố cục chỉ hiện ở phần Xem trước. Lắp bo màn 7" là dùng được ngay.</p>
         <section class="stack" aria-labelledby="gd-l-t">
@@ -1497,6 +1506,7 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
               <button id="gd-mg-no" class="btn hidden" type="button">Huỷ</button>
               <p class="hint" id="gd-mg-h" aria-live="polite"></p>
             </div>
+            <p class="hint">Kéo thẻ sang ô khác để đổi chỗ (trên điện thoại: nhấn giữ rồi kéo). Thẻ đang nằm ở đó tự nhường chỗ.</p>
             <p class="hint">Ô camera ở mẫu G đúng 640×360 của luồng phụ, ở mẫu F phóng lên 768×480. Chạm vào camera trên màn để phóng to, chạm lần nữa để thu lại.</p>
           </section>
           <div class="stack">
@@ -2239,6 +2249,122 @@ function gdSplit(i) {
   } else if (t.t && !gdFits(gdKind(t.t), base[i])) T[i] = {};
   gdTouched();
 }
+// ---- moving a tile by dragging. A block = a tile with its size and the tiles kept under it (merged slots).
+// The camera slot (0) never moves.
+function gdBlocks() {
+  const base = gd.tpls[gdL.tpl], T = gdL.tiles;
+  return gdSlots(gdL.tpl, T).flatMap((r, i) => !r || !i || !(gdSet(T[i]) || T[i]?.s) ? [] : [{ i, r, t: T[i],
+    under: base.flatMap((b, j) => j !== i && gdIn(b, r) && gdSet(T[j]) ? [{ c: b[0] - r[0], r: b[1] - r[1], t: T[j] }] : []) }]);
+}
+const gdHit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+const gdDist = (a, b) => Math.hypot(a[0] + a[2] / 2 - b[0] - b[2] / 2, a[1] + a[3] / 2 - b[1] - b[3] / 2);
+// every place a tile of w x h can take: whole slots only, in a bigger slot it grows
+function gdPlaces([, , w, h]) {
+  const base = gd.tpls[gdL.tpl];
+  return base.flatMap((b, i) => {
+    const m = [b[0], b[1], Math.max(w, b[2]), Math.max(h, b[3])], under = base.filter((o) => gdHit(o, m));
+    return i && under.every((o) => o !== base[0] && gdIn(o, m)) && under.reduce((a, o) => a + o[2] * o[3], 0) === m[2] * m[3] ? [m] : [];
+  });
+}
+// Tile `from` dropped with its corner on cell `at`, the pointer on cell `ptr`: [[block, new place]] of the tiles
+// that move (the dragged one first), [] = it stays, null = no room. Sizes are kept: the tiles in the way go to the
+// room it leaves, else to the nearest empty slots; only when neither works the two tiles trade places and sizes.
+function gdPlan(from, at, ptr) {
+  const all = gdBlocks(), A = all.find((b) => b.i === from), others = all.filter((b) => b !== A && gdSet(b.t)), p = [...ptr, 1, 1];
+  const want = [at[0], at[1], A.r[2], A.r[3]], B = others.find((b) => gdHit(b.r, p)), area = B ? B.r : p;
+  if (gdHit(gd.tpls[gdL.tpl][0], p)) return null;
+  if (want.join() === A.r.join()) return [];
+  const same = (a, b) => a.join() === b.join();
+  const spots = gdPlaces(A.r).filter((m) => (same(m, want) || gdHit(m, area)) && !same(m, A.r)).sort((a, b) => gdDist(a, want) - gdDist(b, want));
+  for (const near of [true, false]) for (const m of spots) {
+    const hit = others.filter((b) => gdHit(b.r, m)).sort((a, b) => b.r[2] * b.r[3] - a.r[2] * a.r[3]);
+    const taken = [m, ...others.filter((b) => !hit.includes(b)).map((b) => b.r)], room = [A.r, ...hit.map((b) => b.r)], out = [[A, m]];
+    const inRoom = (q) => { for (let c = q[0]; c < q[0] + q[2]; c++) for (let r = q[1]; r < q[1] + q[3]; r++) if (!room.some((o) => gdHit(o, [c, r, 1, 1]))) return false; return true; };
+    const ok = hit.every((b) => {
+      const back = [b.r[0] - m[0] + A.r[0], b.r[1] - m[1] + A.r[1], b.r[2], b.r[3]]; // same spot in the room left behind
+      const q = gdPlaces(b.r).filter((x) => !taken.some((o) => gdHit(o, x)) && (!near || inRoom(x)))
+        .sort((x, y) => same(y, back) - same(x, back) || gdDist(x, b.r) - gdDist(y, b.r))[0];
+      if (q) { taken.push(q); out.push([b, q]); }
+      return q;
+    });
+    if (ok) return out;
+  }
+  return B && gdFits(gdKind(A.t.t), B.r) && gdFits(gdKind(B.t.t), A.r) ? [[A, B.r], [B, A.r]] : null;
+}
+function gdApply(plan) {
+  const base = gd.tpls[gdL.tpl], n = base.map((_, i) => i ? {} : gdL.tiles[0] || {}), moved = new Set(plan.map(([b]) => b.i));
+  // empty merged slots stay merged unless something lands on them
+  const rest = gdBlocks().filter((b) => !moved.has(b.i) && (gdSet(b.t) || !plan.some(([, m]) => gdHit(b.r, m)))).map((b) => [b, b.r]);
+  [...plan, ...rest].forEach(([b, m]) => {
+    const i = base.findIndex((o) => o[0] === m[0] && o[1] === m[1]), { s, ...t } = b.t;
+    n[i] = base[i][2] === m[2] && base[i][3] === m[3] ? t : { ...t, s: [m[2], m[3]] };
+    b.under.forEach((u) => {
+      const j = base.findIndex((o) => o[0] === m[0] + u.c && o[1] === m[1] + u.r);
+      if (j >= 0 && j !== i && gdIn(base[j], m)) n[j] = u.t;
+    });
+  });
+  gdL.tiles = n; gdTouched();
+}
+let gdEnd = null; // stops the drag going on
+function gdGrab(e, i, b) {
+  if (e.button || !e.isPrimary || gdEnd) return;
+  const ed = $('gd-ed'), wrap = $('gd-wrap'), touch = e.pointerType !== 'mouse', id = e.pointerId, src = gdSlots(gdL.tpl, gdL.tiles)[i];
+  // cell under a point of the page, null outside the grid (6 px padding and gaps)
+  const cell = (x, y) => {
+    const q = ed.getBoundingClientRect(), c = Math.floor((x - q.left - 3) / (q.width - 6) * 8), r = Math.floor((y - q.top - 3) / (q.height - 6) * 5);
+    return c < 0 || r < 0 || c > 7 || r > 4 ? null : [c, r];
+  };
+  const x0 = e.clientX, y0 = e.clientY, sc0 = wrap.scrollLeft, sy0 = scrollY, g = cell(x0, y0) || src;
+  let x = x0, y = y0, on = false, plan = [], key = '', raf = 0;
+  const draw = () => {
+    b.style.transform = `translate(${x - x0 + wrap.scrollLeft - sc0}px,${y - y0 + scrollY - sy0}px)`;
+    const p = cell(x, y), k = p ? p.join() : '-';
+    if (k === key) return;
+    key = k;
+    const lim = (v, max) => Math.max(0, Math.min(max, v));
+    plan = p ? gdPlan(i, [lim(p[0] - g[0] + src[0], 8 - src[2]), lim(p[1] - g[1] + src[1], 5 - src[3])], p) : [];
+    b.classList.toggle('no', !plan);
+    ed.querySelectorAll('.gd-ghost').forEach((o) => o.remove());
+    (plan || []).forEach(([o, m], n) => { const d = el('div', n ? 'gd-ghost' : 'gd-ghost to', gdKind(o.t.t).name); d.style.gridArea = gdArea(m); d.setAttribute('aria-hidden', 'true'); ed.append(d); });
+  };
+  // near the left or right edge of a grid wider than the page: scroll it
+  const tick = () => {
+    const q = wrap.getBoundingClientRect(), d = x > q.right - 32 ? 6 : x < q.left + 32 ? -6 : 0;
+    if (d) { wrap.scrollLeft += d; draw(); }
+    raf = requestAnimationFrame(tick);
+  };
+  const start = () => { on = true; b.classList.add('drag'); document.body.classList.add('gd-dragging'); draw(); raf = requestAnimationFrame(tick); };
+  const hold = touch && setTimeout(start, 300);
+  const move = (v) => {
+    if (v.pointerId !== id) return;
+    x = v.clientX; y = v.clientY;
+    if (on) return draw();
+    if (Math.hypot(x - x0, y - y0) > 6) touch ? end() : start(); // a finger that moves at once scrolls the page
+  };
+  const up = (v) => {
+    if (v.pointerId !== id) return;
+    const was = on, to = plan;
+    end();
+    if (!was) return;
+    // the click that follows must not open the tile
+    const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
+    window.addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => window.removeEventListener('click', eat, true), 50);
+    if (!to) toast('Không đủ ô trống để đổi chỗ thẻ này.', true);
+    else if (to.length) gdApply(to);
+  };
+  const cancel = (v) => { if (v.pointerId === id) end(); };
+  const esc = (v) => { if (on && v.key === 'Escape') { v.preventDefault(); end(); } };
+  const still = (v) => { if (on) v.preventDefault(); }; // no scrolling, no long-press menu
+  const L = [['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['keydown', esc], ['touchmove', still], ['contextmenu', still], ['blur', () => end()]];
+  function end() {
+    clearTimeout(hold); cancelAnimationFrame(raf); gdEnd = null;
+    L.forEach(([n, f]) => window.removeEventListener(n, f));
+    b.classList.remove('drag', 'no'); b.style.transform = ''; document.body.classList.remove('gd-dragging');
+    ed.querySelectorAll('.gd-ghost').forEach((o) => o.remove());
+  }
+  gdEnd = end;
+  L.forEach(([n, f]) => window.addEventListener(n, f, { passive: false }));
+}
 function gdTouched() { gdK[gdL.tpl] = gdL.tiles; gdDirty.add(gdL.tpl); renderGrid(); gdChanged(); }
 $('gd-mg').onclick = () => { gdPick = new Set(); renderGrid(); $('gd-mg-no').focus(); };
 $('gd-mg-no').onclick = () => { gdPick = null; renderGrid(); $('gd-mg').focus(); };
@@ -2260,6 +2386,7 @@ async function loadGrid() {
 }
 function gdTake() { gdPick = null; gdL = structuredClone(gd.layout); gdK = { ...structuredClone(gd.kept || {}), [gdL.tpl]: gdL.tiles }; gdDirty.clear(); }
 function renderGrid() {
+  gdEnd?.();
   $('gd-tpls').replaceChildren(...Object.keys(gd.tpls).map((t) => {
     const b = el('button', 'gd-tpl'), mini = el('span', 'gd-mini');
     b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', t === gdL.tpl);
@@ -2285,6 +2412,7 @@ function renderGrid() {
       b.setAttribute('aria-label', `Ô ${i + 1}, ${size}: ${k.name}${d ? ', ' + d : ''}. Đổi thẻ`);
     }
     b.onclick = () => gdEdit(i);
+    if (k && i && !gdPick) { b.classList.add('mv'); b.onpointerdown = (e) => gdGrab(e, i, b); }
     if (gdPick) {
       const what = `Ô ${i + 1}, ${size}${k ? ': ' + k.name : ''}`;
       b.setAttribute('aria-label', what); b.setAttribute('aria-pressed', gdPick.has(i));
