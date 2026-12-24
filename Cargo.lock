@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "domus"
-version = "0.8.10"
+version = "0.8.12"
 dependencies = [
  "aes",
  "anyhow",

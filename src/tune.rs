@@ -277,7 +277,7 @@ fn local_hour() -> Option<u8> {
 }
 
 /// Inside the night window now (false while the clock is unknown).
-fn night_now() -> bool {
+pub fn night_now() -> bool {
     let (from, to) = (NIGHT_FROM.load(Ordering::Relaxed), NIGHT_TO.load(Ordering::Relaxed));
     match local_hour() {
         Some(h) if from != to => {
@@ -440,7 +440,7 @@ pub fn apply(c: &Config, wifi_up: bool) {
     BL_LOW.store(c.bl_low.clamp(5, 100), Ordering::Relaxed);
     BL_SECS.store(c.bl_secs.clamp(5, 240), Ordering::Relaxed);
     BL_NEAR.store(c.bl_near.clamp(5, 100), Ordering::Relaxed);
-    presence::apply(c.bl_auto != 0 && c.bl_cam != 0, c.cam_sens);
+    presence::apply(c.bl_auto != 0 && c.bl_cam != 0, c.bl_cam == 2, c.cam_sens);
     DIM.store(false, Ordering::Relaxed);
     LAST_USE.store(cam::now_ms(), Ordering::Relaxed); // new settings: count from now
     if c.idle_min == 0 {

@@ -3,7 +3,8 @@
 //!
 //! About 5 times a second the sensor sends one 1288x728 picture (components/eye_shim). Each one is reduced to 40x22 averages of sampled pixels and
 //! compared with a background that follows slowly (motion.rs).
-//! Only these numbers are kept: no picture is stored, sent anywhere or shown, and nobody is recognised.
+//! Only these numbers are kept: no picture is stored and nobody is recognised. While an admin looks at the camera
+//! on the web page (`picture`), and only then, pictures are also turned into JPEGs for that page.
 //!
 //! Not counted as motion: the whole picture changing at once (room light), and the first `HOLD_MS` after
 //! the panel's own backlight or the exposure changed.
@@ -12,12 +13,15 @@
 #![cfg_attr(not(esp32p4), allow(dead_code))]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
 use crate::cam;
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// Only inside the night window (`bl_cam` = 2): by day the camera is off.
+static NIGHT_ONLY: AtomicBool = AtomicBool::new(false);
 static SENS: AtomicU8 = AtomicU8::new(1);
 /// The sensor answered on I2C.
 static FOUND: AtomicBool = AtomicBool::new(false);
@@ -48,8 +52,14 @@ fn level() -> (f32, u32) {
     LEVELS[SENS.load(Ordering::Relaxed).min(2) as usize]
 }
 
+/// Switched on, and not waiting for the night.
+fn on_now() -> bool {
+    ON.load(Ordering::Relaxed) && (!NIGHT_ONLY.load(Ordering::Relaxed) || crate::tune::night_now())
+}
+
 /// Settings changed.
-pub fn apply(on: bool, sens: u8) {
+pub fn apply(on: bool, night_only: bool, sens: u8) {
+    NIGHT_ONLY.store(night_only, Ordering::Relaxed);
     SENS.store(sens.min(2), Ordering::Relaxed);
     ON.store(on, Ordering::Relaxed);
     if !on {
@@ -65,7 +75,40 @@ pub fn hold() {
 /// ms since the last motion (None = none yet, or the camera is off).
 pub fn seen_ago() -> Option<u32> {
     let t = SEEN.load(Ordering::Relaxed);
-    (ON.load(Ordering::Relaxed) && t != 0).then(|| cam::now_ms().wrapping_sub(t))
+    (on_now() && t != 0).then(|| cam::now_ms().wrapping_sub(t))
+}
+
+/// Someone looks at the camera on the web page until then (cam::now_ms, 0 = nobody).
+static VIEW_UNTIL: AtomicU32 = AtomicU32::new(0);
+/// The page keeps asking; this long after the last time the camera goes back to watching only.
+const VIEW_MS: u32 = 5000;
+/// The page waits for a picture. One is made per question, so a slow link never piles them up.
+static VIEW_WANT: AtomicBool = AtomicBool::new(false);
+/// The JPEG made last (cam::now_ms, bytes), taken by the page.
+static PICTURE: Mutex<Option<(u32, Vec<u8>)>> = Mutex::new(None);
+
+fn viewing() -> bool {
+    let t = VIEW_UNTIL.load(Ordering::Relaxed);
+    t != 0 && (t.wrapping_sub(cam::now_ms()) as i32) > 0
+}
+
+/// For the web page: the newest picture as a JPEG, None = none yet, ask again shortly (never waits: the web
+/// server has one thread). Err = why there will be none.
+pub fn picture() -> Result<Option<Vec<u8>>, &'static str> {
+    if !FOUND.load(Ordering::Relaxed) {
+        return Err("Thiết bị này không có camera.");
+    }
+    if HELD.load(Ordering::Relaxed) {
+        return Err("Máy vừa gặp lỗi nên camera tạm tắt. Khởi động lại thiết bị để dùng tiếp.");
+    }
+    if crate::web::ota_progress() >= 0 {
+        return Err("Thiết bị đang cập nhật phần mềm, xem lại sau vài phút.");
+    }
+    let now = cam::now_ms();
+    VIEW_UNTIL.store(now.wrapping_add(VIEW_MS).max(1), Ordering::Relaxed);
+    let p = PICTURE.lock().unwrap().take();
+    VIEW_WANT.store(true, Ordering::Relaxed);
+    Ok(p.filter(|(t, _)| now.wrapping_sub(*t) < 3000).map(|(_, v)| v))
 }
 
 /// null = this board has no camera.
@@ -75,6 +118,7 @@ pub fn status_json() -> Value {
     }
     json!({
         "on": ON.load(Ordering::Relaxed),
+        "waits": ON.load(Ordering::Relaxed) && !on_now(),
         "held": HELD.load(Ordering::Relaxed),
         "live": LIVE.load(Ordering::Relaxed),
         "fps": FPS10.load(Ordering::Relaxed) as f32 / 10.0,
@@ -108,6 +152,9 @@ mod eye {
         fn eye_arm() -> esp_err_t;
         fn eye_ready() -> bool;
         fn eye_take() -> *const u8;
+        fn eye_jpeg_open(w: u32, h: u32) -> *mut u8;
+        fn eye_jpeg(w: u32, h: u32, quality: u32, out: *mut *const u8) -> u32;
+        fn eye_jpeg_close();
     }
 
     const ADDR: u16 = 0x36;
@@ -233,7 +280,7 @@ mod eye {
             HELD.store(true, Ordering::Relaxed);
             log::warn!("eye: the last run crashed, camera stays off");
         }
-        crate::spawn_psram(c"eye", 6144, 2, Some(0), move || run(s));
+        crate::spawn_psram(c"eye", 8192, 2, Some(0), move || run(s));
     }
 
     /// Set while the first pictures after a start are taken, cleared once they went well. Survives a reset
@@ -279,6 +326,7 @@ mod eye {
                 Some((0, "the sensor did not take its settings"))
             };
             trying(false);
+            *PICTURE.lock().unwrap() = None;
             LIVE.store(false, Ordering::Relaxed);
             FPS10.store(0, Ordering::Relaxed);
             let Some((good, why)) = lost else {
@@ -299,9 +347,122 @@ mod eye {
         }
     }
 
-    /// The camera is switched on, not resting for the night, and nothing is being flashed.
+    /// Motion counts: the camera is switched on and not resting for the night.
+    fn watching() -> bool {
+        on_now() && !crate::tune::night_blind()
+    }
+
+    /// Someone needs the camera, and nothing is being flashed.
     fn wanted() -> bool {
-        ON.load(Ordering::Relaxed) && !HELD.load(Ordering::Relaxed) && crate::web::ota_progress() < 0 && !crate::tune::night_blind()
+        (watching() || viewing()) && !HELD.load(Ordering::Relaxed) && crate::web::ota_progress() < 0
+    }
+
+    /// Pictures for the web page: half size, each 2x2 block of the sensor's colour pattern becomes one pixel.
+    const VW: usize = 640;
+    const VH: usize = 360;
+    /// Where red is in a 2x2 block: 1 = first line, 2 = second line. Green is at 0 and 3.
+    const RED: usize = 1;
+
+    /// Exists only while someone looks: ~0.9 MB of PSRAM and the chip's JPEG codec.
+    struct View {
+        rgb: &'static mut [u8],
+        /// White balance of red and blue, follows slowly.
+        wb: [f32; 2],
+        /// Per colour r, g, b: raw value -> brightness x 1.5 (high half) and brightness (low half).
+        lut: Box<[[u32; 256]; 3]>,
+        /// -128..384 -> 0..255
+        clip: Box<[u8; 512]>,
+        n: u32,
+        colour_us: u32,
+        jpeg_us: u32,
+        bytes: u32,
+    }
+
+    impl View {
+        fn open() -> Option<View> {
+            let p = unsafe { eye_jpeg_open(VW as u32, VH as u32) };
+            if p.is_null() {
+                log::warn!("eye: no memory to show the camera on the web page");
+                return None;
+            }
+            // SAFETY: that many bytes, ours until eye_jpeg_close (Drop)
+            let rgb = unsafe { core::slice::from_raw_parts_mut(p, VW * VH * 3) };
+            let clip = Box::new(std::array::from_fn(|i| (i as i32 - 128).clamp(0, 255) as u8));
+            Some(View { rgb, wb: [0.0; 2], lut: Box::new([[0; 256]; 3]), clip, n: 0, colour_us: 0, jpeg_us: 0, bytes: 0 })
+        }
+
+        fn make(&mut self, px: &[u8]) -> Option<Vec<u8>> {
+            let t = std::time::Instant::now();
+            // G and red / blue, then blue / red and G
+            let block = |x: usize, y: usize| {
+                let i = (y * 2 + (H - VH * 2) / 2) * W + x * 2 + (W - VW * 2) / 2;
+                [px[i], px[i + 1], px[i + W], px[i + W + 1]]
+            };
+            let mut sum = [0u32; 4];
+            for y in (0..VH).step_by(8) {
+                for x in (0..VW).step_by(8) {
+                    for (s, v) in sum.iter_mut().zip(block(x, y)) {
+                        *s += v as u32;
+                    }
+                }
+            }
+            let mean = sum.map(|s| (s as f32 / (VW * VH / 64) as f32 - BLACK).max(0.5));
+            let g = (mean[0] + mean[3]) / 2.0;
+            for (w, m) in self.wb.iter_mut().zip([mean[RED], mean[3 - RED]]) {
+                let want = (g / m).clamp(0.5, 4.0);
+                *w = if self.n == 0 { want } else { *w + (want - *w) * 0.2 };
+            }
+            // no factor below 1, or a lamp (all three colours at their limit) would be tinted; a dark room is
+            // lifted above what the sensor alone manages
+            let k = (55.0 / g).clamp(1.0, 4.0) / self.wb[0].min(self.wb[1]).min(1.0);
+            for (t, w) in self.lut.iter_mut().zip([self.wb[0], 1.0, self.wb[1]]) {
+                for (v, e) in t.iter_mut().enumerate() {
+                    let c = (((v as f32 - BLACK).max(0.0) / (255.0 - BLACK) * k * w).min(1.0).powf(1.0 / 2.2) * 255.0) as u32;
+                    *e = (c * 3 / 2) << 16 | c;
+                }
+            }
+            // the raw colours are pale: x1.5 away from grey, c' = 1.5 c - (r + 2g + b) / 8. Both numbers come from
+            // one table, the limits from another: this loop runs 230,000 times per picture
+            let [lr, lg, lb] = &*self.lut;
+            let clip = &self.clip;
+            for (y, row) in self.rgb.chunks_exact_mut(VW * 3).enumerate() {
+                let i = (y * 2 + (H - VH * 2) / 2) * W + (W - VW * 2) / 2;
+                let (a, b) = (&px[i..][..VW * 2], &px[i + W..][..VW * 2]);
+                for ((o, a), b) in row.chunks_exact_mut(3).zip(a.chunks_exact(2)).zip(b.chunks_exact(2)) {
+                    let (vr, vb) = if RED == 1 { (a[1], b[0]) } else { (b[0], a[1]) };
+                    let (r, g, b) = (lr[vr as usize], lg[(a[0] as usize + b[1] as usize) / 2], lb[vb as usize]);
+                    let grey = ((r & 0xffff) + 2 * (g & 0xffff) + (b & 0xffff)) >> 3;
+                    let c = |v: u32| clip[((v >> 16) + 128 - grey) as usize & 511];
+                    o[0] = c(b);
+                    o[1] = c(g);
+                    o[2] = c(r);
+                }
+            }
+            self.colour_us += t.elapsed().as_micros() as u32;
+            let t = std::time::Instant::now();
+            let mut out = core::ptr::null();
+            let len = unsafe { eye_jpeg(VW as u32, VH as u32, 75, &mut out) } as usize;
+            if len == 0 {
+                return None;
+            }
+            // SAFETY: valid until the next eye_jpeg
+            let v = unsafe { core::slice::from_raw_parts(out, len) }.to_vec();
+            self.jpeg_us += t.elapsed().as_micros() as u32;
+            self.bytes += len as u32;
+            self.n += 1;
+            if self.n == 1 {
+                log::info!("eye: shown on the web page, block {mean:.0?}, white balance {:.2?}", self.wb);
+            }
+            Some(v)
+        }
+    }
+
+    impl Drop for View {
+        fn drop(&mut self) {
+            unsafe { eye_jpeg_close() };
+            let n = self.n.max(1);
+            log::info!("eye: web page closed, {} pictures, each {} us colours + {} us JPEG, {} bytes", self.n, self.colour_us / n, self.jpeg_us / n, self.bytes / n);
+        }
     }
 
     /// Pictures after which the camera counts as working.
@@ -314,6 +475,7 @@ mod eye {
         let mut m = Motion::new(CELLS);
         let mut cur = vec![0f32; CELLS];
         let mut good = 0u32;
+        let mut view: Option<View> = None;
         let (mut n, mut t0, mut peak, mut top) = (0u32, cam::now_ms(), 0u32, 0f32);
         // the same two numbers since the last line in the log, while the screen rests
         let (mut rest_t0, mut rest_peak, mut rest_top) = (cam::now_ms(), 0u32, 0f32);
@@ -346,6 +508,18 @@ mod eye {
             shrink(px, &mut cur);
             let mean = cur.iter().sum::<f32>() / CELLS as f32;
             MEAN.store(mean as u8, Ordering::Relaxed);
+            if !viewing() {
+                if view.take().is_some() {
+                    *PICTURE.lock().unwrap() = None;
+                }
+            } else if VIEW_WANT.swap(false, Ordering::Relaxed) {
+                if view.is_none() {
+                    view = View::open();
+                }
+                if let Some(v) = view.as_mut().and_then(|v| v.make(px)) {
+                    *PICTURE.lock().unwrap() = Some((cam::now_ms(), v));
+                }
+            }
             if !crate::tune::asleep() {
                 (rest_t0, rest_peak, rest_top) = (now, 0, 0.0);
             } else if now.wrapping_sub(rest_t0) >= REST_LOG_MS {
@@ -364,6 +538,10 @@ mod eye {
             }
             if (HOLD.load(Ordering::Relaxed).wrapping_sub(now) as i32) > 0 {
                 m.reset();
+                continue;
+            }
+            if !watching() {
+                m.reset(); // only here for the web page
                 continue;
             }
             let (diff, need) = level();

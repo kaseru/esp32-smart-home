@@ -57,7 +57,8 @@ pub struct Config {
     pub bl_low: u8,
     /// Seconds without a touch before going to `bl_low`, 5..240.
     pub bl_secs: u8,
-    /// P4 board with a camera: 1 = motion raises the dimmed screen to `bl_near` (presence.rs).
+    /// P4 board with a camera: 1 = motion raises the dimmed screen to `bl_near` (presence.rs),
+    /// 2 = the same, but the camera only runs inside the night window (`night_from`..`night_to`).
     pub bl_cam: u8,
     /// Backlight % while someone is near but not touching, `bl_low`..`bl_level`.
     pub bl_near: u8,

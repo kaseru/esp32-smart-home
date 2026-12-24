@@ -490,6 +490,12 @@ dialog.rule .df{margin-top:0}
 .chart .lv{fill:var(--warning);opacity:.14}.chart .lv.hot{fill:var(--destructive)}
 .cam-opt{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;margin-bottom:16px;border-radius:8px;background:var(--muted)}
 .cam-opt .muted{flex:1;min-width:200px}
+.eye-row .ico{flex:none}.eye-row .tx{flex:1;min-width:0;display:grid;gap:2px}.eye-row h3{margin:0}.eye-row .muted{min-width:0}
+/* the board's own camera: the frame keeps its size while the first picture is on its way */
+dialog.eye{width:min(94vw,760px)}
+.eye-v{position:relative;aspect-ratio:16/9;margin:8px 20px 0;border-radius:10px;overflow:hidden;background:#05070A}
+.eye-v img{display:block;width:100%;height:100%;object-fit:contain}
+.eye-v p{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#ECEDF0;background:rgb(5 7 10/.7)}
 .blank{display:grid;justify-items:center;gap:12px;padding:32px 16px;border:1px dashed var(--border);border-radius:10px;text-align:center}
 .blank .ring{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--muted);color:var(--muted-fg)}
 .blank .ring svg{width:24px;height:24px}
@@ -836,6 +842,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
         <div class="cam-opt">
           <button id="show-cam" class="switch" type="button" role="switch" aria-checked="true"><span class="tr"></span>Hiện camera trên thiết bị</button>
           <p class="muted small" id="show-cam-h"></p>
+        </div>
+        <div class="cam-opt eye-row hidden" id="eye-row">
+          <div class="ico"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg></div>
+          <div class="tx"><h3>Camera gắn trên màn hình</h3><p class="muted small">Nhìn về phía trước màn hình, khoảng 3 hình mỗi giây</p></div>
+          <button class="btn" type="button" id="eye-open">Xem camera</button>
         </div>
         <div id="cam-grid" class="cams" aria-live="polite"></div>
         <div id="cam-empty" class="blank hidden" role="status">
@@ -1338,8 +1349,13 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
           </div>
           <div class="hidden" id="eye-box">
             <div class="field">
-              <button type="button" class="switch" role="switch" id="ey" aria-checked="false" aria-describedby="ey-h"><span class="tr"></span><span>Sáng hơn khi có người tới gần</span></button>
-              <p class="hint" id="ey-h">Dùng camera nhỏ trên màn để nhận ra chuyển động. Không lưu, không gửi hình đi đâu.</p>
+              <span class="lbl" id="ey-l">Tự sáng khi có người tới gần</span>
+              <div class="seg" role="radiogroup" aria-labelledby="ey-l" aria-describedby="ey-h" id="ey" style="justify-self:start">
+                <button type="button" role="radio" data-v="0">Tắt</button>
+                <button type="button" role="radio" data-v="2">Chỉ ban đêm</button>
+                <button type="button" role="radio" data-v="1">Cả ngày</button>
+              </div>
+              <p class="hint" id="ey-h"></p>
             </div>
             <div class="field narrow" data-eye>
               <label for="bn">Khi có người <span class="muted num" id="bn-v"></span></label>
@@ -1587,6 +1603,11 @@ dialog .df{display:flex;justify-content:flex-end;gap:8px;padding:16px 20px;borde
 <dialog id="dlg" aria-labelledby="dlg-t" aria-describedby="dlg-d">
   <div class="dh"><h2 id="dlg-t"></h2><p class="muted" id="dlg-d"></p></div>
   <div class="df"><button class="btn" type="button" value="no">Huỷ</button><button class="btn primary" type="button" value="yes" id="dlg-ok"></button></div>
+</dialog>
+<dialog id="vdlg" class="eye" aria-labelledby="vdlg-t" aria-describedby="vdlg-d">
+  <div class="dh"><h2 id="vdlg-t">Camera gắn trên màn hình</h2><p class="muted" id="vdlg-d">Hình không được lưu lại. Đóng cửa sổ này là thiết bị ngừng gửi hình.</p></div>
+  <div class="eye-v"><img id="eye-img" class="hidden" width="640" height="360" alt="Hình từ camera gắn trên màn hình"><p id="eye-msg" role="status"></p></div>
+  <div class="df"><button class="btn" type="button" id="vdlg-no">Đóng</button></div>
 </dialog>
 <dialog id="adlg" aria-labelledby="adlg-t" aria-describedby="adlg-d">
   <div class="dh"><h2 id="adlg-t">Thêm vào màn hình chính</h2><p class="muted" id="adlg-d">Mở Domus bằng một chạm, toàn màn hình như một app. Phiên đăng nhập được ghi nhớ.</p></div>
@@ -4449,6 +4470,43 @@ $('pr-go').onclick = async () => {
 
 // ---------- cameras
 let cams = [], camRun = 0, camNow = 0; // camNow: on the screen, a swipe there changes it
+// The board's own camera: one JPEG after the other, the next is asked for once this one is here. The device
+// stops making them 5 s after the last question, so a closed dialog or a hidden tab costs nothing.
+let eyeRun = 0;
+async function eyeLoop(run) {
+  const img = $('eye-img'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const say = (t) => { $('eye-msg').textContent = t; show('eye-msg', !!t); };
+  let url = '', last = Date.now();
+  say('Đang mở camera…');
+  while (run === eyeRun) {
+    if (document.hidden) { await wait(500); last = Date.now(); continue; }
+    const t = Date.now();
+    let pause = 280;
+    try {
+      const r = await api('/api/eye.jpg', { cache: 'no-store' });
+      if (run !== eyeRun) break;
+      if (r.status === 200) {
+        const next = URL.createObjectURL(await r.blob());
+        if (run !== eyeRun) { URL.revokeObjectURL(next); break; }
+        img.src = next;
+        try { await img.decode(); } catch (e) { /* a broken picture: the next one follows */ }
+        if (url) URL.revokeObjectURL(url);
+        url = next; last = Date.now(); show('eye-img'); say('');
+      } else if (r.status !== 204) {
+        say(await r.text() || 'Thiết bị chưa gửi được hình, đang thử lại.'); pause = 3000;
+      } else if (Date.now() - last > 8000) say('Camera chưa gửi hình, đang thử lại.');
+    } catch (e) {
+      if (e.message === 'login') { $('vdlg').close(); break; }
+      if (run === eyeRun) say('Mất kết nối với thiết bị, đang thử lại.');
+      pause = 3000;
+    }
+    await wait(Math.max(0, pause - (Date.now() - t)));
+  }
+  if (url) URL.revokeObjectURL(url);
+}
+$('eye-open').onclick = () => { show('eye-img', false); $('vdlg').showModal(); eyeLoop(++eyeRun); };
+$('vdlg-no').onclick = () => $('vdlg').close();
+$('vdlg').onclose = () => { eyeRun++; $('eye-img').removeAttribute('src'); };
 function camTile(c) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'cam'; b.dataset.ch = c.ch;
@@ -4687,13 +4745,20 @@ const eySeg = seg('es');
 let eyeOn = 0, nightEye = 1, hasEye = false;
 // the camera part only makes sense in automatic mode, on a board that has the camera
 function showEye() {
-  $('ey').setAttribute('aria-checked', String(!!eyeOn));
+  const f = +$('nf').value || 0, t = +$('nt').value || 0;
+  $('ey-h').textContent = (!eyeOn ? 'Camera nhỏ trên màn không dò người, màn chỉ sáng lên khi chạm.'
+    : eyeOn === 1 ? 'Camera nhỏ trên màn dò chuyển động suốt ngày đêm.'
+    : f === t ? 'Chưa đặt giờ tắt màn ban đêm nên camera sẽ không bật. Đặt hai giờ khác nhau ở mục bên dưới.'
+    : `Camera nhỏ trên màn chỉ bật từ ${f} giờ đến ${t} giờ, ban ngày nghỉ hẳn. Đổi giờ ở mục Tắt màn ban đêm.`)
+    + ' Không lưu hình. Quản trị xem được hình ở trang Camera.';
   $('eye-box').classList.toggle('hidden', !hasEye || !blSeg.get());
   $('ne').setAttribute('aria-checked', String(!!nightEye));
-  $('ne-box').classList.toggle('hidden', !hasEye || !blSeg.get() || !eyeOn);
+  $('ne-box').classList.toggle('hidden', !hasEye || !blSeg.get() || eyeOn !== 1);
   document.querySelectorAll('[data-eye]').forEach((x) => x.classList.toggle('hidden', !eyeOn));
 }
-$('ey').onclick = () => { eyeOn = eyeOn ? 0 : 1; showEye(); };
+// night only: waking the dark screen is all the camera is for, so that part is always on
+const eyMode = seg('ey', (v) => { eyeOn = v; if (v === 2) nightEye = 1; showEye(); });
+$('nf').addEventListener('input', showEye); $('nt').addEventListener('input', showEye);
 $('ne').onclick = () => { nightEye = nightEye ? 0 : 1; showEye(); };
 $('bn').oninput = () => ($('bn-v').textContent = $('bn').value + '%');
 const blSeg = seg('bm', (v) => {
@@ -4701,7 +4766,7 @@ const blSeg = seg('bm', (v) => {
   $('bl-l').textContent = v ? 'Khi đang dùng' : 'Độ sáng';
   document.querySelectorAll('[data-auto]').forEach((x) => x.classList.toggle('hidden', !v));
   $('eye-box').classList.toggle('hidden', !hasEye || !v);
-  $('ne-box').classList.toggle('hidden', !hasEye || !v || !eyeOn);
+  $('ne-box').classList.toggle('hidden', !hasEye || !v || eyeOn !== 1);
 });
 function fillTune() {
   rotSeg.set(cfg.lcd_rot ?? 0); cpuSeg.set(cfg.cpu_mhz ?? 240); txpSeg.set(cfg.wifi_txp ?? 20); vmSeg.set(cfg.view_mode ?? 0); fillHeat(); fillRoam();
@@ -4710,9 +4775,9 @@ function fillTune() {
   const secs = String(cfg.bl_secs ?? 30);
   if (![...$('bls').options].some((o) => o.value === secs)) $('bls').add(new Option(secs + ' giây', secs));
   $('bls').value = secs;
-  eyeOn = cfg.bl_cam ?? 0; nightEye = cfg.night_eye ?? 1; $('bn').value = cfg.bl_near ?? 50; $('bn-v').textContent = $('bn').value + '%'; eySeg.set(cfg.cam_sens ?? 1); showEye();
+  nightEye = cfg.night_eye ?? 1; $('bn').value = cfg.bl_near ?? 50; $('bn-v').textContent = $('bn').value + '%'; eySeg.set(cfg.cam_sens ?? 1);
   $('im').value = cfg.idle_min ?? 0; $('ib').value = cfg.idle_bl ?? 10; $('ib-v').textContent = $('ib').value + '%';
-  $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6;
+  $('nf').value = cfg.night_from ?? 0; $('nt').value = cfg.night_to ?? 6; eyMode.set(cfg.bl_cam ?? 0);
   setPs(cfg.wifi_ps); $('vf').value = cfg.view_fps;
   const res = `${cfg.sub_w}x${cfg.sub_h}`;
   if (![...$('sr').options].some((o) => o.value === res)) $('sr').add(new Option(res.replace('x', '×'), res));
@@ -4933,8 +4998,10 @@ function fillEff(s) {
   $('bl-now').textContent = !e ? '' : s.scr_rest ? 'Màn đang nghỉ' : `Đang sáng ${e.bl_level}%`;
   const y = s.eye;
   if (hasEye !== !!y) { hasEye = !!y; showEye(); }
+  show('eye-row', hasEye);
   $('ey-now').textContent = !y || !y.on ? 'Bấm Áp dụng để bật camera.'
-    : y.held ? 'Máy vừa gặp lỗi nên camera tạm tắt. Tắt công tắc, bấm Áp dụng, rồi bật lại để thử lại.'
+    : y.held ? 'Máy vừa gặp lỗi nên camera tạm tắt. Chọn Tắt, bấm Áp dụng, rồi bật lại để thử lại.'
+    : y.waits ? 'Camera đang nghỉ ban ngày, tới giờ ban đêm sẽ tự bật.'
     : !y.live ? 'Camera đang tạm nghỉ hoặc chưa gửi hình.'
     : y.seen_s == null ? 'Chưa thấy chuyển động nào.'
     : y.seen_s < 5 ? 'Đang có chuyển động.'

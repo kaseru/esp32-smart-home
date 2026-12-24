@@ -20,6 +20,7 @@
 #include "esp_private/mipi_csi_share_hw_ctrl.h"
 #include "esp_private/periph_ctrl.h"
 #include "driver/isp.h"
+#include "driver/jpeg_encode.h"
 #include "hal/dw_gdma_ll.h"
 #include "hal/mipi_csi_brg_ll.h"
 #include "hal/mipi_csi_hal.h"
@@ -188,4 +189,50 @@ const uint8_t *eye_take(void)
     const uint8_t *p = finish();
     spi_flash_op_unlock();
     return p;
+}
+
+// ---- pictures for the web page: RGB888 (B, G, R in memory) -> JPEG in the chip's codec. Only set up while someone looks.
+static jpeg_encoder_handle_t s_jpeg;
+static uint8_t *s_rgb, *s_out;
+static size_t s_rgb_len, s_out_len;
+
+void eye_jpeg_close(void)
+{
+    if (s_jpeg) {
+        jpeg_del_encoder_engine(s_jpeg);
+        s_jpeg = NULL;
+    }
+    free(s_rgb);
+    free(s_out);
+    s_rgb = s_out = NULL;
+}
+
+// The buffer to fill with w * h * 3 bytes, NULL = no memory (then nothing stays allocated).
+uint8_t *eye_jpeg_open(uint32_t w, uint32_t h)
+{
+    jpeg_encode_engine_cfg_t ec = { .timeout_ms = 200 };
+    jpeg_encode_memory_alloc_cfg_t in = { .buffer_direction = JPEG_ENC_ALLOC_INPUT_BUFFER };
+    jpeg_encode_memory_alloc_cfg_t out = { .buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER };
+    s_rgb = jpeg_alloc_encoder_mem(w * h * 3, &in, &s_rgb_len);
+    s_out = jpeg_alloc_encoder_mem(w * h, &out, &s_out_len);
+    if (!s_rgb || !s_out || jpeg_new_encoder_engine(&ec, &s_jpeg) != ESP_OK) {
+        eye_jpeg_close();
+        return NULL;
+    }
+    return s_rgb;
+}
+
+// Length of the JPEG at *out (valid until the next call), 0 = failed.
+uint32_t eye_jpeg(uint32_t w, uint32_t h, uint32_t quality, const uint8_t **out)
+{
+    jpeg_encode_cfg_t c = {
+        .width = w,
+        .height = h,
+        .src_type = JPEG_ENCODE_IN_FORMAT_RGB888,
+        .sub_sample = JPEG_DOWN_SAMPLING_YUV422,
+        .image_quality = quality,
+    };
+    uint32_t n = 0;
+    *out = s_out;
+    return jpeg_encoder_process(s_jpeg, &c, s_rgb, w * h * 3, s_out, s_out_len, &n) == ESP_OK ? n : 0;
 }

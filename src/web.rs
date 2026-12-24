@@ -532,7 +532,7 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
         stack_size: 8192, // measured peak ~3.5 KB (v0.7.0)
         // Stack in internal RAM on both chips: OTA and settings write flash, which turns the cache off, and a
         // PSRAM stack cannot survive that (OTA panicked with one, v0.7.58).
-        max_uri_handlers: 68, // 64 used (v0.7.62: + backup, restore); over the limit start() fails and the panel stays offline
+        max_uri_handlers: 72, // 66 used at most (v0.8.11: + eye.jpg); over the limit start() fails and the panel stays offline
         ..Default::default()
     })?;
 
@@ -790,6 +790,22 @@ pub fn start() -> anyhow::Result<EspHttpServer<'static>> {
                 Ok(())
             }
             None => send(req, 503, "text/plain; charset=utf-8", "Màn hình đang bị khoá (có thể bị treo)".as_bytes()),
+        }
+    })?;
+
+    // The board's own camera, one JPEG per request; 204 = none ready yet. It shows a room: admins only.
+    s.fn_handler("/api/eye.jpg", Method::Get, |req| -> HResult {
+        let Some((req, _)) = admin_who(req)? else { return Ok(()) };
+        match crate::presence::picture() {
+            Ok(Some(jpg)) => {
+                req.into_response(200, None, &[("Content-Type", "image/jpeg"), ("Cache-Control", "no-store")])?.write_all(&jpg)?;
+                Ok(())
+            }
+            Ok(None) => {
+                req.into_response(204, None, &[("Cache-Control", "no-store")])?;
+                Ok(())
+            }
+            Err(e) => send(req, 503, "text/plain; charset=utf-8", e.as_bytes()),
         }
     })?;
 

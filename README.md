@@ -104,7 +104,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   đăng nhập (phiên bằng cookie HttpOnly, mất khi khởi động lại); chưa đặt thì trang mở và hiện cảnh báo.
   API: `GET /api/session`, `POST /api/login`, `POST /api/logout`, `GET /api/status`, `GET|POST /api/config`,
   `POST /api/door` (`open|stop|close`), `POST /api/tune`, `GET|POST /api/nvr`, `POST /api/reboot`,
-  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/cameras` (danh sách kênh + kênh đang xem `current` + kênh trong cài đặt `home`), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
+  `GET /api/log` (log debug lưu trong flash, còn sau khi reset/mất điện; `POST /api/log/clear` để xoá), `GET /api/screen` (ảnh BMP của màn hình thiết bị lúc đó; 503 nếu màn hình bị khoá quá 0,5 s), `GET /api/eye.jpg` (bo P4: một ảnh JPEG 640×360 từ camera gắn trên màn, chỉ tài khoản quản trị; 204 = chưa có ảnh, hỏi lại; ngừng hỏi 5 giây thì thôi tạo ảnh), `GET /api/cameras` (danh sách kênh + kênh đang xem `current` + kênh trong cài đặt `home`), `POST /api/camera` (`{"ch":N}`, đổi kênh ngay không khởi động lại), `GET|POST /api/widgets` (danh sách widget,
   áp dụng ngay), `POST /api/widget` (`{"i":N,"a":"open|stop|close|toggle|on|off"}` hoặc `{"id":"<mã widget>",…}`; mỗi widget có
   `id` ngắn không đổi khi sửa hay đổi thứ tự, tự sinh khi tạo; `/api/door` gửi cho widget
   cửa cuốn đầu tiên; `/api/status` có mảng `widgets` thay cho `door`/`motor`, và `zgw` = `{cfg, up, error, things}`),
@@ -139,7 +139,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
 - **Độ sáng màn hình** (trang Hệ thống › Độ sáng, áp dụng ngay): *Cố định* giữ một mức `bl_level`; *Tự động*
   (`bl_auto`, mặc định tắt) hạ dần xuống `bl_low` % sau `bl_secs` giây không chạm, chạm vào thì sáng lại trong 0,2 giây
   và lần chạm đó vẫn bấm được. `GET /api/status` có `scr_dim`.
-  Bo 7" có camera nhỏ: bật *Sáng hơn khi có người tới gần* (`bl_cam`, mặc định tắt) thì thấy chuyển động màn lên
+  Bo 7" có camera nhỏ: chọn *Tự sáng khi có người tới gần* (`bl_cam`: 0 tắt, mặc định; 1 cả ngày; 2 chỉ trong giờ tắt màn ban đêm, ban ngày camera nghỉ hẳn) thì thấy chuyển động màn lên
   `bl_near` %, hết chuyển động `bl_secs` giây thì tối lại; độ nhạy `cam_sens` 0–2. Chỉ so độ sáng trung bình của 40×22
   ô, không lưu, không gửi hình. Camera bắt đầu 30 giây sau khi khởi động và tự nghỉ nếu lần chạy trước bị treo.
   Trạng thái ở `eye` trong `/api/status`. *Ban đêm tự sáng khi có người tới gần* (`night_eye`, mặc định bật): trong giờ
