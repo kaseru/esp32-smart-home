@@ -2154,7 +2154,7 @@ $('pv-live').onclick = () => {
 // gdK: tiles of every template (kept on the device or edited here), gdDirty: templates edited since the last save
 let gd = null, gdL = null, gdI = -1, gdK = {}, gdDirty = new Set();
 const GD_TPLN = { F: 'Camera lớn, 4 ô bên phải, hàng 8 nút', G: 'Camera nhỏ, 3 cột bên phải, 2 hàng bên dưới' };
-const GD_KH = { fx: 'Giá ngoại tệ, vàng, bạc so với hôm trước, tiền ảo so với 24 giờ trước. Chạm để xem cả bảng giá.',
+const GD_KH = { fx: 'Giá ngoại tệ, vàng, bạc trong nước so với hôm trước, tiền ảo so với 24 giờ trước. Chạm để xem cả bảng giá.',
   stk: 'Giá hoặc điểm, mức thay đổi so với tham chiếu. Chạm để xem giá trần, giá sàn và biểu đồ 30 phiên.',
   wx: 'Nhiệt độ, trời, cao và thấp trong ngày, chất lượng không khí (mặt cười đến mặt mếu kèm chỉ số AQI). Ô từ 3×2 có thêm khả năng mưa theo giờ, độ ẩm, gió. Chạm để xem chi tiết và 7 ngày tới.',
   clk: 'Giờ có giây, thứ, ngày và ngày âm lịch. Chạm để mở lịch tháng, ngày lễ và sự kiện.', dev: 'Mọi số đo của một thiết bị trong một ô, ví dụ nhiệt độ và độ ẩm.', sys: 'Wi‑Fi, CPU, RAM, nhiệt độ chip, fps camera.', rule: 'Danh sách kịch bản, chạm để bật hoặc tắt.',

@@ -229,8 +229,7 @@ fn one(c: &mut Canvas, k: &Face, r: Rect, kind: &str, l: &Line, transfer: bool, 
             let rows = match r.change {
                 _ if coin => [("Cao 24 giờ", r.hi), ("Thấp 24 giờ", r.lo)].into_iter().filter(|r| r.1 > 0.0).collect(),
                 _ if r.cash > 0.0 => vec![("Mua vào", r.cash), ("Bán ra", r.sell)],
-                Some(c) => vec![("7:00 sáng", r.sell - c)],
-                None => vec![],
+                _ => vec![],
             };
             let step = ((bottom - top) / 2).min(44);
             for (i, (label, v)) in rows.into_iter().enumerate() {
@@ -573,7 +572,7 @@ pub fn paint_metals(c: &mut Canvas, k: &Skin, codes: &[String]) {
             change_right(c, &k.small, right, base + 13, l, col);
         }
     }
-    let foot = "Trong nước theo Phú Quý (hoặc PNJ), so với hôm trước. Thế giới theo gold-api.com, so với 7:00 sáng.";
+    let foot = "Trong nước theo Phú Quý (hoặc PNJ), so với hôm trước. Thế giới theo gold-api.com, giá lúc hỏi.";
     put(c, &k.small, tx, y + h - 14, &fit(&k.small, foot, right - tx), k.muted);
 }
 

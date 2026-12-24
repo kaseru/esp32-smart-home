@@ -3,8 +3,8 @@
 //! - Rates: Vietcombank's table as JSON, with the one of the working day before for the change; its public XML when
 //!   that fails (no change then). Every 30 minutes from 8:00 to 17:00, else every 3 hours.
 //! - Gold and silver: Phú Quý's price page, with the one of the day before for the change; PNJ (gold only, no change)
-//!   when that fails. The world's prices from gold-api.com, against the ones at 0:00 UTC in the files of
-//!   fawazahmed0/currency-api. Every 30 minutes from 8:00 to 20:00, else every 3 hours.
+//!   when that fails. Every 30 minutes from 8:00 to 20:00, else every 3 hours. The world's prices from gold-api.com,
+//!   as they are at that moment (it has no change). Every 5 minutes.
 //! - Crypto: Binance against USDT, with the change of the last 24 hours; CoinGecko when that fails. Every 5 minutes.
 //! - Prices: VPS price board, every 3 minutes while the market is open and once more at 15:10; VNDirect when that
 //!   fails. The daily closes of the chart come from VNDirect, once a day.
@@ -421,7 +421,7 @@ pub fn note(kind: &str, codes: &[String]) -> Option<(String, bool)> {
     let since = |at: i64| Some((format!("lúc {}", stamp(at, now)), true));
     if kind == "fx" {
         // asked for every few minutes: there is no moment that an answer was due at
-        let late = |t: usize| t == COIN && d.tables[t].at > 0 && now - d.tables[t].at > 20 * 60;
+        let late = |t: usize| (t == COIN || t == WORLD) && d.tables[t].at > 0 && now - d.tables[t].at > 20 * 60;
         return tables(codes).filter(|t| late(*t) || old(d.tables[*t].at, &d.tables[*t].err, fx_tick(now, *t))).map(|t| d.tables[t].at).min().and_then(since);
     }
     if d.stk_at == 0 {
@@ -482,7 +482,7 @@ fn clock(now: i64) -> Clock {
 /// The last moment, now or before, at which this table had to be asked for.
 fn fx_tick(now: i64, table: usize) -> i64 {
     let t = now.rem_euclid(DAY);
-    if table == COIN {
+    if table == COIN || table == WORLD {
         return now - t.rem_euclid(300);
     }
     let end = if table == BANK { hm(17, 0) } else { hm(20, 0) };
@@ -791,24 +791,7 @@ fn fetch_world(now: i64) -> Result<(), String> {
         let v = number_after(&body, "\"price\":").ok_or_else(|| format!("Không đọc được giá thế giới của {WHO}"))?;
         t.push(metal_rate(code, 0.0, v));
     }
-    drop(c);
-    // the file of a day has the prices at its start, in UTC
-    let day = jdn(now - 7 * 3600);
-    let mut before = DATA.lock().unwrap().tables[WORLD].before.take().filter(|b| b.0 == day);
-    if before.is_none() {
-        let (y, m, d, _) = lunar::from_jd(day);
-        let mut c = Client::new("jsDelivr");
-        let mut ask = |code: &str| {
-            let url = format!("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@{y}-{m:02}-{d:02}/v1/currencies/{}.min.json", code.to_lowercase());
-            let v = number_after(&page(&mut c, "jsDelivr", &url, 32 * 1024)?, "\"usd\":").ok_or("không có giá")?;
-            Ok::<_, String>((code.to_string(), v))
-        };
-        match ask("XAU").and_then(|g| Ok(vec![g, ask("XAG")?])) {
-            Ok(v) => before = Some((day, v)),
-            Err(e) => log::warn!("gold: world's prices at 0:00 UTC: {e}"),
-        }
-    }
-    put_table(WORLD, t, before, now);
+    put_table(WORLD, t, None, now);
     Ok(())
 }
 

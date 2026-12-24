@@ -172,7 +172,7 @@ Firmware cho bo **zhengchen-1.54tft-wifi** (ESP32-S3R8, 16 MB flash, 8 MB PSRAM,
   tiền, vàng, bạc, tiền ảo và 10 mã cho cả màn), mặc định USD và VN-Index. Chạm thẻ thì mở trang chi tiết: bảng tỷ giá, bảng giá vàng, bạc, bảng tiền ảo, hoặc danh sách mã kèm biểu đồ 30 phiên.
   Tỷ giá lấy từ Vietcombank (30 phút một lần từ 8:00 đến 17:00, ngoài giờ 3 giờ một lần). Vàng miếng SJC,
   nhẫn, vàng trang sức, bạc lấy từ trang giá của Phú Quý (nghìn đồng một lượng, so với hôm trước; lỗi thì hỏi PNJ, chỉ có vàng),
-  giá thế giới từ gold-api.com (USD/ounce, so với 7:00 sáng), 30 phút một lần từ 8:00 đến 20:00. Tiền ảo (10 đồng, USD, thay đổi
+  30 phút một lần từ 8:00 đến 20:00. Giá thế giới từ gold-api.com (USD/ounce, đúng giá lúc hỏi, không có tăng giảm), 5 phút một lần. Tiền ảo (10 đồng, USD, thay đổi
   trong 24 giờ) lấy từ Binance 5 phút một lần, lỗi thì hỏi CoinGecko. Giá cổ phiếu và chỉ số từ VPS (3 phút một
   lần trong phiên), lịch sử và nguồn dự phòng từ VNDirect. Đây là các địa chỉ không có tài liệu công khai, có thể đổi bất cứ
   lúc nào. Mã đã chọn được gửi tới VPS và VNDirect. Lỗi thì thẻ giữ số cũ kèm giờ lấy, thử lại sau 5 phút rồi giãn dần tới 1 giờ.

@@ -99,7 +99,6 @@ fn metals(t: &mut T) {
     let m = |c: &str| market::lines("fx", &codes(&[c]), false).remove(0);
     let good = json!({ "pq": pq("08:15 23/12/2026", "13,450,000", "155,900"), "pq_before": pq("", "13,500,000", "154,900"),
         "XAU": { "name": "Gold", "price": 3577.8, "symbol": "XAU" }, "XAG": { "price": 40.893 },
-        "xau0": { "date": "2026-12-23", "xau": { "usdc": 1.0, "usd": 3589.8 } }, "xag0": { "xag": { "usd": 40.5 } },
         "pnj": { "data": [{ "masp": "SJC", "giaban": 13460, "giamua": 13050 }, { "masp": "N24K", "giaban": 12900, "giamua": 12450 }, { "masp": "RAW", "giaban": "", "giamua": 1 }] } });
     layout(&["SJC"], &[], false);
     let mut p = sim::Panel::new();
@@ -107,23 +106,29 @@ fn metals(t: &mut T) {
     let asked = run(&mut p, at(2, 9, 5));
     t.eq("no bank for gold", count(&asked, "vietcombank"), 0);
     t.eq("the day before the page's", count(&asked, "XemLai?date=2026-12-22"), 1);
-    t.eq("0:00 UTC", count(&asked, "@2026-12-23/"), 2);
+    t.eq("nothing but the two pages of the shop and the two prices", asked.len(), 4);
     let l = m("SJC");
     t.eq("gold bar", (l.name, l.price, l.buy, l.diff, l.pct, l.trend), ("Vàng SJC".into(), "134.500".into(), "130.000".into(), "-500".into(), "-0,37%".into(), Trend::Down));
     t.eq("ring, jewellery", (m("NHAN").price, m("24K").price), ("133.500".into(), "132.000".into()));
     let l = m("BAC");
     t.eq("silver", (l.price, l.buy, l.diff), ("1.559".into(), "1.512".into(), "+10".into()));
     let l = m("XAU");
-    t.eq("world gold", (l.price, l.buy, l.diff, l.pct), ("3.578".into(), "–".into(), "-12".into(), "-0,33%".into()));
-    t.eq("world silver", (m("XAG").price, m("XAG").diff), ("40,89".into(), "+0,39".into()));
-    t.eq("9:30", run(&mut p, at(2, 9, 30)).len(), 3);
-    t.eq("19:30", run(&mut p, at(2, 19, 30)).len(), 3);
-    t.eq("20:00, then 23:00", (run(&mut p, at(2, 20, 0)).len(), run(&mut p, at(2, 22, 59)).len(), run(&mut p, at(2, 23, 0)).len()), (3, 0, 3));
+    t.eq("world gold", (l.price, l.buy, l.diff, l.pct), ("3.578".into(), "–".into(), String::new(), String::new()));
+    t.eq("world silver", (m("XAG").price, m("XAG").diff), ("40,89".into(), String::new()));
+    // the world's every 5 minutes, day and night, always the price of the moment
+    let mut ask = |h, m| { let a = run(&mut p, at(2, h, m)); (count(&a, "phuquygroup"), count(&a, "gold-api")) };
+    t.eq("9:09, 9:10, 9:30", (ask(9, 9), ask(9, 10), ask(9, 30)), ((0, 0), (0, 2), (1, 2)));
+    let mut w = good.clone();
+    w["XAU"]["price"] = json!(3601.2);
+    web(w);
+    t.eq("19:30, 20:00", (ask(19, 30), ask(20, 0)), ((1, 2), (1, 2)));
+    t.eq("22:59, 23:00", (ask(22, 59), ask(23, 0)), ((0, 2), (1, 2)));
+    t.eq("the new price", (m("XAU").price, m("XAU").pct), ("3.601".into(), String::new()));
+    web(good.clone());
     // the page is still yesterday's in the morning
     let mut p = sim::Panel::new();
     let asked = run(&mut p, at(3, 5, 0));
     t.eq("5:00: the day before the page's", count(&asked, "XemLai?date=2026-12-22"), 1);
-    t.eq("5:00: the day in UTC", count(&asked, "@2026-12-23/"), 2);
     // the shop fails: PNJ, without silver and change
     for broken in [json!(503), json!("<html>"), Value::Null] {
         let mut p = sim::Panel::new();
@@ -147,13 +152,6 @@ fn metals(t: &mut T) {
     let of = |c: &str| market::note("fx", &codes(&[c])).map(|n| n.0);
     t.eq("only the world's is old", (of("USD"), of("SJC"), of("XAU"), m("XAU").price), (None, None, Some("lúc 09:05".into()), "3.578".into()));
     t.eq("said for the mixed tile", market::note("fx", &codes(&["USD", "XAU"])).map(|n| n.0), Some("lúc 09:05".into()));
-    // no price at 0:00 UTC: no change
-    let mut p = sim::Panel::new();
-    let mut w = good.clone();
-    w["xau0"] = json!(404);
-    web(w);
-    run(&mut p, at(2, 9, 5));
-    t.eq("without a change", (m("XAU").price, m("XAU").pct), ("3.578".into(), String::new()));
 }
 
 fn coins(t: &mut T) {
