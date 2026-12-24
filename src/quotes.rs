@@ -119,13 +119,15 @@ fn title(kind: &str) -> &'static str {
     match kind {
         "fx" => "Tỷ giá",
         "metal" => "Vàng, bạc",
+        "coin" => "Tiền ảo",
         _ => "Chứng khoán",
     }
 }
 
-/// The tile's own: the metals alone are no exchange rates.
+/// The tile's own: metals or crypto alone are no exchange rates.
 fn tile_title(kind: &str, lines: &[Line]) -> &'static str {
-    title(if kind == "fx" && lines.iter().all(|l| market::metal(&l.code).is_some()) { "metal" } else { kind })
+    let first = lines.first().map_or("fx", |l| market::group(&l.code));
+    title(if kind == "fx" && lines.iter().all(|l| market::group(&l.code) == first) { first } else { kind })
 }
 
 /// The tile on `r`, whose surface is there already. `cells` = its size in cells.
@@ -192,7 +194,9 @@ fn one(c: &mut Canvas, k: &Face, r: Rect, kind: &str, l: &Line, transfer: bool, 
         return;
     }
     let metal = market::metal(&l.code).filter(|_| kind == "fx");
+    let coin = kind == "fx" && market::group(&l.code) == "coin";
     let name = match metal {
+        None if coin => format!("{}, USD", l.name),
         // the time of an old price needs the room
         Some(m) if note.is_none() => format!("{}, {}", l.name, m.3.replace("nghìn đồng", "nghìn")),
         Some(_) => l.name.clone(),
@@ -220,9 +224,10 @@ fn one(c: &mut Canvas, k: &Face, r: Rect, kind: &str, l: &Line, transfer: bool, 
     let (top, bottom) = (y + 108, y + h - 16);
     if kind == "fx" {
         let Some(r) = market::rate_of(&l.code) else { return };
-        if metal.is_some() {
+        if metal.is_some() || coin {
             // the world's price has no other side
             let rows = match r.change {
+                _ if coin => [("Cao 24 giờ", r.hi), ("Thấp 24 giờ", r.lo)].into_iter().filter(|r| r.1 > 0.0).collect(),
                 _ if r.cash > 0.0 => vec![("Mua vào", r.cash), ("Bán ra", r.sell)],
                 Some(c) => vec![("7:00 sáng", r.sell - c)],
                 None => vec![],
@@ -277,7 +282,7 @@ fn rows(c: &mut Canvas, k: &Face, r: Rect, kind: &str, lines: &[Line], note: Opt
     let (tx, right) = (x + pad, x + w - pad);
     // with room: what the bank or the shop pays for it too, else the percent
     let small = |t: fn(&Line) -> &str| lines.iter().map(|l| k.small.text_width(t(l))).max().unwrap_or(0);
-    let buys = tall && kind == "fx" && small(|l| &l.name) + small(|l| &l.buy) + small(|l| &l.price) + ARROW + 34 <= right - tx;
+    let buys = tall && kind == "fx" && lines.iter().any(|l| l.known && l.buy != "–") && small(|l| &l.name) + small(|l| &l.buy) + small(|l| &l.price) + ARROW + 34 <= right - tx;
     let head = if tall { 36 } else { 6 };
     let foot = if note.is_some() && (buys || !tall) { 24 } else { 6 };
     let step = ((h - head - foot) / lines.len() as i32).min(52);
@@ -373,8 +378,8 @@ fn chart(c: &mut Canvas, r: Rect, pts: &[f32], re: Option<f32>, col: u16, line: 
 
 // ---------------------------------------------------------------- full-screen pages
 
-/// Buttons in the header: prices, rates, metals.
-pub const TABS: [Rect; 3] = [(16, 10, 150, 44), (174, 10, 94, 44), (276, 10, 122, 44)];
+/// Buttons in the header: prices, rates, metals, crypto.
+pub const TABS: [Rect; 4] = [(16, 10, 150, 44), (174, 10, 94, 44), (276, 10, 122, 44), (406, 10, 104, 44)];
 const LEFT: Rect = (16, 66, 392, 526);
 const RIGHT: Rect = (420, 66, SW - 420 - 16, 526);
 
@@ -385,35 +390,37 @@ pub fn share_row(i: usize) -> Rect {
 }
 
 fn header(c: &mut Canvas, k: &Skin, kind: &str, codes: &[String]) {
-    for (r, (t, name)) in TABS.into_iter().zip(["stk", "fx", "metal"].map(|k| (k, title(k)))) {
+    for (r, (t, name)) in TABS.into_iter().zip(["stk", "fx", "metal", "coin"].map(|k| (k, title(k)))) {
         let (bg, fg) = if t == kind { (k.today[0], k.today[1]) } else { (k.btn, k.fg) };
         c.round_rect(r.0, r.1, r.2, r.3, k.radius * 5 / 7, bg);
         c.text_center(&k.text, r.0 + r.2 / 2, r.1 + (r.3 - k.text.line_height as i32) / 2, name, fg);
     }
     let from = match kind {
-        "fx" => "nguồn Vietcombank",
-        "metal" => "nguồn Phú Quý, PNJ",
-        _ => "nguồn VPS, VNDirect",
+        "fx" => "Vietcombank",
+        "metal" => "Phú Quý",
+        "coin" => "Binance",
+        _ => "VPS",
     };
-    let kind = if kind == "metal" { "fx" } else { kind };
+    let kind = if kind == "stk" { kind } else { "fx" };
     let Some(at) = market::taken(kind, codes) else { return };
     let note = market::note(kind, codes);
     let old = note.as_ref().is_some_and(|n| n.1);
-    let mut t = format!("Cập nhật {at}, {from}");
-    if let Some((n, false)) = note {
-        t = format!("{n}, {from}");
-    }
-    c.text(&k.small, 412, 25, &fit(&k.small, &t, 288), if old { k.stale } else { k.muted });
+    let t = match note {
+        Some((n, false)) => n,
+        _ => format!("{at}, {from}"),
+    };
+    c.text(&k.small, 522, 25, &fit(&k.small, &t, 178), if old { k.stale } else { k.muted });
 }
 
 /// Said instead of the values.
 fn empty(c: &mut Canvas, k: &Skin, kind: &str, codes: &[String]) {
-    let e = market::error(if kind == "metal" { "fx" } else { kind }, codes);
+    let e = market::error(if kind == "stk" { kind } else { "fx" }, codes);
     let msg = if codes.is_empty() {
         match kind {
             "stk" => "Chưa có thẻ Chứng khoán trên màn. Thêm ở trang web, mục Màn hình 7\".",
-            "fx" => "Chưa có ngoại tệ nào trên màn. Thêm vào thẻ Tỷ giá, giá vàng ở trang web, mục Màn hình 7\".",
-            _ => "Chưa có vàng, bạc trên màn. Thêm vào thẻ Tỷ giá, giá vàng ở trang web, mục Màn hình 7\".",
+            "fx" => "Chưa có ngoại tệ nào trên màn. Thêm vào thẻ Tỷ giá, vàng, tiền ảo ở trang web, mục Màn hình 7\".",
+            "coin" => "Chưa có tiền ảo nào trên màn. Thêm vào thẻ Tỷ giá, vàng, tiền ảo ở trang web, mục Màn hình 7\".",
+            _ => "Chưa có vàng, bạc trên màn. Thêm vào thẻ Tỷ giá, vàng, tiền ảo ở trang web, mục Màn hình 7\".",
         }
         .into()
     } else if e.is_empty() {
@@ -494,7 +501,7 @@ pub fn paint_shares(c: &mut Canvas, k: &Skin, codes: &[String], sel: usize) {
 
 /// The bank's whole table, the picked currencies first.
 pub fn paint_rates(c: &mut Canvas, k: &Skin, codes: &[String]) {
-    let codes: Vec<String> = codes.iter().filter(|c| market::metal(c).is_none()).cloned().collect();
+    let codes: Vec<String> = codes.iter().filter(|c| market::group(c) == "fx").cloned().collect();
     header(c, k, "fx", &codes);
     let mut all = market::rates();
     if all.is_empty() || codes.is_empty() {
@@ -531,7 +538,7 @@ pub fn paint_rates(c: &mut Canvas, k: &Skin, codes: &[String]) {
 
 /// All gold and silver prices, the picked ones brighter.
 pub fn paint_metals(c: &mut Canvas, k: &Skin, codes: &[String]) {
-    let codes: Vec<String> = codes.iter().filter(|c| market::metal(c).is_some()).cloned().collect();
+    let codes: Vec<String> = codes.iter().filter(|c| market::group(c) == "metal").cloned().collect();
     header(c, k, "metal", &codes);
     let all = market::METALS.map(|m| m.0.to_string());
     let lines = market::lines("fx", &all, false);
@@ -566,6 +573,44 @@ pub fn paint_metals(c: &mut Canvas, k: &Skin, codes: &[String]) {
             change_right(c, &k.small, right, base + 13, l, col);
         }
     }
-    let foot = "Trong nước so với hôm trước. Thế giới theo gold-api.com, so với 7:00 sáng.";
+    let foot = "Trong nước theo Phú Quý (hoặc PNJ), so với hôm trước. Thế giới theo gold-api.com, so với 7:00 sáng.";
     put(c, &k.small, tx, y + h - 14, &fit(&k.small, foot, right - tx), k.muted);
+}
+
+/// All crypto prices, the picked ones brighter.
+pub fn paint_coins(c: &mut Canvas, k: &Skin, codes: &[String]) {
+    let codes: Vec<String> = codes.iter().filter(|c| market::group(c) == "coin").cloned().collect();
+    header(c, k, "coin", &codes);
+    let all = market::COINS.map(|m| m.0.to_string());
+    let lines = market::lines("fx", &all, false);
+    if codes.is_empty() || !lines.iter().any(|l| l.known) {
+        return empty(c, k, "coin", &codes);
+    }
+    let (x, y, w, h) = (LEFT.0, LEFT.1, SW - 2 * LEFT.0, LEFT.3);
+    c.round_rect(x, y, w, h, k.radius, k.card);
+    let (tx, right) = (x + 22, x + w - 22);
+    let cols = [right - 500, right - 350, right - 200, right];
+    for (cx, t) in cols.into_iter().zip(["Thấp 24 giờ", "Cao 24 giờ", "Giá (USD)", "Thay đổi 24 giờ"]) {
+        put_right(c, &k.small, cx, y + 30, t, k.muted);
+    }
+    let step = (h - 42 - 34) / lines.len() as i32;
+    for (i, (l, m)) in lines.iter().zip(&market::COINS).enumerate() {
+        let top = y + 42 + i as i32 * step;
+        let base = top + step / 2 + 7;
+        c.fill(tx, top, right - tx, 1, k.btn);
+        put(c, &k.text, tx, base, m.0, if codes.contains(&l.code) { k.fg } else { k.muted });
+        if m.0 != m.1 {
+            put(c, &k.small, tx + 74, base, m.1, k.muted);
+        }
+        let Some(r) = market::rate_of(&l.code) else {
+            put_right(c, &k.text, cols[2], base, &l.price, k.muted);
+            continue;
+        };
+        for (cx, v) in cols.into_iter().zip([r.lo, r.hi]).filter(|c| c.1 > 0.0) {
+            put_right(c, &k.small, cx, base, &market::rate_full(v), k.muted);
+        }
+        put_right(c, &k.text, cols[2], base, &market::rate_full(r.sell), k.fg);
+        change_right(c, &k.text, right, base, l, k.trend[l.trend as usize]);
+    }
+    put(c, &k.small, tx, y + h - 13, "Giá theo Binance, khi lỗi thì theo CoinGecko.", k.muted);
 }

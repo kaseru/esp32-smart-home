@@ -1,10 +1,11 @@
-//! Exchange rates, gold, silver and stock prices for the 7" tiles and their page (quotes.rs draws them).
+//! Exchange rates, gold, silver, crypto and stock prices for the 7" tiles and their page (quotes.rs draws them).
 //!
 //! - Rates: Vietcombank's table as JSON, with the one of the working day before for the change; its public XML when
 //!   that fails (no change then). Every 30 minutes from 8:00 to 17:00, else every 3 hours.
 //! - Gold and silver: Phú Quý's price page, with the one of the day before for the change; PNJ (gold only, no change)
 //!   when that fails. The world's prices from gold-api.com, against the ones at 0:00 UTC in the files of
 //!   fawazahmed0/currency-api. Every 30 minutes from 8:00 to 20:00, else every 3 hours.
+//! - Crypto: Binance against USDT, with the change of the last 24 hours; CoinGecko when that fails. Every 5 minutes.
 //! - Prices: VPS price board, every 3 minutes while the market is open and once more at 15:10; VNDirect when that
 //!   fails. The daily closes of the chart come from VNDirect, once a day.
 //!
@@ -25,7 +26,7 @@ use crate::https::Client;
 use crate::{air, grid, lunar, rules};
 
 /// Different codes on the whole screen.
-pub const MAX_FX: usize = 12;
+pub const MAX_FX: usize = 16;
 pub const MAX_STK: usize = 10;
 /// Closes on the chart.
 pub const CHART: usize = 30;
@@ -69,6 +70,29 @@ pub fn metal(code: &str) -> Option<&'static (&'static str, &'static str, &'stati
     METALS.iter().find(|m| m.0 == code)
 }
 
+/// Crypto, on the same tile: code, name, name at CoinGecko. Prices in USD.
+pub const COINS: [(&str, &str, &str); 10] = [
+    ("BTC", "Bitcoin", "bitcoin"),
+    ("ETH", "Ethereum", "ethereum"),
+    ("BNB", "BNB", "binancecoin"),
+    ("SOL", "Solana", "solana"),
+    ("XRP", "XRP", "ripple"),
+    ("DOGE", "Dogecoin", "dogecoin"),
+    ("ADA", "Cardano", "cardano"),
+    ("TRX", "TRON", "tron"),
+    ("LTC", "Litecoin", "litecoin"),
+    ("LINK", "Chainlink", "chainlink"),
+];
+
+/// Which page a code of the rate tile is on: "fx", "metal", "coin".
+pub fn group(code: &str) -> &'static str {
+    match table_of(code) {
+        BANK => "fx",
+        COIN => "coin",
+        _ => "metal",
+    }
+}
+
 /// Code (as VNDirect has it), name, number at VPS.
 pub const INDEXES: [(&str, &str, &str); 4] = [("VNINDEX", "VN-Index", "10"), ("VN30", "VN30", "11"), ("HNX", "HNX-Index", "02"), ("UPCOM", "UPCoM", "03")];
 
@@ -79,7 +103,7 @@ fn index(code: &str) -> Option<&'static (&'static str, &'static str, &'static st
 /// A code that a tile may hold; whether such a share exists is only known by asking (`check`).
 pub fn valid(kind: &str, code: &str) -> bool {
     match kind {
-        "fx" => metal(code).is_some() || CURRENCIES.iter().any(|c| c.0 == code),
+        "fx" => table_of(code) != BANK || CURRENCIES.iter().any(|c| c.0 == code),
         _ => index(code).is_some() || ((3..=8).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())),
     }
 }
@@ -97,8 +121,11 @@ pub struct Rate {
     pub cash: f32,
     pub transfer: f32,
     pub sell: f32,
-    /// Selling price, against the (working) day before.
+    /// Selling price, against the (working) day before; crypto: 24 hours before.
     pub change: Option<f32>,
+    /// Highest and lowest of the last 24 hours, crypto only; 0 = not known.
+    pub hi: f32,
+    pub lo: f32,
 }
 
 /// Prices in thousand VND, indexes in points.
@@ -182,22 +209,24 @@ struct Table {
     before: Option<(i64, Vec<(String, f32)>)>,
 }
 
-/// Places in `Data::tables`: the bank, the gold shop, the world's prices.
+/// Places in `Data::tables`: the bank, the gold shop, the world's prices, crypto.
 const BANK: usize = 0;
 const SHOP: usize = 1;
 const WORLD: usize = 2;
+const COIN: usize = 3;
 
 fn table_of(code: &str) -> usize {
     match code {
         "XAU" | "XAG" => WORLD,
         c if metal(c).is_some() => SHOP,
+        c if COINS.iter().any(|x| x.0 == c) => COIN,
         _ => BANK,
     }
 }
 
 #[derive(Default)]
 struct Data {
-    tables: [Table; 3],
+    tables: [Table; 4],
     quotes: Vec<Quote>,
     stk_at: i64,
     stk_err: String,
@@ -209,7 +238,7 @@ struct Data {
 }
 
 static DATA: Mutex<Data> = Mutex::new(Data {
-    tables: [const { Table { rates: Vec::new(), at: 0, err: String::new(), before: None } }; 3],
+    tables: [const { Table { rates: Vec::new(), at: 0, err: String::new(), before: None } }; 4],
     quotes: Vec::new(),
     stk_at: 0,
     stk_err: String::new(),
@@ -265,12 +294,12 @@ pub fn figure(v: f32, dec: usize) -> String {
 
 /// Short enough for a tile: no decimals from 1000 on.
 fn rate(v: f32) -> String {
-    if v <= 0.0 { "–".into() } else { figure(v, if v >= 1000.0 { 0 } else if v >= 100.0 { 1 } else { 2 }) }
+    if v <= 0.0 { "–".into() } else { figure(v, if v >= 1000.0 { 0 } else if v >= 100.0 { 1 } else if v >= 1.0 { 2 } else { 4 }) }
 }
 
 /// As the bank's table has it.
 pub fn rate_full(v: f32) -> String {
-    if v <= 0.0 { "–".into() } else { figure(v, if v.fract() == 0.0 { 0 } else { 2 }) }
+    if v <= 0.0 { "–".into() } else { figure(v, if v.fract() == 0.0 { 0 } else if v >= 1.0 { 2 } else { 4 }) }
 }
 
 fn signed(v: f32, dec: usize) -> String {
@@ -330,7 +359,7 @@ fn line_of(d: &Data, kind: &str, code: &str, transfer: bool) -> Line {
             l.buy = rate(if transfer { r.transfer } else { r.cash });
             if let Some(c) = r.change.filter(|_| r.sell > 0.0) {
                 l.trend = Trend::of(c);
-                l.diff = signed(c, if r.sell >= 1000.0 { 0 } else { 2 });
+                l.diff = signed(c, if r.sell >= 1000.0 { 0 } else if r.sell >= 1.0 { 2 } else { 4 });
                 l.pct = signed(c / (r.sell - c) * 100.0, 2) + "%";
             }
         }
@@ -355,7 +384,7 @@ pub fn lines(kind: &str, codes: &[String], transfer: bool) -> Vec<Line> {
 
 /// The tables that `codes` are in.
 fn tables(codes: &[String]) -> impl Iterator<Item = usize> + '_ {
-    (BANK..=WORLD).filter(|t| codes.iter().any(|c| table_of(c) == *t))
+    (BANK..=COIN).filter(|t| codes.iter().any(|c| table_of(c) == *t))
 }
 
 pub fn error(kind: &str, codes: &[String]) -> String {
@@ -391,7 +420,9 @@ pub fn note(kind: &str, codes: &[String]) -> Option<(String, bool)> {
     let old = |at: i64, err: &str, tick: i64| at > 0 && (!err.is_empty() || (at < tick && now - tick > 15 * 60));
     let since = |at: i64| Some((format!("lúc {}", stamp(at, now)), true));
     if kind == "fx" {
-        return tables(codes).filter(|t| old(d.tables[*t].at, &d.tables[*t].err, fx_tick(now, *t))).map(|t| d.tables[t].at).min().and_then(since);
+        // asked for every few minutes: there is no moment that an answer was due at
+        let late = |t: usize| t == COIN && d.tables[t].at > 0 && now - d.tables[t].at > 20 * 60;
+        return tables(codes).filter(|t| late(*t) || old(d.tables[*t].at, &d.tables[*t].err, fx_tick(now, *t))).map(|t| d.tables[t].at).min().and_then(since);
     }
     if d.stk_at == 0 {
         return None;
@@ -451,6 +482,9 @@ fn clock(now: i64) -> Clock {
 /// The last moment, now or before, at which this table had to be asked for.
 fn fx_tick(now: i64, table: usize) -> i64 {
     let t = now.rem_euclid(DAY);
+    if table == COIN {
+        return now - t.rem_euclid(300);
+    }
     let end = if table == BANK { hm(17, 0) } else { hm(20, 0) };
     let every = if (hm(8, 0)..end).contains(&t) { hm(0, 30) } else { hm(3, 0) };
     now - (t - hm(8, 0)).rem_euclid(every)
@@ -557,14 +591,14 @@ fn table(rows: impl Iterator<Item = Rate>) -> Vec<Rate> {
 
 fn parse_vcb(body: &[u8]) -> Result<Vec<Rate>, String> {
     let j: VcbTable = serde_json::from_slice(body).map_err(|e| format!("Không đọc được tỷ giá của {VCB} ({e})"))?;
-    Ok(table(j.data.into_iter().map(|r| Rate { cash: money(&r.cash), transfer: money(&r.transfer), sell: money(&r.sell), code: r.currency_code, change: None })))
+    Ok(table(j.data.into_iter().map(|r| Rate { cash: money(&r.cash), transfer: money(&r.transfer), sell: money(&r.sell), code: r.currency_code, ..Rate::default() })))
 }
 
 fn parse_vcb_xml(body: &[u8]) -> Result<Vec<Rate>, String> {
     let text = String::from_utf8_lossy(body);
     let rows = text.split("<Exrate ").skip(1).map(|row| {
         let attr = |k: &str| row.split_once(&format!("{k}=\"")).and_then(|(_, r)| r.split_once('"')).map_or("", |(v, _)| v);
-        Rate { code: attr("CurrencyCode").trim().into(), cash: money(attr("Buy")), transfer: money(attr("Transfer")), sell: money(attr("Sell")), change: None }
+        Rate { code: attr("CurrencyCode").trim().into(), cash: money(attr("Buy")), transfer: money(attr("Transfer")), sell: money(attr("Sell")), ..Rate::default() }
     });
     let t = table(rows);
     if t.is_empty() { Err(format!("Bảng tỷ giá của {VCB} trống")) } else { Ok(t) }
@@ -631,9 +665,9 @@ fn fetch_rates(now: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// `t` with the change against the table of the day before.
+/// `t` with the change against the table of the day before, if there is one.
 fn put_table(place: usize, mut t: Vec<Rate>, before: Option<(i64, Vec<(String, f32)>)>, now: i64) {
-    for r in &mut t {
+    for r in t.iter_mut().filter(|_| before.is_some()) {
         r.change = before.iter().flat_map(|b| &b.1).find(|o| o.0 == r.code).map(|o| ((r.sell - o.1) * 100.0).round() / 100.0);
     }
     let mut d = DATA.lock().unwrap();
@@ -646,7 +680,7 @@ fn put_table(place: usize, mut t: Vec<Rate>, before: Option<(i64, Vec<(String, f
 const PQ: &str = "Phú Quý";
 
 fn metal_rate(code: &str, buy: f32, sell: f32) -> Rate {
-    Rate { code: code.into(), cash: buy, transfer: buy, sell, change: None }
+    Rate { code: code.into(), cash: buy, transfer: buy, sell, ..Rate::default() }
 }
 
 /// The table of Phú Quý's page and its day. The page has VND for a chỉ, a tenth of a lượng.
@@ -775,6 +809,69 @@ fn fetch_world(now: i64) -> Result<(), String> {
         }
     }
     put_table(WORLD, t, before, now);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- crypto
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Ticker {
+    symbol: String,
+    open_price: Num,
+    high_price: Num,
+    low_price: Num,
+    last_price: Num,
+    /// Milliseconds, UTC.
+    close_time: i64,
+}
+
+/// A coin that is no longer traded there keeps its last price for ever: only what is of the last hour counts.
+fn parse_binance(body: &[u8], now: i64) -> Result<Vec<Rate>, String> {
+    let l: Vec<Ticker> = serde_json::from_slice(body).map_err(|e| format!("Không đọc được giá của Binance ({e})"))?;
+    let fresh = (now - 7 * 3600 - 3600) * 1000;
+    let t: Vec<Rate> = l
+        .iter()
+        .filter(|x| x.close_time > fresh && x.last_price.get() > 0.0)
+        .filter_map(|x| {
+            let code = x.symbol.strip_suffix("USDT")?;
+            let (sell, open) = (x.last_price.get(), x.open_price.get());
+            Some(Rate { code: code.into(), sell, change: (open > 0.0).then_some(sell - open), hi: x.high_price.get(), lo: x.low_price.get(), ..Rate::default() })
+        })
+        .collect();
+    if t.is_empty() { Err("Binance không có giá mới".into()) } else { Ok(t) }
+}
+
+#[derive(Deserialize)]
+struct Gecko {
+    usd: f32,
+    #[serde(default)]
+    usd_24h_change: Option<f32>,
+}
+
+fn parse_gecko(body: &[u8]) -> Result<Vec<Rate>, String> {
+    let j: BTreeMap<String, Gecko> = serde_json::from_slice(body).map_err(|e| format!("Không đọc được giá của CoinGecko ({e})"))?;
+    let t: Vec<Rate> = COINS
+        .iter()
+        .filter_map(|c| {
+            let g = j.get(c.2).filter(|g| g.usd > 0.0)?;
+            // percent of the price a day before
+            let change = g.usd_24h_change.filter(|p| *p > -100.0).map(|p| g.usd - g.usd / (1.0 + p / 100.0));
+            Some(Rate { code: c.0.into(), sell: g.usd, change, ..Rate::default() })
+        })
+        .collect();
+    if t.is_empty() { Err("CoinGecko không có giá".into()) } else { Ok(t) }
+}
+
+fn fetch_coins(now: i64) -> Result<(), String> {
+    let list = COINS.map(|c| format!("%22{}USDT%22", c.0)).join(",");
+    let url = format!("https://api.binance.com/api/v3/ticker/24hr?type=MINI&symbols=%5B{list}%5D");
+    let t = page(&mut Client::new("Binance"), "Binance", &url, 16 * 1024).and_then(|b| parse_binance(&b, now)).or_else(|e| {
+        log::warn!("crypto: {e}, asking CoinGecko");
+        let url = format!("https://api.coingecko.com/api/v3/simple/price?ids={}&vs_currencies=usd&include_24hr_change=true", COINS.map(|c| c.2).join(","));
+        parse_gecko(&page(&mut Client::new("CoinGecko"), "CoinGecko", &url, 16 * 1024)?)
+    })?;
+    put_table(COIN, t, None, now);
     Ok(())
 }
 
@@ -1024,7 +1121,7 @@ pub fn check(code: &str) -> Result<bool, String> {
 #[derive(Default)]
 struct Jobs {
     /// In the order of `Data::tables`.
-    fx: [Job; 3],
+    fx: [Job; 4],
     stk: Job,
     hist: Job,
     air: Job,
@@ -1041,10 +1138,9 @@ impl Jobs {
         if fx.is_empty() && stk.is_empty() && home.is_none() {
             return false;
         }
-        // the page of the metals has them all
-        let metals = fx.iter().any(|c| metal(c).is_some());
-        let bank = fx.iter().any(|c| metal(c).is_none());
-        for (t, on, what, fetch) in [(BANK, bank, "rates", fetch_rates as fn(i64) -> Result<(), String>), (SHOP, metals, "gold", fetch_shop), (WORLD, metals, "world gold", fetch_world)] {
+        // each page has all of its kind
+        let [bank, metals, coins] = ["fx", "metal", "coin"].map(|g| fx.iter().any(|c| group(c) == g));
+        for (t, on, what, fetch) in [(BANK, bank, "rates", fetch_rates as fn(i64) -> Result<(), String>), (SHOP, metals, "gold", fetch_shop), (WORLD, metals, "world gold", fetch_world), (COIN, coins, "crypto", fetch_coins)] {
             if on && self.fx[t].due(fx_tick(now, t)) {
                 let e = self.fx[t].done(what, now, fetch(now));
                 DATA.lock().unwrap().tables[t].err = e;
@@ -1132,6 +1228,7 @@ pub fn status_json() -> Value {
     json!({
         "currencies": CURRENCIES.iter().map(|c| json!([c.0, c.1])).collect::<Vec<_>>(),
         "metals": METALS.iter().map(|m| json!([m.0, m.1, m.2, m.3])).collect::<Vec<_>>(),
+        "coins": COINS.iter().map(|c| json!([c.0, c.1])).collect::<Vec<_>>(),
         "indexes": INDEXES.iter().map(|c| json!([c.0, c.1])).collect::<Vec<_>>(),
         "max": { "fx": MAX_FX, "stk": MAX_STK },
         "fx": of("fx"),
@@ -1158,8 +1255,8 @@ pub mod sim {
         }
         /// The pause after an error is over.
         pub fn retry(&mut self) {
-            let Jobs { fx: [a, b, c], stk, hist, air, .. } = &mut self.0;
-            for j in [a, b, c, stk, hist, air] {
+            let Jobs { fx: [a, b, c, e], stk, hist, air, .. } = &mut self.0;
+            for j in [a, b, c, e, stk, hist, air] {
                 j.wait = None;
             }
         }

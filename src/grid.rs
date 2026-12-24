@@ -224,7 +224,7 @@ const KINDS: [KindInfo; 15] = [
     k("in", "Trong nhà", (2, 1), "sensor", (1, 4)),
     k("wx", "Thời tiết ngoài trời", (2, 1), "", (0, 0)),
     k("clk", "Giờ và lịch", (2, 1), "", (0, 0)),
-    k("fx", "Tỷ giá, giá vàng", (1, 1), "", (0, 0)),
+    k("fx", "Tỷ giá, vàng, tiền ảo", (1, 1), "", (0, 0)),
     k("stk", "Chứng khoán", (1, 1), "", (0, 0)),
     k("sys", "Hệ thống", (2, 1), "", (0, 0)),
     k("rule", "Tự động", (2, 2), "", (0, 0)),
@@ -548,7 +548,7 @@ fn check(j: &Value, widgets_exist: bool) -> Result<Layout, String> {
         }
         _ => return Err("Toạ độ không hợp lệ: vĩ độ từ -90 đến 90, kinh độ từ -180 đến 180".into()),
     }
-    for (t, name, max) in [("fx", "loại tiền, vàng, bạc", market::MAX_FX), ("stk", "mã chứng khoán", market::MAX_STK)] {
+    for (t, name, max) in [("fx", "loại tiền, vàng, bạc, tiền ảo", market::MAX_FX), ("stk", "mã chứng khoán", market::MAX_STK)] {
         let n = shown_codes(&l, t).len();
         if widgets_exist && n > max {
             return Err(format!("Cả màn tối đa {max} {name}, đang chọn {n}"));
@@ -2121,7 +2121,11 @@ pub fn tap(x: i32, y: i32) {
         "clk" => detail::open(detail::Page::Calendar),
         "wx" => detail::open(detail::Page::Weather),
         // what the tile shows first
-        "fx" => detail::open(if t.c.first().is_some_and(|c| market::metal(c).is_some()) { detail::Page::Metals } else { detail::Page::Rates }),
+        "fx" => detail::open(match t.c.first().map(|c| market::group(c)) {
+            Some("metal") => detail::Page::Metals,
+            Some("coin") => detail::Page::Coins,
+            _ => detail::Page::Rates,
+        }),
         "stk" => detail::open(detail::Page::Shares),
         _ => {}
     }

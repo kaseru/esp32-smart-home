@@ -25,7 +25,7 @@ pub struct State {
 
 pub static STATE: std::sync::LazyLock<Mutex<State>> = std::sync::LazyLock::new(Default::default);
 
-/// `web` of the scene: "vcb", "vcb_before", "xml", "pq", "pq_before", "pnj", "XAU", "XAG", "xau0", "xag0", "idx", "stk", "bars", "air"; a missing one does not answer.
+/// `web` of the scene: "vcb", "vcb_before", "xml", "pq", "pq_before", "pnj", "XAU", "XAG", "xau0", "xag0", "coins", "gecko", "idx", "stk", "bars", "air"; a missing one does not answer.
 pub mod https {
     pub struct Client(&'static str);
     impl Client {
@@ -42,7 +42,7 @@ pub mod https {
                 assert!(b.len() <= max, "{url}: {} bytes", b.len());
                 return Ok((code, b));
             }
-            let key = if url.contains("exchangerates?date=now") { "vcb" } else if url.contains("exchangerates") { "vcb_before" } else if url.contains("pXML") { "xml" } else if url.contains("XemLai") { "pq_before" } else if url.contains("phuquygroup") { "pq" } else if url.contains("pnj.io") { "pnj" }
+            let key = if url.contains("exchangerates?date=now") { "vcb" } else if url.contains("exchangerates") { "vcb_before" } else if url.contains("pXML") { "xml" } else if url.contains("XemLai") { "pq_before" } else if url.contains("phuquygroup") { "pq" } else if url.contains("coingecko") { "gecko" } else if url.contains("binance") { "coins" } else if url.contains("pnj.io") { "pnj" }
                 else if url.ends_with("XAU") { "XAU" } else if url.ends_with("XAG") { "XAG" } else if url.contains("/xau.min") { "xau0" } else if url.contains("/xag.min") { "xag0" } else if url.contains("getlistindex") { "idx" } else if url.contains("getliststock") { "stk" } else if url.contains("dchart") { "bars" } else { "air" };
             // {code: answer} for the codes asked for
             let v = &s.web[key];

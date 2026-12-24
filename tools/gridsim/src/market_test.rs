@@ -156,6 +156,40 @@ fn metals(t: &mut T) {
     t.eq("without a change", (m("XAU").price, m("XAU").pct), ("3.578".into(), String::new()));
 }
 
+fn coins(t: &mut T) {
+    let m = |c: &str| market::lines("fx", &codes(&[c]), false).remove(0);
+    // local time, as the panel has it, to the milliseconds of Binance
+    let row = |c: &str, open: &str, last: &str, at: i64| json!({ "symbol": format!("{c}USDT"), "openPrice": open, "highPrice": "47525.00000000", "lowPrice": "46132.61000000", "lastPrice": last, "closeTime": (at - 7 * 3600) * 1000 + 1 });
+    let now = at(5, 3, 2);
+    let good = |now: i64| json!([row("BTC", "47303.91000000", "47146.50000000", now), row("DOGE", "0.04993000", "0.04971000", now), row("LTC", "41.59", "42.20", now - 8 * DAY)]);
+    let gecko = json!({ "bitcoin": { "usd": 47063, "usd_24h_change": -0.4 }, "dogecoin": { "usd": 0.049636, "usd_24h_change": null } });
+    layout(&["BTC", "DOGE", "LTC"], &[], false);
+    let mut p = sim::Panel::new();
+    web(json!({ "coins": good(now), "gecko": gecko }));
+    let asked = run(&mut p, now);
+    t.eq("only Binance, at night too", (asked.len(), count(&asked, "binance")), (1, 1));
+    let l = m("BTC");
+    t.eq("bitcoin", (l.name, l.price, l.buy, l.diff, l.pct, l.trend), ("BTC".into(), "47.146".into(), "–".into(), "-157".into(), "-0,33%".into(), Trend::Down));
+    t.eq("small price", (m("DOGE").price, m("DOGE").diff, m("DOGE").pct), ("0,0497".into(), "-0,0002".into(), "-0,44%".into()));
+    t.eq("no longer traded", (m("LTC").known, m("LTC").price), (false, "–".into()));
+    t.eq("3:04 nothing", run(&mut p, at(5, 3, 4)).len(), 0);
+    web(json!({ "coins": good(at(5, 3, 5)) }));
+    t.eq("3:05", run(&mut p, at(5, 3, 5)).len(), 1);
+    // both fail: the old price, with its time
+    web(json!({}));
+    t.eq("asks both", run(&mut p, at(5, 3, 10)).len(), 2);
+    t.eq("old price", (m("BTC").price, market::note("fx", &codes(&["BTC"])).map(|n| n.0)), ("47.146".into(), Some("lúc 03:05".into())));
+    for broken in [json!(451), json!("<html>"), json!([]), good(now - DAY)] {
+        let mut p = sim::Panel::new();
+        web(json!({ "coins": broken, "gecko": gecko }));
+        run(&mut p, now);
+        t.eq("from CoinGecko", (m("BTC").price, m("BTC").pct, m("DOGE").price, m("DOGE").pct), ("47.063".into(), "-0,40%".into(), "0,0496".into(), String::new()));
+    }
+    // nothing asked for a while, without an error: said too
+    STATE.lock().unwrap().now = Some(now + 21 * 60);
+    t.eq("late", market::note("fx", &codes(&["BTC"])).map(|n| n.0), Some("lúc 03:02".into()));
+}
+
 fn run_all(t: &mut T) {
     let fx = |tr| market::lines("fx", &codes(&["USD"]), tr).remove(0);
     let stk = |c: &str| market::lines("stk", &codes(&[c]), false).remove(0);
@@ -215,6 +249,7 @@ fn run_all(t: &mut T) {
     t.eq("back", (fx(false).price, note("fx"), market::error("fx", &grid::codes("fx"))), ("26.251".into(), String::new(), String::new()));
 
     metals(t);
+    coins(t);
 
     // prices
     layout(&[], &["VNINDEX", "AAA", "ZZZ"], false);
@@ -342,7 +377,7 @@ fn run_all(t: &mut T) {
     t.eq("default rate", one(json!({ "t": "fx" })), Ok((codes(&["USD"]), vec![])));
     t.eq("default index", one(json!({ "t": "stk", "c": [] })), Ok((vec![], codes(&["VNINDEX"]))));
     t.eq("small letters, twice", one(json!({ "t": "stk", "c": ["fpt", "FPT", "vn30"] })), Ok((vec![], codes(&["FPT", "VN30"]))));
-    for bad in [json!({ "t": "fx", "c": ["VND"] }), json!({ "t": "stk", "c": ["A/B?x=1"] }), json!({ "t": "stk", "c": ["AB"] }), json!({ "t": "fx", "c": ["USD", "EUR", "GBP", "JPY", "AUD", "SGD", "THB", "CAD", "CHF", "HKD", "CNY", "SJC", "XAU"] })] {
+    for bad in [json!({ "t": "fx", "c": ["VND"] }), json!({ "t": "stk", "c": ["A/B?x=1"] }), json!({ "t": "stk", "c": ["AB"] }), json!({ "t": "fx", "c": ["USD", "EUR", "GBP", "JPY", "AUD", "SGD", "THB", "CAD", "CHF", "HKD", "CNY", "SJC", "XAU", "XAG", "BAC", "BTC", "ETH"] })] {
         t.eq("refused", one(bad).is_err(), true);
     }
     let many = json!({ "tpl": "F", "tiles": [{ "t": "cam" }, { "t": "stk", "c": ["AAA", "AAB", "AAC", "AAD", "AAE", "AAF"] }, { "t": "stk", "c": ["BAA", "BAB", "BAC", "BAD", "BAE"] }] });
@@ -352,7 +387,7 @@ fn run_all(t: &mut T) {
 /// The real services, at the time of this computer.
 fn live() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 7 * 3600;
-    layout(&["USD", "EUR", "JPY", "KRW", "SJC", "NHAN", "24K", "BAC", "XAU", "XAG"], &["VNINDEX", "VN30", "HNX", "UPCOM", "FPT", "SHS", "ACV", "E1VFVN30", "ZZZQ"], true);
+    layout(&["USD", "EUR", "JPY", "KRW", "SJC", "NHAN", "24K", "BAC", "XAU", "XAG", "BTC", "ETH", "XRP", "DOGE", "LINK"], &["VNINDEX", "VN30", "HNX", "UPCOM", "FPT", "SHS", "ACV", "E1VFVN30", "ZZZQ"], true);
     STATE.lock().unwrap().live = true;
     let mut p = sim::Panel::new();
     for a in run(&mut p, now) {

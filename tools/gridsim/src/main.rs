@@ -109,6 +109,7 @@ fn draw_scene(s: &Value) -> Vec<u16> {
         Some("shares") => detail::open(detail::Page::Shares),
         Some("rates") => detail::open(detail::Page::Rates),
         Some("metals") => detail::open(detail::Page::Metals),
+        Some("coins") => detail::open(detail::Page::Coins),
         _ => {}
     }
     for t in s["tap"].as_array().into_iter().flatten() {
@@ -240,7 +241,7 @@ fn main() {
 
 /// The price tiles open their pages; the tabs, the lines of the list and the close button work, in every look.
 fn check_price_pages(all: &Value) -> bool {
-    use detail::Page::{Metals, Rates, Shares};
+    use detail::Page::{Coins, Metals, Rates, Shares};
     let mut ok = true;
     let middle = |r: (i32, i32, i32, i32)| (r.0 + r.2 / 2, r.1 + r.3 / 2);
     for name in [vec![String::new()], styles()].concat() {
@@ -252,6 +253,7 @@ fn check_price_pages(all: &Value) -> bool {
                 (middle(quotes::share_row(9)), Some((Shares, 3))), // no line there
                 (middle(quotes::TABS[1]), Some((Rates, 3))),
                 (middle(quotes::TABS[2]), Some((Metals, 3))),
+                (middle(quotes::TABS[3]), Some((Coins, 3))),
                 (middle(quotes::TABS[0]), Some((Shares, 0))),
                 ((940, 20), None),
                 ((896, 360), Some((Rates, -1))),
